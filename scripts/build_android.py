@@ -128,6 +128,11 @@ def release_signing():
 	return signing
 
 
+def stop_gradle(stage):
+	for gradlew in (stage / '.buildozer/android/platform').glob('build-*/dists/*/gradlew'):
+		subprocess.run([str(gradlew), '--stop'], cwd=gradlew.parent, check=False)
+
+
 def verify_apk(path):
 	with ZipFile(path) as archive:
 		names = set(archive.namelist())
@@ -183,8 +188,11 @@ def main():
 		source = Path(temporary)
 		stage_sources(root, source)
 		configure_deployment(root, stage, cache, python, sdk, ndk, source)
-		subprocess.run([str(python), '-m', 'buildozer', 'android', mode], cwd=stage,
-					env=environment, check=True)
+		try:
+			subprocess.run([str(python), '-m', 'buildozer', 'android', mode], cwd=stage,
+						env=environment, check=True)
+		finally:
+			stop_gradle(stage)
 	candidates = sorted((root / 'dist').glob(f'albumdrive*{mode}*.apk'), key=lambda path: path.stat().st_mtime)
 	if not candidates:
 		raise RuntimeError(f'The Android build did not produce a {mode} APK')
