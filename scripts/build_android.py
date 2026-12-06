@@ -88,7 +88,8 @@ def configure_deployment(root, stage, cache, python, sdk, ndk, source):
 		'android.ndk_api': '28', 'android.accept_sdk_license': 'True',
 		'android.ant_path': '/usr/share/ant',
 		'android.permissions': 'READ_EXTERNAL_STORAGE,READ_MEDIA_AUDIO,MANAGE_EXTERNAL_STORAGE,INTERNET,'
-							'FOREGROUND_SERVICE,FOREGROUND_SERVICE_MEDIA_PLAYBACK,POST_NOTIFICATIONS,WAKE_LOCK',
+							'FOREGROUND_SERVICE,FOREGROUND_SERVICE_MEDIA_PLAYBACK,POST_NOTIFICATIONS,WAKE_LOCK,'
+							'REQUEST_INSTALL_PACKAGES',
 		'android.entrypoint': 'org.albumdrive.AlbumDriveActivity', 'android.add_src': 'android',
 		'android.release_artifact': 'apk',
 		'p4a.source_dir': str(cache / 'p4a'),

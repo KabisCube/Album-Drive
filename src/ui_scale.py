@@ -62,6 +62,7 @@ def restart_app():
 		# The new process inherits this environment, and must read the newly chosen scale instead.
 		os.environ.pop(SCALE_VARIABLE, None)
 	if getattr(sys, 'frozen', False):
+		os.environ['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
 		program, arguments = sys.executable, sys.argv[1:]
 	else:
 		program, arguments = sys.executable, [os.path.abspath(sys.argv[0]), *sys.argv[1:]]

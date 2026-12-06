@@ -4173,8 +4173,11 @@ if __name__ == '__main__':
 		from packaging_smoke import run_smoke
 		sys.exit(run_smoke(app, PlayerWindow))
 	else:
-		window = PlayerWindow()
 		from app_paths import FROZEN
+		if FROZEN:
+			from app_updates import remove_replaced_files
+			remove_replaced_files()
+		window = PlayerWindow()
 		if not FROZEN and not running_on_android():
 			from dev_screenshot import install_dev_screenshot
 			install_dev_screenshot(window)

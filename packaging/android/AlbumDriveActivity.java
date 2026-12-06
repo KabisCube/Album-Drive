@@ -25,6 +25,7 @@ public class AlbumDriveActivity extends PythonActivity {
 		super.onCreate(state);
 		listenForHaptics();
 		MediaBridge.start(this);
+		AppUpdates.start(this);
 		if (Build.VERSION.SDK_INT >= 30) {
 			if (!Environment.isExternalStorageManager()
 					&& !getPreferences(MODE_PRIVATE).getBoolean("storageRequested", false)) {

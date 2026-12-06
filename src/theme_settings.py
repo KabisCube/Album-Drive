@@ -21,6 +21,8 @@ from first_run import FIXED_THEMES, system_theme_choice
 from themes import DEFAULT_THEME_IDS
 from scroll_shadows import paint_scroll_background
 from ui_scale import UI_SCALE_STOPS, active_ui_scale, nearest_ui_scale, ui_scale_supported
+from app_identity import APP_VERSION
+from app_updates import AppUpdater, can_install_updates
 
 
 def custom_color_settings(settings):
@@ -521,6 +523,7 @@ class ThemeSettingsDialog(QDialog):
 		self.library_label.setWordWrap(True)
 		self.library_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
 		forms['General'].addRow(self.library_label)
+		self.add_update_check(forms)
 		yield
 		self.audio_output_choice = ThemedComboBox()
 		self.audio_output_choice.setAccessibleName('Audio output')
@@ -699,7 +702,7 @@ class ThemeSettingsDialog(QDialog):
 	def organize_settings(self, forms):
 		"""Group related rows with quiet headings and space between sections. Yields between rows."""
 		groups = {
-			'General': ('Music library', 'Display', 'Playback') if 'ui_scale' in self.numbers else ('Music library', 'Playback'),
+			'General': ('Music library', 'Display', 'Playback', 'Updates') if 'ui_scale' in self.numbers else ('Music library', 'Playback', 'Updates'),
 			'Style': ('Theme', 'Interface', 'Buttons', 'Settings window'),
 			'Audio': ('Output device', 'Button sounds', 'CD case sounds'),
 			'File browser': ('Folders', 'Album Drive logo'),
@@ -711,6 +714,7 @@ class ThemeSettingsDialog(QDialog):
 			self.guide_button: ('General', 'Music library'),
 			self.library_button: ('General', 'Music library'), self.library_label: ('General', 'Music library'),
 			self.continuous_playback: ('General', 'Playback'),
+			self.update_row: ('General', 'Updates'),
 			self.artwork_theme: ('Style', 'Theme'), self.artwork_theme_mode: ('Style', 'Theme'),
 			self.saved_theme_choice: ('Style', 'Theme'),
 			self.cleaning: ('Album list', 'Select animation'),
@@ -1307,6 +1311,59 @@ class ThemeSettingsDialog(QDialog):
 		# OK saves every setting first; the window restarts once this dialog has closed.
 		self.restart_requested = True
 		self.accept()
+
+	def add_update_check(self, forms):
+		self.update_row = QWidget()
+		self.update_row.setProperty('settingsRow', True)
+		row = QHBoxLayout(self.update_row)
+		row.setContentsMargins(0, 0, 0, 0)
+		self.update_note = QLabel(f'Version {APP_VERSION}')
+		self.update_note.setWordWrap(True)
+		wrap_freely(self.update_note)
+		row.addWidget(self.update_note, 1)
+		self.update_button = ThemedButton('Check for updates')
+		self.update_button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+		self.update_button.clicked.connect(self.check_for_updates)
+		row.addWidget(self.update_button)
+		forms['General'].addRow(self.update_row)
+		self.available_update = None
+		self.updater = AppUpdater(self)
+		self.updater.found.connect(self.show_update)
+		self.updater.failed.connect(self.show_update_failure)
+		self.updater.progress.connect(lambda percent: self.update_note.setText(f'Downloading… {percent}%'))
+		self.updater.installed.connect(self.finish_update)
+
+	def check_for_updates(self):
+		self.update_button.setEnabled(False)
+		if self.available_update:
+			self.update_note.setText('Downloading…')
+			self.updater.install(self.available_update)
+		else:
+			self.update_note.setText('Checking…')
+			self.updater.check()
+
+	def show_update(self, release):
+		self.update_button.setEnabled(True)
+		if release is None or not release['newer']:
+			self.update_note.setText(f'Version {APP_VERSION} is the latest.')
+		elif can_install_updates():
+			self.available_update = release
+			self.update_note.setText(f'Version {release["version"]} is available.')
+			self.update_button.setText(f'Install {release["version"]}')
+		else:
+			self.update_note.setText(f'Version {release["version"]} is on GitHub. Pull it to update this source copy.')
+
+	def show_update_failure(self, message):
+		self.update_button.setEnabled(True)
+		self.update_note.setText(f'Could not update: {message}')
+
+	def finish_update(self):
+		if running_on_android():
+			self.update_button.setEnabled(True)
+			self.update_note.setText('Finish the update in the installer.')
+		else:
+			self.restart_requested = True
+			self.accept()
 
 	def choose_marker_color(self):
 		selected = ColorPickerDialog.getColor(self.marker_color.color(), self, 'Text color')
