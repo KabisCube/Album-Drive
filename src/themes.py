@@ -38,6 +38,7 @@ HALFTONE_SHADE = 125  # halftone dots: 20% darker than the surface they fade int
 GROOVE_SHADE = 105  # slider and scrollbar track parts in the button color: 5% darker than it
 PANEL_SHADE = 110  # the raised panels behind the logo, file browser and now playing
 WELL_SHADE = 100 + (PANEL_SHADE - 100) // 2  # the sunken folder list: half as dark as the panels
+WELL_WALL_SHADE = 125  # the walls of the sunken folder list and track list, below the panel's rim
 WELL_HALFTONE_SHADE = 100 + (HALFTONE_SHADE - 100) // 2  # the sunken folder list's halftone: half as dark as elsewhere
 SURFACE_MAX_DEPTH = 7  # px the raised panels behind the logo, file browser and now playing extrude at most
 ANDROID_FOLDER_FONT_BOOST = 2

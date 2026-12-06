@@ -146,6 +146,8 @@ class ScrollEdgeShadows(QObject):
 			if type(content) is QWidget:
 				content.installEventFilter(self)
 		rect = self.area.viewport().geometry()
+		room = getattr(self.area, 'edge_room', 0)
+		rect.adjust(0, -room, 0, room)
 		height = min(24, rect.height() // 4)
 		bar = self.area.verticalScrollBar()
 		for fade in self.fades:
@@ -168,8 +170,8 @@ class ScrollEdgeShadows(QObject):
 		return False
 
 
-def paint_scroll_background(painter, widget):
-	area = widget.parentWidget()
+def paint_scroll_background(painter, widget, area=None):
+	area = area or widget.parentWidget()
 	while area is not None and not isinstance(area, QAbstractScrollArea):
 		area = area.parentWidget()
 	shadows = getattr(area, 'scroll_edge_shadows', None)

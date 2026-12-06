@@ -2,15 +2,16 @@
 
 from io import BytesIO
 from PIL import Image
-from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRectF, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QRectF, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QFont, QFontInfo, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QLabel, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QLabel, QStyle, QStyledItemDelegate, QStyleOptionSlider, QTableWidget, QVBoxLayout, QWidget
 from responsive import running_on_android, wrap_freely
-from themes import NUMERIC_DEFAULTS, button_paint_rect, control_face, control_offset, control_shadow, control_shadow_body, corner_radius, paint_control, shadow_color, ui_depth
+from themes import CONTROL_HEADROOM, NUMERIC_DEFAULTS, PANEL_SHADE, WELL_WALL_SHADE, button_paint_rect, control_face, control_offset, control_shadow, control_shadow_body, corner_radius, paint_control, shadow_color, surface_depth, ui_depth
 from font_support import font_family_css
 from shiboken6 import isValid
 from case_shell import CASE_DEPTH, CASE_SHADOW_DEPTH, case_shadow, paint_cd_case, fitted_case_rect
 from case_geometry import CASE_WIDTH, CASE_HEIGHT
+from scroll_shadows import paint_scroll_background
 from color_rules import artwork_text_color, color_contrast, comfortable_color
 
 PLAYING_ROLE = Qt.UserRole + 1
@@ -79,7 +80,8 @@ class TrackNumberDelegate(QStyledItemDelegate):
 		text = str(index.data(Qt.DisplayRole) or '')
 		font = QFont(option.font)
 		bounds = QFontMetricsF(font).tightBoundingRect(text)
-		width, height = max(1, option.rect.width() - 24), max(1, option.rect.height() - 6)
+		gap = line_gap(table)
+		width, height = max(1, option.rect.width() - 2 * gap), max(1, option.rect.height() - 6)
 		size = QFontInfo(font).pixelSize()
 		while size > 1 and (bounds.width() > width or bounds.height() > height):
 			factor = min(width / max(1, bounds.width()), height / max(1, bounds.height()))
@@ -87,7 +89,7 @@ class TrackNumberDelegate(QStyledItemDelegate):
 			font.setPixelSize(size)
 			bounds = QFontMetricsF(font).tightBoundingRect(text)
 		ratio = painter.device().devicePixelRatioF()
-		origin = QPointF(round((option.rect.left() + 12 - bounds.left()) * ratio) / ratio,
+		origin = QPointF(round((option.rect.left() + gap - bounds.left()) * ratio) / ratio,
 						round((center.y() - bounds.center().y()) * ratio) / ratio)
 		center = bounds.translated(origin).center()
 		painter.setFont(font)
@@ -117,9 +119,78 @@ class TrackNumberDelegate(QStyledItemDelegate):
 
 class TrackTitleDelegate(QStyledItemDelegate):
 	def paint(self, painter, option, index):
-		plain = QStyleOptionViewItem(option)
-		plain.state &= ~(QStyle.State_Selected | QStyle.State_HasFocus | QStyle.State_MouseOver)
-		super().paint(painter, plain, index)
+		table = self.parent()
+		color = QColor(table.property('paperForegroundColor') or
+					QApplication.instance().property('paperTextColor') or '#24383f')
+		space = option.rect.adjusted(0, 0, -line_gap(table), 0)
+		text = option.fontMetrics.elidedText(str(index.data(Qt.DisplayRole) or ''), Qt.ElideRight, space.width())
+		painter.save()
+		painter.setRenderHint(QPainter.TextAntialiasing)
+		painter.setFont(option.font)
+		painter.setPen(color)
+		painter.drawText(space, Qt.AlignLeft | Qt.AlignVCenter, text)
+		painter.restore()
+
+
+def line_gap(table):
+	return table.property('lineGap') or 0
+
+
+class TrackTable(QTableWidget):
+	edge_room = 0
+	scrollbar_margins = None
+
+	def set_edges(self, left_wall, right_wall, room):
+		self.edge_room = room
+		style = f'QTableWidget {{ padding: {room}px {right_wall}px {room}px {left_wall}px; }}'
+		if style != self.styleSheet():
+			self.setStyleSheet(style)
+		self.fit_scrollbar_ends()
+
+	def resizeEvent(self, event):
+		super().resizeEvent(event)
+		self.fit_scrollbar_ends()
+
+	def fit_scrollbar_ends(self):
+		bar = self.verticalScrollBar()
+		style = bar.style()
+		option = QStyleOptionSlider()
+		bar.initStyleOption(option)
+		groove = style.subControlRect(QStyle.CC_ScrollBar, option, QStyle.SC_ScrollBarGroove, bar)
+		knobs = []
+		for value in (bar.minimum(), bar.maximum()):
+			option.sliderPosition = option.sliderValue = value
+			handle = QRectF(style.subControlRect(QStyle.CC_ScrollBar, option, QStyle.SC_ScrollBarSlider, bar))
+			knobs.append(handle.adjusted(0, 0, 0, -CONTROL_HEADROOM))
+		visible_top = min(groove.top() + CONTROL_HEADROOM, control_face(knobs[0], widget=bar).top())
+		visible_bottom = max(groove.bottom() - CONTROL_HEADROOM, knobs[1].bottom())
+		offset = bar.mapTo(self, QPoint()).y()
+		gap = line_gap(self)
+		top = round(groove.top() + gap - (offset + visible_top))
+		bottom = round(bar.height() - 1 - groove.bottom() + gap - (self.height() - offset - visible_bottom))
+		margins = (top, groove.left(), bottom)
+		if margins != self.scrollbar_margins:
+			self.scrollbar_margins = margins
+			bar.setStyleSheet('QScrollBar:vertical {{ margin: {0}px {1}px {2}px {1}px; }}'.format(*margins))
+
+	def event(self, event):
+		handled = super().event(event)
+		if event.type() == QEvent.Paint and self.edge_room:
+			painter = QPainter(self)
+			paint_scroll_background(painter, self, self)
+			painter.end()
+		return handled
+
+
+class AlbumTitle(QLabel):
+	doubleClicked = Signal()
+
+	def mouseDoubleClickEvent(self, event):
+		if event.button() == Qt.LeftButton:
+			self.doubleClicked.emit()
+			event.accept()
+		else:
+			super().mouseDoubleClickEvent(event)
 
 
 class CaseFront(QWidget):
@@ -185,7 +256,7 @@ class TrackListBackground(QWidget):
 		background = QColor(self.property('paperBackgroundColor') or '#f2efdf')
 		# The border and thickness use the panel shade the file browser would have in the opened album's theme.
 		background_of_theme = self.property('paperThemeBackground') or QApplication.instance().property('themeBackground')
-		border = QColor(background_of_theme or '#393939').darker(110)
+		border = QColor(background_of_theme or '#393939').darker(PANEL_SHADE)
 		face = paint_control(painter, self, button_paint_rect(self), border, shadow=False)
 		width = track_list_border()
 		outer = corner_radius(12, face.width(), face.height())
@@ -198,7 +269,17 @@ class TrackListBackground(QWidget):
 			# The album name sits on the border, centered in its own band above the paper.
 			band = title.geometry()
 			paper.setTop(band.bottom() + 1 + band.top() - face.top())
+		painter.setBrush(border.darker(WELL_WALL_SHADE))
 		painter.drawRoundedRect(paper, radius, radius)
+		rim = QPainterPath()
+		rim.addRoundedRect(paper, radius, radius)
+		painter.setClipPath(rim)
+		painter.setBrush(background)
+		painter.drawRoundedRect(paper.translated(QPointF(self.well_offset)), radius, radius)
+
+	def current_well_offset(self):
+		offset = control_offset(self, QRectF(self.rect()), surface_depth())
+		return QPoint(round(offset.x()), round(offset.y()))
 
 
 class AlbumPresentation(QWidget):
@@ -224,22 +305,23 @@ class AlbumPresentation(QWidget):
 		self.paper_fade_states = None
 		self.paper_fade_frame = 0
 		self.booklet = TrackListBackground(self)
+		self.booklet.well_offset = QPoint()
 		self.booklet.setObjectName('booklet')
 		self.booklet_style = '''
             QWidget#booklet { background: transparent; border: none; }
-            QWidget#booklet QTableWidget { background: #f2efdf; color: #24383f;
-                alternate-background-color: #f2efdf; border: none; }
+            QWidget#booklet QTableWidget { background: transparent; color: #24383f; selection-background-color: transparent;
+                alternate-background-color: transparent; border: none; }
             QWidget#booklet QHeaderView::section { background: #dedfd2; color: #24383f; padding: 5px; }
             QWidget#booklet QTableWidget::item { padding: 4px; }
-            QWidget#booklet QTableWidget::item:selected { background: #f2efdf; color: #24383f; }
-            QWidget#booklet QScrollBar { background: #f2efdf; }
-            QWidget#booklet QAbstractScrollArea::corner { background: #f2efdf; }
+            QWidget#booklet QTableWidget::item:selected { background: transparent; color: #24383f; }
+            QWidget#booklet QScrollBar { background: transparent; }
+            QWidget#booklet QAbstractScrollArea::corner { background: transparent; }
         '''
 		self.update_theme()
 		layout = QVBoxLayout(self.booklet)
 		layout.setContentsMargins(16, 16, 16, 14)
 		layout.setSpacing(7)
-		self.album_title = QLabel()
+		self.album_title = AlbumTitle()
 		self.album_title.setObjectName('bookletAlbumTitle')
 		self.album_title.setAlignment(Qt.AlignCenter)
 		self.album_title.setTextFormat(Qt.PlainText)
@@ -247,12 +329,14 @@ class AlbumPresentation(QWidget):
 		wrap_freely(self.album_title)
 		self.album_title.hide()
 		layout.addWidget(self.album_title)
-		self.table = QTableWidget(0, 2)
+		self.table = TrackTable(0, 2)
 		self.table.setItemDelegateForColumn(0, TrackNumberDelegate(self.table))
 		self.table.setItemDelegateForColumn(1, TrackTitleDelegate(self.table))
 		self.table.setAccessibleName('Paper album track list')
 		self.table.verticalHeader().setDefaultSectionSize(max(42, self.table.fontMetrics().height() + 10))
 		layout.addWidget(self.table, 1)
+		self.table.model().dataChanged.connect(self.fit_number_column)
+		self.table.model().rowsRemoved.connect(self.fit_number_column)
 		self.paper_opacity = QGraphicsOpacityEffect(self.booklet)
 		self.paper_opacity.setOpacity(1)
 		self.booklet.setGraphicsEffect(self.paper_opacity)
@@ -382,11 +466,18 @@ class AlbumPresentation(QWidget):
 			minimum = max(20, int(metrics.tightBoundingRect('AgjÉ0123456789').height()) + 8)
 			self.table.verticalHeader().setMinimumSectionSize(minimum)
 			self.table.verticalHeader().setDefaultSectionSize(max(minimum, row_height + spacing))
-			# Reserve the full chosen font size for every two-digit index.
-			number_width = max(metrics.tightBoundingRect(str(number)).width() for number in range(100))
-			self.table.setColumnWidth(0, max(row_height, int(number_width + 25)))
+			gap = round(self.table.verticalHeader().defaultSectionSize() - metrics.capHeight())
+			self.table.setProperty('lineGap', gap)
+			self.fit_number_column()
 		if hasattr(self, 'front'):
 			self.arrange()
+
+	def fit_number_column(self, *changed):
+		metrics = QFontMetricsF(self.table.font())
+		numbers = [item.text() for item in (self.table.item(row, 0) for row in range(self.table.rowCount())) if item]
+		number_width = max((metrics.tightBoundingRect(number).width() for number in numbers), default=0)
+		gap = line_gap(self.table)
+		self.table.setColumnWidth(0, round(gap + number_width + gap))
 
 	def hideEvent(self, event):
 		if self.paper_fade.state() == QVariantAnimation.Running:
@@ -504,17 +595,22 @@ class AlbumPresentation(QWidget):
 		self.paper_face_top = face.top()
 		self.paper_face_bottom = self.booklet.height() - face.bottom()
 		border = track_list_border()
-		inset = 16 + border
+		self.booklet.well_offset = self.booklet.current_well_offset()
+		wall_x, wall_y = self.booklet.well_offset.x(), self.booklet.well_offset.y()
+		left_wall, right_wall = max(wall_x, 0), max(-wall_x, 0)
 		titled = not self.album_title.isHidden()
 		layout = self.booklet.layout()
 		# With a title, the band above the paper is the border plus a gap on each side of the name.
-		layout.setSpacing(round(border + TITLE_BAND_GAP) if titled else 7)
+		layout.setSpacing(round(border + TITLE_BAND_GAP + wall_y) if titled else 0)
+		left = round(face.left() + border)
+		content_width = round(face.width() - 2 * border - TRACK_SCROLLBAR_GAP)
 		layout.setContentsMargins(
-			round(face.left() + inset), round(face.top() + (border + TITLE_BAND_GAP if titled else inset)),
-			round(self.booklet.width() - face.right() + border + TRACK_SCROLLBAR_GAP),
-			round(self.booklet.height() - face.bottom() + border))
+			left, round(face.top() + border + (TITLE_BAND_GAP if titled else wall_y)),
+			self.booklet.width() - left - content_width, round(self.booklet.height() - face.bottom() + border))
 		# The table hugs the right edge for its scrollbar; the title keeps an equal gap so it centers on the paper.
-		self.album_title.setContentsMargins(0, 0, round(inset - border - TRACK_SCROLLBAR_GAP), 0)
+		self.album_title.setContentsMargins(TRACK_SCROLLBAR_GAP, 0, 0, 0)
+		self.table.set_edges(left_wall, right_wall, round(line_gap(self.table) / 2))
+		self.booklet.update()
 		# The track list slides out from behind the case, which is drawn over it, so it is never cut off.
 		self.booklet.clearMask()
 		self.front.update()

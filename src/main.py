@@ -52,7 +52,7 @@ from scroll_shadows import paint_scroll_background
 from case_loader import CaseLoader, prepare_case
 from case_loader import fitted as fitted_size
 from case_shell import CASE_DEPTH, CASE_SHADOW_DEPTH, case_frame_color, paint_cd_case, paint_shell, fitted_case_rect
-from themes import PANEL_SHADE, WELL_SHADE, RaisedLabel, control_offset, control_shadow, paint_raised_surface, paint_underline, raised_surface_face, surface_depth
+from themes import PANEL_SHADE, WELL_SHADE, WELL_WALL_SHADE, RaisedLabel, control_offset, control_shadow, paint_raised_surface, paint_underline, raised_surface_face, surface_depth
 from case_geometry import CASE_WIDTH, CASE_HEIGHT, CASE_PIXMAP_SIZE, sleeve_rect
 from color_rules import timeline_colors
 from settings_store import create_app_settings, library_cache_path, write_theme_files
@@ -1146,7 +1146,7 @@ class FolderBrowser(QTreeView):
 			painter.setRenderHint(QPainter.Antialiasing)
 			painter.setPen(Qt.NoPen)
 			panel = QColor(QApplication.instance().property('themeBackground') or BUILDING_GRAY).darker(PANEL_SHADE)
-			painter.setBrush(panel.darker(125))
+			painter.setBrush(panel.darker(WELL_WALL_SHADE))
 			radius = corner_radius(8, well.width(), well.height())
 			painter.drawRoundedRect(well, radius, radius)
 			painter.end()
@@ -1990,6 +1990,8 @@ class PlayerWindow(QMainWindow):
 		self.album_presentation.album_title.setContextMenuPolicy(Qt.CustomContextMenu)
 		self.album_presentation.album_title.customContextMenuRequested.connect(
 			lambda position: self.show_open_metadata_menu(position, self.album_presentation.album_title))
+		self.album_presentation.album_title.doubleClicked.connect(
+			lambda: self.play_album(self.viewed_album, 0) if self.viewed_album else None)
 		self.album_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
 		(self.album_table.cellClicked if self.is_android else self.album_table.cellDoubleClicked).connect(
 			lambda row, column: self.play_album(self.viewed_album, row) if self.viewed_album else None)
