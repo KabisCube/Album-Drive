@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory() as directory:
 	for alias, canonical in MERGED_COLOR_SETTINGS.items():
 		assert dialog.colors[alias] is dialog.colors[canonical]
 	names = [dialog.tabs.tabText(index) for index in range(dialog.tabs.count())]
-	assert names == ['General', 'Style', 'Audio', 'File browser', 'Album list', 'Track list']
+	assert names == ['General', 'Style', 'Audio', 'File browser', 'Album list', 'Track list', 'Stats']
 	assert not any(key in dialog.numbers for key in ('now_playing_font_size', 'now_playing_heading_font_size', 'timeline_font_size'))
 	assert NUMERIC_DEFAULTS['now_playing_font_size'] == 18
 	assert NUMERIC_DEFAULTS['now_playing_heading_font_size'] == 13

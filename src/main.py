@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 	QTableWidgetItem, QToolButton, QTreeView, QVBoxLayout, QWidget,
 )
 
-from library import natural_key, scan_library
+from library import folder_art, natural_key, read_track, scan_library
 from file_paths import filesystem_path
 from status_bar import FadingStatusBar
 from metadata_editor import MetadataEditor
@@ -73,6 +73,8 @@ from session_palette import load_session_palette, save_session_palette
 from windows_taskbar import WindowsTaskbar
 from optical_discs import DiscEjector, DiscMonitor, DiscReader, audio_album, cached_audio_valid
 from folder_search import WIGGLE_WIDTH, FolderSearch, FolderSearchBar, wiggle_path
+from listening_stats import RECAP_SHOWN_KEY, PlayTracker, pending_recap
+from year_recap import RecapDialog
 
 
 BASE_STYLE = """
@@ -1579,6 +1581,7 @@ SETTINGS_BUILD_SLICE_SECONDS = .006
 VOLATILE_SETTINGS = {'browsing_state', 'window_geometry', 'sidebar_width', 'volume', 'settings_view_state'}
 ANDROID_TRANSPORT_ROW_GAP = -8
 PLAYBACK_STALL_MS = 1500
+RECAP_CHECK_MS = 60_000
 FILE_MANAGER_LABEL = 'Open in Windows Explorer' if sys.platform == 'win32' else 'Open in file manager'
 
 
@@ -1687,6 +1690,10 @@ class PlayerWindow(QMainWindow):
 		self.player.durationChanged.connect(self.sync_media)
 		self.player.mediaStatusChanged.connect(self.media_status_changed)
 		self.player.errorOccurred.connect(self.playback_error)
+		self.play_tracker = PlayTracker(self.player, self.settings, self)
+		self.recap_timer = QTimer(self)
+		self.recap_timer.setInterval(RECAP_CHECK_MS)
+		self.recap_timer.timeout.connect(self.show_pending_recap)
 
 		root = QWidget()
 		self.setCentralWidget(root)
@@ -2470,7 +2477,9 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 			self.browser_splitter.setSizes([round(height * .4), round(height * .6)])
 
 	def show_first_run_setup(self):
+		self.recap_timer.start()
 		if not self.first_run_needed:
+			self.show_pending_recap()
 			return
 		self.settings.setValue('welcome_started', True)
 		self.settings.sync()
@@ -2481,6 +2490,30 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 			self.apply_settings()
 		if self.current_folder is None:
 			self.open_saved_library()
+
+	def show_pending_recap(self):
+		if getattr(self, 'recap_dialog', None) is not None:
+			return
+		summary = pending_recap(self.settings)
+		if summary is not None:
+			self.settings.setValue(RECAP_SHOWN_KEY, summary.year)
+			self.show_recap(summary)
+
+	def show_recap(self, summary):
+		self.recap_dialog = RecapDialog(summary, self, self)
+		self.recap_dialog.destroyed.connect(lambda: setattr(self, 'recap_dialog', None))
+		self.recap_dialog.show()
+
+	def recap_artwork(self, entry):
+		folder = Path(entry.folder)
+		if not filesystem_path(folder).is_dir():
+			return b''
+		return folder_art(folder) or (read_track(Path(entry.path))[1] if entry.path else b'')
+
+	def recap_case(self, entry, artwork):
+		folder = Path(entry.folder)
+		return cd_case_pixmap(artwork, folder.name, handwriting_font=self.artist_handwriting(folder.parent),
+							case_key=str(folder))
 
 	def open_saved_library(self):
 		# library_opened is set by select_folder once the folder really opens. Until then the tree can pick
@@ -3711,6 +3744,7 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 			if isinstance(worker, DiscReader):
 				worker.requestInterruption()
 		track, album = self.queue[index]
+		self.play_tracker.start(track, album)
 		if self.viewed_album and self.viewed_album.folder == album.folder:
 			self.album_table.selectRow(index)
 		self.track_title.setText(track.title)
@@ -4035,6 +4069,7 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 		for worker in self.scanners:
 			if isinstance(worker, DiscReader):
 				worker.requestInterruption()
+		self.play_tracker.finish()
 		self.player.stop()
 		self.player.setSource(QUrl())
 		self.queue = []
@@ -4138,6 +4173,8 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 			self.save_browsing_state()
 			self.save_session()
 		self.settings.setValue('volume', self.volume.value())
+		self.play_tracker.close()
+		self.recap_timer.stop()
 		self.shutdown_playback()
 		if self.scanners:
 			self.closing = True

@@ -112,7 +112,7 @@ with TemporaryDirectory() as directory:
 		dialog = window.settings_dialog
 		assert not dialog.isModal()
 		assert [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())] == [
-			'General', 'Style', 'Audio', 'File browser', 'Album list', 'Track list']
+			'General', 'Style', 'Audio', 'File browser', 'Album list', 'Track list', 'Stats']
 		assert dialog.tabs.widget(2).isAncestorOf(dialog.audio_output_choice)
 		assert all(dialog.tabs.widget(2).isAncestorOf(dialog.numbers[key]) for key in
 				('button_sound_volume', 'case_open_volume', 'case_close_volume'))

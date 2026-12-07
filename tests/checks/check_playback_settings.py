@@ -97,7 +97,7 @@ with TemporaryDirectory() as directory:
 		finish(window)
 
 		dialog = ThemeSettingsDialog(settings, window)
-		assert [dialog.tabs.tabText(index) for index in range(dialog.tabs.count())] == ['General', 'Style', 'Audio', 'File browser', 'Album list', 'Track list']
+		assert [dialog.tabs.tabText(index) for index in range(dialog.tabs.count())] == ['General', 'Style', 'Audio', 'File browser', 'Album list', 'Track list', 'Stats']
 		assert dialog.tabs.widget(0).isAncestorOf(dialog.continuous_playback)
 		assert dialog.tabs.widget(1).isAncestorOf(dialog.saved_theme_choice)
 		assert dialog.tabs.widget(1).isAncestorOf(dialog.numbers['ui_thickness'])

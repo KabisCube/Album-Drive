@@ -147,7 +147,7 @@ class ScrollEdgeShadows(QObject):
 				content.installEventFilter(self)
 		rect = self.area.viewport().geometry()
 		room = getattr(self.area, 'edge_room', 0)
-		rect.adjust(0, -room, 0, room)
+		rect.adjust(0, -room, 0, 0)
 		height = min(24, rect.height() // 4)
 		bar = self.area.verticalScrollBar()
 		for fade in self.fades:

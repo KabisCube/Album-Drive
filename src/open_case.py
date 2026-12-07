@@ -142,7 +142,7 @@ class TrackTable(QTableWidget):
 
 	def set_edges(self, left_wall, right_wall, room):
 		self.edge_room = room
-		style = f'QTableWidget {{ padding: {room}px {right_wall}px {room}px {left_wall}px; }}'
+		style = f'QTableWidget {{ padding: {room}px {right_wall}px 0px {left_wall}px; }}'
 		if style != self.styleSheet():
 			self.setStyleSheet(style)
 		self.fit_scrollbar_ends()

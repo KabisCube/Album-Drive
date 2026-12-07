@@ -836,7 +836,8 @@ class ThemedButton(QPushButton):
 	def paintEvent(self, event):
 		app = QApplication.instance()
 		swatch = self.property('previewSwatchColor') or self.property('swatchColor')
-		highlighted = self.property('themeRole') == 'highlight'
+		face_color = self.property('faceColor')
+		highlighted = self.property('themeRole') == 'highlight' or bool(face_color)
 		if app.property('playerTheme') != 'chunky' and swatch is None and not highlighted:
 			option = QStyleOptionButton()
 			self.initStyleOption(option)
@@ -855,7 +856,7 @@ class ThemedButton(QPushButton):
 					button_text_color(app.property('themeHighlight') if highlighted else app.property('buttonFill') or '#cccccc',
 									self.isEnabled(), highlighted=highlighted), fit=True)
 			return
-		color = QColor(swatch or app.property('themeHighlight' if highlighted else 'themeAccent') or '#ff9800')
+		color = QColor(swatch or face_color or app.property('themeHighlight' if highlighted else 'themeAccent') or '#ff9800')
 		painter = QPainter(self)
 		painter.setRenderHint(QPainter.Antialiasing)
 		painter.setPen(Qt.NoPen)
@@ -874,7 +875,9 @@ class ThemedButton(QPushButton):
 			self.icon().paint(painter, icon_rect.toRect(), Qt.AlignCenter,
 							QIcon.Normal if self.isEnabled() else QIcon.Disabled)
 		elif not swatch:
+			face_text_color = self.property('faceTextColor')
 			draw_centered_text(painter, button_text_rect(face), button_text_font(self), self.text(),
+				QColor(face_text_color) if face_text_color else
 				button_text_color(color, self.isEnabled(), highlighted=True) if highlighted else
 				(QColor(app.property('buttonTextColor') or '#352719') if self.isEnabled() else
 				disabled_text_color(app.property('buttonTextColor') or '#352719')), fit=True)

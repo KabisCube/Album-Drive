@@ -23,6 +23,9 @@ from scroll_shadows import paint_scroll_background
 from ui_scale import UI_SCALE_STOPS, active_ui_scale, nearest_ui_scale, ui_scale_supported
 from app_identity import APP_VERSION
 from app_updates import AppUpdater, can_install_updates
+import sqlite3
+from listening_stats import TRACKING_KEY, ListeningLog, stats_path, tracking_enabled
+from year_recap import RankedList, RecapDialog, plain_label, total_text
 
 
 def custom_color_settings(settings):
@@ -405,6 +408,17 @@ def scrollbar_space(area):
 	return max(area.style().pixelMetric(QStyle.PM_ScrollBarExtent), area.verticalScrollBar().sizeHint().width())
 
 
+class StatsView(QWidget):
+	def scroll_bands(self):
+		bands = []
+		for child in self.findChildren(QWidget, options=Qt.FindDirectChildrenOnly):
+			if child.isHidden():
+				continue
+			rows = child.row_bands() if hasattr(child, 'row_bands') else [(0, child.height())]
+			bands.extend((child.y() + top, child.y() + bottom) for top, bottom in rows)
+		return sorted(bands)
+
+
 class ThemeSettingsDialog(QDialog):
 	applied = Signal()
 
@@ -438,7 +452,7 @@ class ThemeSettingsDialog(QDialog):
 			'theme', 'artwork_theme_enabled', 'artwork_theme_mode', 'selected_color_theme',
 			'audio_output_device', 'continuous_playback', 'ui_font',
 			'i_like_cleaning', 'folder', 'browser_root', 'custom_theme_colors', 'custom_theme_options',
-			'welcome_complete', 'welcome_started', 'marker_text_color'}
+			'welcome_complete', 'welcome_started', 'marker_text_color', TRACKING_KEY}
 		self.preview_keys.update(FONT_SCALE_KEYS.values())
 		self.transaction_open = True
 		self.previewing = False
@@ -524,6 +538,7 @@ class ThemeSettingsDialog(QDialog):
 		self.library_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
 		forms['General'].addRow(self.library_label)
 		self.add_update_check(forms)
+		self.add_stats(forms, parent)
 		yield
 		self.audio_output_choice = ThemedComboBox()
 		self.audio_output_choice.setAccessibleName('Audio output')
@@ -708,6 +723,7 @@ class ThemeSettingsDialog(QDialog):
 			'File browser': ('Folders', 'Album Drive logo'),
 			'Album list': ('Grid', 'Select animation', 'Missing-art sleeves'),
 			'Track list': ('Tracks',),
+			'Stats': ('Tracking', 'Listening'),
 		}
 		special = {
 			self.rounding_row: ('Style', 'Interface'),
@@ -715,6 +731,9 @@ class ThemeSettingsDialog(QDialog):
 			self.library_button: ('General', 'Music library'), self.library_label: ('General', 'Music library'),
 			self.continuous_playback: ('General', 'Playback'),
 			self.update_row: ('General', 'Updates'),
+			self.listening_tracking: ('Stats', 'Tracking'), self.clear_stats_button: ('Stats', 'Tracking'),
+			self.stats_period: ('Stats', 'Listening'), self.recap_button: ('Stats', 'Listening'),
+			self.stats_view: ('Stats', 'Listening'),
 			self.artwork_theme: ('Style', 'Theme'), self.artwork_theme_mode: ('Style', 'Theme'),
 			self.saved_theme_choice: ('Style', 'Theme'),
 			self.cleaning: ('Album list', 'Select animation'),
@@ -762,6 +781,7 @@ class ThemeSettingsDialog(QDialog):
 			self.library_button: 'Root folder', self.continuous_playback: 'Continuous',
 			self.saved_theme_choice: 'Saved themes', self.artwork_theme_mode: 'Brightness',
 			self.ui_font_choice: 'Font', self.audio_output_choice: 'Device',
+			self.listening_tracking: 'Track listening', self.stats_period: 'Period',
 		}
 		self.option_labels = {}
 		rows = {category: {group: [] for group in sections} for category, sections in groups.items()}
@@ -884,6 +904,7 @@ class ThemeSettingsDialog(QDialog):
 											self.rounding_slider.value, self.rounding_slider.setValue, self.rounding_slider.valueChanged)
 		for key, field, default in (('artwork_theme_enabled', self.artwork_theme, ARTWORK_THEME_DEFAULT),
 									('continuous_playback', self.continuous_playback, True),
+									(TRACKING_KEY, self.listening_tracking, True),
 									('i_like_cleaning', self.cleaning, CLEANING_DEFAULT)):
 			self.reset_specs[field] = (key, default, field.isChecked, field.setChecked, field.toggled)
 		for key, field, default, setter in (
@@ -1333,6 +1354,96 @@ class ThemeSettingsDialog(QDialog):
 		self.updater.progress.connect(lambda percent: self.update_note.setText(f'Downloading… {percent}%'))
 		self.updater.installed.connect(self.finish_update)
 
+	def add_stats(self, forms, parent):
+		self.recap_host = parent if hasattr(parent, 'recap_case') else None
+		self.listening_tracking = ChunkyCheckBox('Track listening')
+		self.listening_tracking.setChecked(tracking_enabled(self.settings))
+		self.listening_tracking.setToolTip('Count plays for Stats and the yearly recap.')
+		forms['General'].addRow(self.listening_tracking)
+		self.clear_stats_button = ThemedButton('Clear')
+		self.clear_stats_button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+		self.clear_stats_button.clicked.connect(self.clear_stats)
+		forms['General'].addRow('Saved stats', self.clear_stats_button)
+		self.stats_period = ThemedComboBox()
+		self.stats_period.setAccessibleName('Stats period')
+		forms['General'].addRow('Period', self.stats_period)
+		self.recap_button = ThemedButton('Open')
+		self.recap_button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+		self.recap_button.clicked.connect(self.show_recap)
+		forms['General'].addRow('Recap', self.recap_button)
+		self.stats_view = StatsView()
+		self.stats_view.setProperty('settingsRow', True)
+		QVBoxLayout(self.stats_view).setContentsMargins(0, 0, 0, 0)
+		forms['General'].addRow(self.stats_view)
+		self.shown_stats = None
+		self.fill_stats_periods()
+		self.stats_period.currentIndexChanged.connect(lambda _: self.show_stats())
+		self.tabs.currentChanged.connect(lambda _: self.show_stats())
+
+	def read_stats(self, read):
+		try:
+			log = ListeningLog(stats_path(self.settings))
+			try:
+				return read(log)
+			finally:
+				log.close()
+		except (OSError, sqlite3.Error):
+			return None
+
+	def fill_stats_periods(self):
+		self.stats_period.blockSignals(True)
+		self.stats_period.clear()
+		self.stats_period.addItem('All time', 0)
+		for year in self.read_stats(ListeningLog.years) or ():
+			self.stats_period.addItem(str(year), year)
+		self.stats_period.setCurrentIndex(min(1, self.stats_period.count() - 1))
+		self.stats_period.blockSignals(False)
+		self.shown_stats = None
+
+	def stats_summary(self):
+		year = self.stats_period.currentData() or None
+		return self.read_stats(lambda log: log.summary(year))
+
+	def show_stats(self):
+		if self.tabs.tabText(self.tabs.currentIndex()) != 'Stats':
+			return
+		period = self.stats_period.currentData()
+		if self.shown_stats == period:
+			return
+		self.shown_stats = period
+		layout = self.stats_view.layout()
+		while layout.count():
+			old = layout.takeAt(0).widget()
+			old.hide()
+			old.deleteLater()
+		summary = self.stats_summary()
+		self.recap_button.setEnabled(bool(summary and summary.plays))
+		if summary is None or not summary.plays:
+			layout.addWidget(plain_label('Nothing yet.', 'muted'))
+			return
+		layout.addWidget(plain_label(total_text(summary)))
+		for title, entries in (('Albums', summary.albums),
+							('Songs', summary.songs), ('Genres', summary.genres)):
+			heading = SettingsSectionLabel(title)
+			heading.setObjectName('settingsSection')
+			layout.addWidget(heading)
+			layout.addWidget(RankedList(entries))
+		self.page_layout_timer.start(0)
+
+	def show_recap(self):
+		summary = self.stats_summary()
+		if summary is not None and summary.plays and self.recap_host is not None:
+			RecapDialog(summary, self.recap_host, self).show()
+
+	def clear_stats(self):
+		if self.clear_stats_button.text() == 'Clear':
+			self.clear_stats_button.setText('Click again to clear')
+			return
+		self.clear_stats_button.setText('Clear')
+		self.read_stats(ListeningLog.clear)
+		self.fill_stats_periods()
+		self.show_stats()
+
 	def check_for_updates(self):
 		self.update_button.setEnabled(False)
 		if self.available_update:
@@ -1667,6 +1778,7 @@ QLabel#settingsSection {{ font-size: {font_size('settings_heading_font_size')}px
 		self.rounding_slider.setValue(NUMERIC_DEFAULTS['corner_roundness'])
 		self.cleaning.setChecked(CLEANING_DEFAULT)
 		self.continuous_playback.setChecked(True)
+		self.listening_tracking.setChecked(True)
 		self.audio_output_choice.setCurrentIndex(0)
 		self.artwork_theme.setChecked(ARTWORK_THEME_DEFAULT)
 		self.artwork_theme_mode.setCurrentIndex(self.artwork_theme_mode.findData(ARTWORK_THEME_MODE_DEFAULT))
@@ -1703,6 +1815,7 @@ QLabel#settingsSection {{ font-size: {font_size('settings_heading_font_size')}px
 		self.settings.setValue('artwork_theme_enabled', self.artwork_theme.isChecked())
 		self.settings.setValue('audio_output_device', self.audio_output_choice.currentData())
 		self.settings.setValue('continuous_playback', self.continuous_playback.isChecked())
+		self.settings.setValue(TRACKING_KEY, self.listening_tracking.isChecked())
 		self.settings.setValue('artwork_theme_mode', self.artwork_theme_mode.currentData())
 		if persist_themes:
 			signature = json.dumps(self.presets, sort_keys=True)

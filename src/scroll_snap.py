@@ -24,6 +24,12 @@ def layout_bands(layout):
 	else:
 		rows = [[layout.itemAt(index)] for index in range(layout.count())]
 	for items in rows:
+		widgets = list(dict.fromkeys(item.widget() for item in items if item is not None and item.widget() is not None))
+		if len(widgets) == 1 and hasattr(widgets[0], 'scroll_bands') and widgets[0].isVisible():
+			offset = widgets[0].geometry().top()
+			bands.extend((offset + top, offset + bottom, offset + top, offset + bottom)
+						for top, bottom in widgets[0].scroll_bands())
+			continue
 		geometries = [item.geometry() for item in items if item is not None and not item.geometry().isEmpty()
 					and (item.widget() is None or item.widget().isVisible())]
 		if geometries:
