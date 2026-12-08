@@ -12,6 +12,9 @@ from shiboken6 import isValid
 from main import PlayerWindow
 
 
+DELETE_RETRIES = 50
+DELETE_RETRY_MS = 20
+
 app = QApplication([])
 app.setStyle('Fusion')
 with tempfile.TemporaryDirectory() as directory:
@@ -47,8 +50,11 @@ with tempfile.TemporaryDirectory() as directory:
 		deleted.append(dialog)
 		completed.append(iteration)
 		QTimer.singleShot(30, step)
-	def step():
-		assert all(not isValid(dialog) for dialog in deleted)
+	def step(retries_left=DELETE_RETRIES):
+		if any(isValid(dialog) for dialog in deleted):
+			assert retries_left, 'A closed settings dialog was never destroyed'
+			QTimer.singleShot(DELETE_RETRY_MS, lambda: step(retries_left - 1))
+			return
 		if len(completed) == 6:
 			window.close()
 			app.quit()

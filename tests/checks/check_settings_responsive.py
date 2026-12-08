@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication, QFormLayout, QWidget
 from main import PlayerWindow
 from theme_settings import SettingsSectionLabel, ThemeSettingsDialog
 from themes import ThemedComboBox, button_text_sizing
+from waiting import wait_until
 
 
 app = QApplication([])
@@ -33,8 +34,8 @@ with TemporaryDirectory() as directory:
 			dialog.tabs.setCurrentIndex(index)
 			QTest.qWait(40)
 			assert dialog.size().width() == width
-			while dialog.action_row.pager.spring.moving:
-				QTest.qWait(16)
+			wait_until(lambda: not (dialog.action_row.timer.isActive() or dialog.page_layout_timer.isActive()
+					or dialog.action_row.pager.spring.moving))
 			row = dialog.action_row
 			assert row.shown_items()
 			for button in row.shown_items():

@@ -32,6 +32,7 @@ with tempfile.TemporaryDirectory() as directory:
 	window = PlayerWindow(settings)
 	window.show()
 	QTest.qWait(50)
+	waiting.wait_for_saved_library(window)
 	wait_until(lambda: not window.scanners)
 	window.edit_theme_settings()
 	dialog = window.settings_dialog

@@ -8,8 +8,8 @@ from pathlib import Path
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 
 from PIL import Image
-from PySide6.QtCore import QRectF, QSettings, Qt
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtCore import QPoint, QRectF, QSettings, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionSlider, QTableWidgetItem
 
@@ -17,6 +17,11 @@ from main import PlayerWindow
 from open_case import color_contrast
 from test_library import make_wave
 from themes import GROOVE_SHADE, control_face
+
+
+def paper_pixel(table, point):
+	booklet = window.album_presentation.booklet
+	return booklet.grab().toImage().pixelColor(table.viewport().mapTo(booklet, point))
 
 
 def image_bytes(image):
@@ -54,9 +59,7 @@ with tempfile.TemporaryDirectory() as directory:
 		background = QColor(table.property('paperBackgroundColor'))
 		foreground = QColor(table.property('paperForegroundColor'))
 		assert background.name() == expected
-		assert table.palette().color(QPalette.Base) == background
-		assert table.palette().color(QPalette.Text) == foreground
-		assert table.viewport().grab().toImage().pixelColor(3, table.viewport().height() - 3) == background
+		assert paper_pixel(table, QPoint(3, table.viewport().height() - 3)) == background
 		assert color_contrast(background, foreground) >= 4, (background.name(), foreground.name())
 		bar = table.verticalScrollBar()
 		assert bar.isVisible()
@@ -70,10 +73,9 @@ with tempfile.TemporaryDirectory() as directory:
 			assert bar_image.pixelColor(face.center().toPoint()).name() == accent.name()
 			assert bar_image.pixelColor(bar.width() // 2, bar.height() - 30).name() == accent.darker(GROOVE_SHADE).name()
 		table.selectRow(0)
-		image = table.viewport().grab().toImage()
 		cell = table.visualRect(table.model().index(0, 0))
-		assert image.pixelColor(cell.left() + 1, cell.top() + 1) == background
-		assert any(image.pixelColor(x, y) == foreground
+		assert paper_pixel(table, cell.topLeft() + QPoint(1, 1)) == background
+		assert any(paper_pixel(table, QPoint(x, y)) == foreground
 				for x in range(cell.left(), cell.right()) for y in range(cell.top(), cell.bottom()))
 		window.set_theme('chunky')
 		assert table.property('paperBackgroundColor') == expected

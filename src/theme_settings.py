@@ -465,7 +465,7 @@ class ThemeSettingsDialog(QDialog):
 		self.slider_preview_pending = False
 		self.preview_stylesheet = None
 		self.restoring = False
-		self.original_library_state = (parent.files.filePath(parent.tree.rootIndex()), parent.current_folder) if parent is not None and hasattr(parent, 'files') else None
+		self.original_library_state = parent.library_state() if parent is not None and hasattr(parent, 'library_state') else None
 		self.presets = saved_color_themes(settings)
 		self.persisted_presets = json.dumps(self.presets, sort_keys=True)
 		self.custom_colors = custom_color_settings(settings)
@@ -1130,6 +1130,8 @@ class ThemeSettingsDialog(QDialog):
 	def layout_actions(self):
 		narrow = self.width() < NARROW_WIDTH
 		self.action_buttons[0].setText('Reset defaults' if narrow else 'Restore defaults')
+		if self.available_update is None:
+			self.update_button.setText('Check now' if narrow else 'Check for updates')
 		for button in self.action_buttons:
 			button.setFixedHeight(button.sizeHint().height())
 		self.action_row.timer.start(0)
@@ -1765,6 +1767,10 @@ QLabel#settingsSection {{ font-size: {font_size('settings_heading_font_size')}px
 		if not self.isVisible() or self.tabs.currentWidget() is not area or not slider.isVisible():
 			self.pending_scroll_anchor = None
 			return
+		if self.page_layout_timer.isActive():
+			self.page_layout_timer.stop()
+			self.prepare_pages()
+		QApplication.sendPostedEvents(None, QEvent.LayoutRequest)
 		area.widget().layout().activate()
 		current_y = slider.mapTo(self, QPoint(0, slider.height() // 2)).y()
 		bar = area.verticalScrollBar()

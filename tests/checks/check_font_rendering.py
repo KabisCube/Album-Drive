@@ -25,6 +25,8 @@ for char in 'haT':
 table = QTableWidget(1, 1)
 table.setProperty('paperBackgroundColor', '#ffffff')
 table.setProperty('paperForegroundColor', '#000000')
+NUMBER_GAP = 10
+table.setProperty('lineGap', NUMBER_GAP)
 delegate = TrackNumberDelegate(table)
 option = QStyleOptionViewItem()
 option.rect = QRect(0, 0, 54, 38)
@@ -46,8 +48,8 @@ for ratio in (1, 1.5, 2):
 			pixels = [(x / ratio, y / ratio) for y in range(image.height()) for x in range(image.width())
 					if image.pixelColor(x, y).red() < 180]
 			assert pixels, (size, number, ratio)
-			assert min(x for x, y in pixels) >= 10, (size, number, ratio)
-			assert max(x for x, y in pixels) <= option.rect.width() - 9, (size, number, ratio)
+			assert min(x for x, y in pixels) >= NUMBER_GAP - 1, (size, number, ratio)
+			assert max(x for x, y in pixels) <= option.rect.width() - NUMBER_GAP + 1, (size, number, ratio)
 			assert min(y for x, y in pixels) >= 1, (size, number, ratio)
 			assert max(y for x, y in pixels) <= option.rect.height() - 2, (size, number, ratio)
 

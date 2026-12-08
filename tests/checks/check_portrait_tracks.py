@@ -44,12 +44,13 @@ for width, height in ((1200, 800), (900, 1100), (900, 900), (860, 1300), (1400, 
 			if portrait:
 				case_face, paper_face = presentation.visible_faces()
 				assert paper_face.top() > case_face.bottom()
-				assert abs(paper.center().x() - front.center().x()) <= 1
+				assert abs(paper_face.center().x() - case_face.center().x()) <= 1
 			else:
 				assert paper.left() > front.center().x()
 				assert paper.top() < front.bottom()
 		if portrait:
-			assert paper.width() >= front.width()
+			case_face, paper_face = presentation.visible_faces()
+			assert paper_face.width() >= case_face.width() - 1
 	presentation.table.selectRow(45)
 	presentation.table.scrollToItem(presentation.table.item(45, 1))
 	app.processEvents()

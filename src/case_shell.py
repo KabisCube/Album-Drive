@@ -18,6 +18,7 @@ CASE_SHADOW_ENABLED = True
 CASE_SHADOW_DEPTH = 8
 DEFAULT_GRID_CASE_WIDTH = GRID_CASE_WIDTH * NUMERIC_DEFAULTS['album_scale'] / 100
 CASE_RADIUS = 2.4
+CASE_EDGE_INSET = .4  # the molded plastic edge sits this far inside the case's box, in case units
 CASE_COLOR = '#dddddd'
 def case_frame_color():
 	background = QColor(control_property('themeBackground') or '#808080')
@@ -35,7 +36,7 @@ def paint_live_frame(painter, target, color):
 	sleeve = sleeve_rect(rect)
 	spine = QRectF(0, sleeve.top(), sleeve.left() - 3.4, sleeve.height())
 	outline = QPainterPath()
-	outline.addRoundedRect(rect.adjusted(.4, .4, -.4, -.4), CASE_RADIUS, CASE_RADIUS)
+	outline.addRoundedRect(rect.adjusted(CASE_EDGE_INSET, CASE_EDGE_INSET, -CASE_EDGE_INSET, -CASE_EDGE_INSET), CASE_RADIUS, CASE_RADIUS)
 	contents = QPainterPath()
 	contents.addRect(sleeve)
 	contents.addRect(spine)
@@ -50,6 +51,13 @@ def paint_live_frame(painter, target, color):
 	painter.fillPath(outline.subtracted(rims), color)
 	painter.fillPath(rims.intersected(outline).subtracted(contents), color.darker(140))
 	painter.restore()
+
+
+def case_edge(target):
+	"""Where a case drawn in target really ends: its plastic edge, a little inside the box."""
+	inset_x = target.width() / CASE_WIDTH * CASE_EDGE_INSET
+	inset_y = target.height() / CASE_HEIGHT * CASE_EDGE_INSET
+	return target.adjusted(inset_x, inset_y, -inset_x, -inset_y)
 
 
 def case_depth(width):
@@ -86,7 +94,7 @@ def case_shadow(widget, rect, shadow_offset):
 	offset = control_offset(widget, rect, case_depth(rect.width()))
 	target = rect.translated(-offset)
 	scale_x, scale_y = rect.width() / CASE_WIDTH, rect.height() / CASE_HEIGHT
-	face = target.adjusted(scale_x * .4, scale_y * .4, -scale_x * .4, -scale_y * .4)
+	face = case_edge(target)
 	return control_shadow_body(round(face.width(), 3), round(face.height(), 3),
 							round(CASE_RADIUS * min(scale_x, scale_y), 3), round(offset.x(), 3), round(offset.y(), 3),
 							round(shadow_offset.x(), 3), round(shadow_offset.y(), 3)).translated(face.topLeft())
@@ -101,7 +109,7 @@ def paint_cd_case(painter, widget, rect, pixmap, key='', angle=0, visible=None, 
 	offset = control_offset(widget, rect, depth)
 	target = rect.translated(-offset)
 	scale_x, scale_y = rect.width() / CASE_WIDTH, rect.height() / CASE_HEIGHT
-	face = target.adjusted(scale_x * .4, scale_y * .4, -scale_x * .4, -scale_y * .4)
+	face = case_edge(target)
 	painter.save()
 	painter.setRenderHint(QPainter.Antialiasing)
 	painter.setRenderHint(QPainter.SmoothPixmapTransform)
@@ -215,7 +223,7 @@ def cached_shell_image(tray_color=''):
 	rect = QRectF(0, 0, CASE_WIDTH, CASE_HEIGHT)
 	frame = QColor(CASE_COLOR)
 	painter.setBrush(frame)
-	painter.drawRoundedRect(rect.adjusted(.4, .4, -.4, -.4), CASE_RADIUS, CASE_RADIUS)
+	painter.drawRoundedRect(rect.adjusted(CASE_EDGE_INSET, CASE_EDGE_INSET, -CASE_EDGE_INSET, -CASE_EDGE_INSET), CASE_RADIUS, CASE_RADIUS)
 	sleeve = sleeve_rect(rect)
 	painter.setBrush(frame.darker(140))
 	# The sleeve's spot is left in the rim's gray: wherever art falls short of its edge, the rim just
@@ -224,7 +232,7 @@ def cached_shell_image(tray_color=''):
 	tray = QColor(tray_color or '#343936')
 	spine = QRectF(0, sleeve.top(), sleeve.left() - 3.4, sleeve.height())
 	outline = QPainterPath()
-	outline.addRoundedRect(rect.adjusted(.4, .4, -.4, -.4), CASE_RADIUS, CASE_RADIUS)
+	outline.addRoundedRect(rect.adjusted(CASE_EDGE_INSET, CASE_EDGE_INSET, -CASE_EDGE_INSET, -CASE_EDGE_INSET), CASE_RADIUS, CASE_RADIUS)
 	painter.save()
 	painter.setClipPath(outline, Qt.IntersectClip)
 	painter.setBrush(frame.darker(140))

@@ -9,7 +9,7 @@ from responsive import running_on_android, wrap_freely
 from themes import CONTROL_HEADROOM, NUMERIC_DEFAULTS, PANEL_SHADE, WELL_WALL_SHADE, button_paint_rect, control_face, control_offset, control_shadow, control_shadow_body, corner_radius, paint_control, shadow_color, surface_depth, ui_depth
 from font_support import font_family_css
 from shiboken6 import isValid
-from case_shell import case_depth, case_shadow, case_shadow_depth, paint_cd_case, fitted_case_rect
+from case_shell import case_depth, case_edge, case_shadow, case_shadow_depth, paint_cd_case, fitted_case_rect
 from case_geometry import CASE_WIDTH, CASE_HEIGHT
 from scroll_shadows import paint_scroll_background
 from color_rules import artwork_text_color, color_contrast, comfortable_color
@@ -206,7 +206,7 @@ class CaseFront(QWidget):
 		return fitted_case_rect(self.rect())
 
 	def visible_face(self):
-		return visible_case_face(QRectF(self.rect()))
+		return visible_case_face(QRectF(self.rect()), self)
 
 	def paintEvent(self, event):
 		if self.pixmap.isNull():
@@ -221,10 +221,11 @@ class CaseFront(QWidget):
 		paint_cd_case(painter, self, target, self.pixmap, self.sheen_key, visible=lighting, shadow=self.casts_shadow)
 
 
-def visible_case_face(rect):
-	"""Where the case face is drawn: its depth lifts it above the fitted rect, so the thickness ends at its bottom."""
+def visible_case_face(rect, widget):
+	"""Where the case face is drawn, in widget's coordinates: its depth lifts it above the fitted rect, and leans it
+	sideways by where it sits in the window, so the thickness shows below and to one side."""
 	case = fitted_case_rect(rect)
-	return case.translated(0, -case_depth(case.width()))
+	return case_edge(case.translated(-control_offset(widget, case, case_depth(case.width()))))
 
 
 TRACK_LIST_GAP = 12
@@ -512,7 +513,7 @@ class AlbumPresentation(QWidget):
 			left = (self.width() - case_width) / 2
 			top = 8
 			# Line the track list's front face up with the case face above it, one gap below the case's thickness.
-			case_face = visible_case_face(QRectF(left, top - 4 * self.progress, case_width, case_height))
+			case_face = visible_case_face(QRectF(left, top - 4 * self.progress, case_width, case_height), self)
 			paper_left = case_face.left() - self.paper_face_insets[0]
 			paper_width = case_face.width() + sum(self.paper_face_insets)
 			finish = case_face.bottom() + case_depth(case_face.width()) + TRACK_LIST_GAP - self.paper_face_top
@@ -529,7 +530,7 @@ class AlbumPresentation(QWidget):
 			left = (self.width() - case_width - paper_width + 8) / 2
 			# The track list spans the full height of the case face beside it.
 			case_top = 8 + (available_height - case_height) / 2
-			case_face = visible_case_face(QRectF(left, case_top - 4 * self.progress, case_width, case_height))
+			case_face = visible_case_face(QRectF(left, case_top - 4 * self.progress, case_width, case_height), self)
 			top = case_face.top() - self.paper_face_top
 			paper_height = case_face.height() + self.paper_face_top + self.paper_face_bottom
 			front_rect = QRectF(0, 0, case_width * scale, case_height * scale)
@@ -541,7 +542,7 @@ class AlbumPresentation(QWidget):
 		front_rect.translate(0, 6 * (1 - self.progress) - 4 * self.progress)
 		extent = paper_rect.height() if portrait else paper_rect.width()
 		# Hide the paper only where it is still tucked under the visible case, not under the case's margins.
-		case_face = visible_case_face(front_rect)
+		case_face = visible_case_face(front_rect, self)
 		edge = (case_face.bottom() + case_depth(case_face.width()) - paper_rect.y() if portrait else case_face.right() - paper_rect.x())
 		cut = max(0, min(extent, edge))
 		visible = (QRectF(0, cut, paper_width, paper_height - cut) if portrait else

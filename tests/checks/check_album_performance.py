@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication
 from case_finish import paint_case_finish, scratch_overlay
 from library import Album
 from main import PlayerWindow, cd_case_image
+from waiting import wait_for_saved_library, wait_until
 
 
 app = QApplication([])
@@ -27,10 +28,8 @@ with tempfile.TemporaryDirectory() as directory:
 	window.resize(1200, 800)
 	window.show()
 	QTest.qWait(50)
-	deadline = time.monotonic() + 5
-	while window.scanners and time.monotonic() < deadline:
-		QTest.qWait(20)
-	assert not window.scanners
+	wait_for_saved_library(window)
+	wait_until(lambda: not window.scanners, 5)
 	window.albums = [Album(root / f'Album {index:04}', f'Album {index}', 'Artist', []) for index in range(2000)]
 	start = time.perf_counter()
 	window.apply_album_sort()
@@ -41,10 +40,7 @@ with tempfile.TemporaryDirectory() as directory:
 	with patch('main.cd_case_image', wraps=cd_case_image) as render:
 		renders = lambda: sum(1 for call in render.call_args_list if call.args[1] == 'Album 0')
 		window.album_icon(0)
-		deadline = time.monotonic() + 5
-		while 0 not in window.case_source_cache and time.monotonic() < deadline:
-			QTest.qWait(20)
-		assert 0 in window.case_source_cache
+		wait_until(lambda: 0 in window.case_source_cache, 5, 'The first album case never finished loading')
 		assert renders() == 1
 		for percent in (60, 85, 125, 150, 50):
 			window.album_size.setValue(percent)
@@ -62,9 +58,7 @@ with tempfile.TemporaryDirectory() as directory:
 		for percent in range(51, 151):
 			window.album_size.setValue(percent)
 		assert layout.call_count == 0
-		deadline = time.monotonic() + 2
-		while not layout.call_count and time.monotonic() < deadline:
-			QTest.qWait(20)
+		wait_until(lambda: layout.call_count, 2)
 		assert layout.call_count == 1, layout.call_count
 		window.album_size.setValue(149)
 		window.album_size.setSliderDown(False)
@@ -83,9 +77,6 @@ with tempfile.TemporaryDirectory() as directory:
 	painter.end()
 	assert misses > 0 and scratch_overlay.cache_info().misses == misses
 	window.close()
-	deadline = time.monotonic() + 5
-	while window.scanners and time.monotonic() < deadline:
-		QTest.qWait(20)
-	assert not window.scanners
+	wait_until(lambda: not window.scanners, 5)
 	QTest.qWait(100)
 print(f'PASS: 2000 albums laid out in {layout_ms:.1f} ms, zoom reuses sources, drag coalesced, bounded caches and bottom scroll')

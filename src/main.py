@@ -2071,8 +2071,11 @@ class PlayerWindow(QMainWindow):
 		self.library_retry = QTimer(self)
 		self.library_retry.setSingleShot(True)
 		self.library_retry.timeout.connect(lambda: self.library_waiting and self.open_library_when_reachable(*self.library_waiting))
+		self.saved_library_timer = QTimer(self)
+		self.saved_library_timer.setSingleShot(True)
+		self.saved_library_timer.timeout.connect(self.open_saved_library)
 		if not self.first_run_needed:
-			QTimer.singleShot(0, self.open_saved_library)
+			self.saved_library_timer.start(0)
 		geometry = self.settings.value('window_geometry')
 		if geometry is not None:
 			self.restoreGeometry(geometry)
@@ -2512,9 +2515,18 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 	def open_saved_library(self):
 		# library_opened is set by select_folder once the folder really opens. Until then the tree can pick
 		# entries by itself, and those must not be scanned or saved over the music folder still being reached.
+		self.open_library_when_reachable(*self.saved_library())
+
+	def saved_library(self):
 		last = Path(str(self.settings.value('folder', music_directory())))
-		browser_root = Path(str(self.settings.value('browser_root', last)))
-		self.open_library_when_reachable(browser_root, last)
+		return Path(str(self.settings.value('browser_root', last))), last
+
+	def library_state(self):
+		if self.library_waiting is not None:
+			return *self.library_waiting, True
+		if self.saved_library_timer.isActive():
+			return *self.saved_library(), True
+		return self.files.filePath(self.tree.rootIndex()), self.current_folder, False
 
 	def open_library_when_reachable(self, root, selected=None):
 		"""Open a saved music folder once it answers. A network share may be asleep or offline,
@@ -2631,7 +2643,7 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 			return None
 		self.prepared_settings = None
 		dialog.original_settings = {key: self.settings.value(key) for key in self.settings.allKeys()}
-		dialog.original_library_state = (self.files.filePath(self.tree.rootIndex()), self.current_folder)
+		dialog.original_library_state = self.library_state()
 		return dialog
 
 	def apply_settings(self):
@@ -2674,8 +2686,11 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 			self.refresh_audio_output()
 		dialog = getattr(self, 'settings_dialog', None)
 		if dialog is not None and dialog.restoring and dialog.original_library_state is not None:
-			root, selected = dialog.original_library_state
-			if selected is not None:
+			root, selected, waiting = dialog.original_library_state
+			if waiting:
+				if self.library_waiting != (root, selected):
+					self.open_library_when_reachable(root, selected)
+			elif selected is not None:
 				if self.current_folder != selected or self.files.filePath(self.tree.rootIndex()) != root:
 					self.select_folder(Path(root), selected)
 			else:

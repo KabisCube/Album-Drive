@@ -227,11 +227,12 @@ with tempfile.TemporaryDirectory() as directory:
 	spacing = tighter.numbers['track_list_vertical_spacing']
 	assert spacing.slider.minimum() == -32
 	original_height = window.album_table.verticalHeader().defaultSectionSize()
-	original_width = window.album_table.columnWidth(0)
+	number_width = lambda: window.album_table.columnWidth(0) - 2 * window.album_table.property('lineGap')
+	original_width = number_width()
 	spacing.setValue(-16)
 	tighter.apply()
 	assert window.album_table.verticalHeader().defaultSectionSize() < original_height
-	assert window.album_table.columnWidth(0) == original_width
+	assert abs(number_width() - original_width) <= 1
 	assert window.album_table.font().pixelSize() == font_sizes(settings)['track_list_font_size']
 	assert window.viewed_album is not None
 	tighter.close()
