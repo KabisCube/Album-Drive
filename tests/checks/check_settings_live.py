@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory() as directory:
 	assert dialog.option_labels[dialog.colors['theme_highlight_color']].text() == 'Button color'
 	for key, title in (('folder_vertical_spacing', 'Vertical spacing'), ('folder_font_size', 'Text scale'),
 					('logo_font_size', 'Text scale'), ('button_size', 'Size'), ('ui_thickness', 'Thickness'),
-					('button_sound_volume', 'Volume'), ('hover_rotation', 'Random rotation'), ('main_font_size', 'Text size')):
+					('button_sound_volume', 'Volume'), ('hover_rotation', 'Random rotation'), ('main_font_size', 'Text scale')):
 		assert dialog.option_labels[dialog.numbers[key]].text() == title
 	for checkbox in (dialog.continuous_playback, dialog.artwork_theme, dialog.cleaning):
 		label = dialog.option_labels[checkbox]

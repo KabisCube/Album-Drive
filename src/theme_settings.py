@@ -271,8 +271,9 @@ class SettingsFormLayout(QFormLayout):
 
 
 class NumericSlider(QWidget):
-	def __init__(self, default, low, high, suffix, step, display_scale=1, display_offset=0):
+	def __init__(self, default, low, high, suffix, step, display_scale=1, display_offset=0, percent_of=None):
 		super().__init__()
+		self.percent_of = percent_of
 		self.setProperty('settingsRow', True)
 		self.fractional = isinstance(default, float)
 		self.display_offset = display_offset
@@ -293,6 +294,9 @@ class NumericSlider(QWidget):
 		self.setValue(default)
 
 	def update_label(self):
+		if self.percent_of:
+			self.label.setText(f'{round(100 * self.value() / self.percent_of)}{self.suffix}')
+			return
 		self.label.setText(f'{(self.value() - self.display_offset) * self.display_scale:g}{self.suffix}')
 
 	def value(self):
@@ -772,7 +776,7 @@ class ThemeSettingsDialog(QDialog):
 			'track_list_font_size': 'Text scale', 'track_list_vertical_spacing': 'Vertical spacing',
 			'folder_vertical_spacing': 'Vertical spacing', 'folder_font_size': 'Text scale',
 			'settings_vertical_spacing': 'Vertical spacing', 'settings_heading_font_size': 'Heading text scale',
-			'main_font_size': 'Text size', 'logo_font_size': 'Text scale',
+			'main_font_size': 'Text scale', 'logo_font_size': 'Text scale',
 			'handwriting_font_size': 'Text scale', 'hover_rotation': 'Random rotation', 'hover_growth': 'Zoom',
 			'hover_lift': 'Lift', 'album_vertical_spacing': 'Vertical spacing',
 			'theme_button_fill': 'Background color', 'theme_button_text_color': 'Content color',
@@ -1278,11 +1282,12 @@ class ThemeSettingsDialog(QDialog):
 			label = label.replace('size', 'scale')
 			default, low, high, suffix, step = 100, 75, 125, ' %', 1
 		elif key == 'main_font_size':
-			high = MAX_FONT_SIZE
+			high, suffix = MAX_FONT_SIZE, ' %'
 		# Keep existing percentage-based preferences and saved themes intact,
 		# while showing and stepping button depth in actual pixels.
 		control = NumericSlider(default, low, high, suffix, step, display_scale=.04 if key == 'ui_thickness' else 1,
-								display_offset=NUMERIC_DEFAULTS[key] if key in ('settings_vertical_spacing', 'folder_vertical_spacing', 'track_list_vertical_spacing') else 0)
+								display_offset=NUMERIC_DEFAULTS[key] if key in ('settings_vertical_spacing', 'folder_vertical_spacing', 'track_list_vertical_spacing') else 0,
+								percent_of=NUMERIC_DEFAULTS[key] if key == 'main_font_size' else None)
 		control.setObjectName(key)
 		control.slider.setAccessibleName(label)
 		setting_key = FONT_SCALE_KEYS[key] if scalable else key
