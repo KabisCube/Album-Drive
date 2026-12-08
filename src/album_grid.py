@@ -8,9 +8,9 @@ from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QMimeData, QPoint, 
 from PySide6.QtGui import QCursor, QDrag, QPainter, QPixmap, QTransform
 from PySide6.QtWidgets import QAbstractItemView, QApplication, QListWidget, QScroller, QStyledItemDelegate
 from themes import CLEANING_DEFAULT, NUMERIC_DEFAULTS, control_offset, control_shadow
-from case_shell import CASE_DEPTH, CASE_SHADOW_DEPTH, case_frame_color, paint_cd_case
+from case_shell import case_depth, case_frame_color, case_shadow_depth, paint_cd_case
 from responsive import running_on_android
-from case_geometry import CASE_WIDTH, CASE_HEIGHT
+from case_geometry import CASE_WIDTH, CASE_HEIGHT, GRID_CASE_WIDTH
 from scroll_shadows import ScrollEdgeFade as AlbumEdgeFade
 from wheel_steps import WheelSteps
 
@@ -69,9 +69,9 @@ class AlbumGrid(QListWidget):
 		bounds = QTransform().rotate(angle).mapRect(QRectF(
 			-rect.width() / 2, -rect.height() / 2, rect.width(), rect.height()))
 		bounds.translate(rect.center())
-		depth_offset = QTransform().rotate(angle).map(-control_offset(self.viewport(), rect, CASE_DEPTH))
+		depth_offset = QTransform().rotate(angle).map(-control_offset(self.viewport(), rect, case_depth(rect.width())))
 		bounds = bounds.united(bounds.translated(depth_offset))
-		bounds = bounds.united(bounds.translated(control_shadow(CASE_SHADOW_DEPTH)))
+		bounds = bounds.united(bounds.translated(control_shadow(case_shadow_depth(rect.width()))))
 		# Protect the edges of the whole album grid, not the moving viewport.
 		# All cases must translate by exactly the scroll distance, even when
 		# their tilt would otherwise extend past the visible bottom edge.
@@ -92,9 +92,9 @@ class AlbumGrid(QListWidget):
 			bounds = QTransform().rotate(angle).mapRect(QRectF(
 				-rect.width() / 2, -rect.height() / 2, rect.width(), rect.height()))
 			bounds.translate(center)
-			depth_offset = QTransform().rotate(angle).map(-control_offset(self.viewport(), rect, CASE_DEPTH))
+			depth_offset = QTransform().rotate(angle).map(-control_offset(self.viewport(), rect, case_depth(rect.width())))
 			bounds = bounds.united(bounds.translated(depth_offset))
-			bounds = bounds.united(bounds.translated(control_shadow(CASE_SHADOW_DEPTH)))
+			bounds = bounds.united(bounds.translated(control_shadow(case_shadow_depth(rect.width()))))
 		dx = dy = 0
 		if fits_x:
 			dx = max(0, viewport.left() - bounds.left()) - max(0, bounds.right() - viewport.right())
@@ -166,7 +166,7 @@ class AlbumGrid(QListWidget):
 		view = self.viewport().rect()
 		ratio = self.devicePixelRatioF()
 		tag = self.baked_tag(rect, source, key)
-		margin = 2 * (CASE_DEPTH + CASE_SHADOW_DEPTH) + 4
+		margin = 2 * (case_depth(rect.width()) + case_shadow_depth(rect.width())) + 4
 		baked = self.baked_cases.get(tag)
 		if baked is None:
 			if self._frame_bakes is not None:
@@ -473,7 +473,7 @@ class AlbumGrid(QListWidget):
 
 	def set_album_scale(self, percent):
 		percent = max(50, min(150, percent))
-		size = QSize(round(328 * percent / 100), round(328 * CASE_HEIGHT / CASE_WIDTH * percent / 100))
+		size = QSize(round(GRID_CASE_WIDTH * percent / 100), round(GRID_CASE_WIDTH * CASE_HEIGHT / CASE_WIDTH * percent / 100))
 		if size == self.iconSize():
 			return
 		self.scroll_animation.stop()
@@ -699,9 +699,9 @@ class AlbumGrid(QListWidget):
 		source = icon if isinstance(icon, QPixmap) else icon.pixmap(self.iconSize() * 2)
 		rect, angle = self.case_geometry(self.visualItemRect(self.currentItem()), self.currentRow())
 		bounds = QTransform().rotate(angle).mapRect(QRectF(-rect.width()/2, -rect.height()/2, rect.width(), rect.height()))
-		depth_offset = QTransform().rotate(angle).map(-control_offset(self.viewport(), rect, CASE_DEPTH))
+		depth_offset = QTransform().rotate(angle).map(-control_offset(self.viewport(), rect, case_depth(rect.width())))
 		bounds = bounds.united(bounds.translated(depth_offset))
-		bounds = bounds.united(bounds.translated(control_shadow(CASE_SHADOW_DEPTH)))
+		bounds = bounds.united(bounds.translated(control_shadow(case_shadow_depth(rect.width()))))
 		bounds = bounds.adjusted(-2, -2, 2, 2)
 		ratio = self.devicePixelRatioF()
 		preview = QPixmap(math.ceil(bounds.width() * ratio), math.ceil(bounds.height() * ratio))

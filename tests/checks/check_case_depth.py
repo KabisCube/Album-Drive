@@ -7,7 +7,7 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
-from case_shell import CASE_COLOR, CASE_DEPTH, CASE_SHADOW_ENABLED, paint_cd_case
+from case_shell import CASE_COLOR, CASE_SHADOW_ENABLED, case_depth, paint_cd_case
 from case_geometry import CASE_PIXMAP_SIZE, CASE_WIDTH, sleeve_rect
 from main import cd_case_pixmap
 from themes import control_offset
@@ -21,8 +21,8 @@ assert source.size() == CASE_PIXMAP_SIZE
 assert source.toImage().pixelColor(0, 0).alpha() == 0
 for thickness in (0, 100, 300):
 	app.setProperty('uiThickness', thickness)
-	depth = CASE_DEPTH
 	for rect in (QRectF(20, 30, 240, 219), QRectF(640, 30, 240, 219)):
+		depth = case_depth(rect.width())
 		layer = QPixmap(window.size())
 		layer.fill(Qt.transparent)
 		painter = QPainter(layer)
@@ -99,7 +99,7 @@ painter.scale(4, 4)
 painted = paint_cd_case(painter, window, rect, source, shadow=False)
 painter.end()
 image = layer.toImage()
-offset = control_offset(window, rect, CASE_DEPTH)
+offset = control_offset(window, rect, case_depth(rect.width()))
 sleeve = sleeve_rect(painted)
 x = painted.left() + .4 * rect.width() / CASE_WIDTH + offset.x() / 2
 for edge, direction in ((sleeve.top(), 1), (sleeve.bottom(), -1)):

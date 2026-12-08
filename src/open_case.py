@@ -9,7 +9,7 @@ from responsive import running_on_android, wrap_freely
 from themes import CONTROL_HEADROOM, NUMERIC_DEFAULTS, PANEL_SHADE, WELL_WALL_SHADE, button_paint_rect, control_face, control_offset, control_shadow, control_shadow_body, corner_radius, paint_control, shadow_color, surface_depth, ui_depth
 from font_support import font_family_css
 from shiboken6 import isValid
-from case_shell import CASE_DEPTH, CASE_SHADOW_DEPTH, case_shadow, paint_cd_case, fitted_case_rect
+from case_shell import case_depth, case_shadow, case_shadow_depth, paint_cd_case, fitted_case_rect
 from case_geometry import CASE_WIDTH, CASE_HEIGHT
 from scroll_shadows import paint_scroll_background
 from color_rules import artwork_text_color, color_contrast, comfortable_color
@@ -222,8 +222,9 @@ class CaseFront(QWidget):
 
 
 def visible_case_face(rect):
-	"""Where the case face is drawn: its depth lifts it CASE_DEPTH above the fitted rect, so the thickness ends at its bottom."""
-	return fitted_case_rect(rect).translated(0, -CASE_DEPTH)
+	"""Where the case face is drawn: its depth lifts it above the fitted rect, so the thickness ends at its bottom."""
+	case = fitted_case_rect(rect)
+	return case.translated(0, -case_depth(case.width()))
 
 
 TRACK_LIST_GAP = 12
@@ -514,7 +515,7 @@ class AlbumPresentation(QWidget):
 			case_face = visible_case_face(QRectF(left, top - 4 * self.progress, case_width, case_height))
 			paper_left = case_face.left() - self.paper_face_insets[0]
 			paper_width = case_face.width() + sum(self.paper_face_insets)
-			finish = case_face.bottom() + CASE_DEPTH + TRACK_LIST_GAP - self.paper_face_top
+			finish = case_face.bottom() + case_depth(case_face.width()) + TRACK_LIST_GAP - self.paper_face_top
 			paper_height = max(1, top + available_height - 4 - finish)
 			front_rect = QRectF(0, 0, case_width * scale, case_height * scale)
 			front_rect.moveCenter(QRectF(left, top, case_width, case_height).center())
@@ -541,7 +542,7 @@ class AlbumPresentation(QWidget):
 		extent = paper_rect.height() if portrait else paper_rect.width()
 		# Hide the paper only where it is still tucked under the visible case, not under the case's margins.
 		case_face = visible_case_face(front_rect)
-		edge = (case_face.bottom() + CASE_DEPTH - paper_rect.y() if portrait else case_face.right() - paper_rect.x())
+		edge = (case_face.bottom() + case_depth(case_face.width()) - paper_rect.y() if portrait else case_face.right() - paper_rect.x())
 		cut = max(0, min(extent, edge))
 		visible = (QRectF(0, cut, paper_width, paper_height - cut) if portrait else
 				QRectF(cut, 0, paper_width - cut, paper_height))
@@ -561,7 +562,8 @@ class AlbumPresentation(QWidget):
 		color = shadow_color()
 		case = QPainterPath()
 		if not self.front.pixmap.isNull():
-			case = case_shadow(self.front, self.front.image_rect(), control_shadow(CASE_SHADOW_DEPTH)).translated(
+			case_rect = self.front.image_rect()
+			case = case_shadow(self.front, case_rect, control_shadow(case_shadow_depth(case_rect.width()))).translated(
 				QPointF(self.front.pos()) + FLOATING_SHADOW)
 			painter.fillPath(case, color)
 		if self.booklet.isVisible():

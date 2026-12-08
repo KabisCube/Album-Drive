@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QDialog, QGridLayout, QHBoxLayout, QLabel, QSizePo
 
 from app_theme import artwork_theme_colors
 from case_geometry import CASE_HEIGHT, CASE_WIDTH
-from case_shell import CASE_DEPTH, fitted_case_rect, paint_cd_case
+from case_shell import CASE_DEPTH, case_depth, fitted_case_rect, paint_cd_case
 from file_paths import filesystem_path
 from listening_stats import SECONDS_PER_MINUTE, listening_time
 from responsive import ScreenFit, wrap_freely
@@ -93,7 +93,8 @@ class CaseView(QWidget):
 		super().resizeEvent(event)
 		if self.header is not None:
 			height = self.header.heightForWidth(self.width())
-			space_above_case = self.case_rect().top() - CASE_DEPTH
+			case = self.case_rect()
+			space_above_case = case.top() - case_depth(case.width())
 			self.header.setGeometry(0, round((space_above_case - height) / 2), self.width(), height)
 
 	def paintEvent(self, event):

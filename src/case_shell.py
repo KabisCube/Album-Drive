@@ -7,13 +7,16 @@ from PIL import Image
 from PySide6.QtCore import QPointF, QRectF, QSizeF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPolygonF, QTransform
 from case_finish import paint_case_finish
-from case_geometry import CASE_WIDTH, CASE_HEIGHT, CASE_PIXMAP_SIZE, sleeve_rect
-from themes import control_body, control_offset, control_property, control_shadow, control_shadow_body, shadow_color
+from case_geometry import CASE_WIDTH, CASE_HEIGHT, CASE_PIXMAP_SIZE, GRID_CASE_WIDTH, sleeve_rect
+from themes import (NUMERIC_DEFAULTS, control_body, control_offset, control_property, control_shadow, control_shadow_body,
+	shadow_color)
 
 
+# Thickness and shadow of a case as wide as the album list's at its default zoom; other sizes scale from these.
 CASE_DEPTH = 6
 CASE_SHADOW_ENABLED = True
 CASE_SHADOW_DEPTH = 8
+DEFAULT_GRID_CASE_WIDTH = GRID_CASE_WIDTH * NUMERIC_DEFAULTS['album_scale'] / 100
 CASE_RADIUS = 2.4
 CASE_COLOR = '#dddddd'
 def case_frame_color():
@@ -49,10 +52,22 @@ def paint_live_frame(painter, target, color):
 	painter.restore()
 
 
-def fitted_case_rect(rect, bottom=False, depth=CASE_DEPTH, shadow_depth=CASE_SHADOW_DEPTH):
+def case_depth(width):
+	return CASE_DEPTH * width / DEFAULT_GRID_CASE_WIDTH
+
+
+def case_shadow_depth(width):
+	return CASE_SHADOW_DEPTH * width / DEFAULT_GRID_CASE_WIDTH
+
+
+def fitted_case_rect(rect, bottom=False, depth=None, shadow_depth=None):
 	"""The case, as large as fits in rect: centred, or with `bottom` sat on its floor so spare height goes above.
 
-	`depth` and `shadow_depth` are the case's thickness and shadow, for a case drawn smaller than usual."""
+	`depth` and `shadow_depth` are the case's thickness and shadow; left out, they scale with the fitted case."""
+	if depth is None or shadow_depth is None:
+		width = fitted_case_rect(rect, bottom, depth or 0, shadow_depth or 0).width()
+		depth = case_depth(width) if depth is None else depth
+		shadow_depth = case_shadow_depth(width) if shadow_depth is None else shadow_depth
 	shadow = control_shadow(shadow_depth)
 	available = QRectF(rect).adjusted(depth - shadow.x(), depth, -depth, -shadow.y())
 	# Too small for even the case's depth and shadow, the room left is negative, and scaling to it would
@@ -68,7 +83,7 @@ def fitted_case_rect(rect, bottom=False, depth=CASE_DEPTH, shadow_depth=CASE_SHA
 
 def case_shadow(widget, rect, shadow_offset):
 	"""The shadow footprint of a case fitted in rect, in the widget's coordinates."""
-	offset = control_offset(widget, rect, CASE_DEPTH)
+	offset = control_offset(widget, rect, case_depth(rect.width()))
 	target = rect.translated(-offset)
 	scale_x, scale_y = rect.width() / CASE_WIDTH, rect.height() / CASE_HEIGHT
 	face = target.adjusted(scale_x * .4, scale_y * .4, -scale_x * .4, -scale_y * .4)
@@ -78,9 +93,11 @@ def case_shadow(widget, rect, shadow_offset):
 
 
 def paint_cd_case(painter, widget, rect, pixmap, key='', angle=0, visible=None, shadow=True,
-				depth=CASE_DEPTH, shadow_depth=CASE_SHADOW_DEPTH):
+				depth=None, shadow_depth=None):
 	if rect.isEmpty():
 		return
+	depth = case_depth(rect.width()) if depth is None else depth
+	shadow_depth = case_shadow_depth(rect.width()) if shadow_depth is None else shadow_depth
 	offset = control_offset(widget, rect, depth)
 	target = rect.translated(-offset)
 	scale_x, scale_y = rect.width() / CASE_WIDTH, rect.height() / CASE_HEIGHT

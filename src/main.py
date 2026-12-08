@@ -51,7 +51,7 @@ from raised_tooltip import install_raised_tooltips
 from scroll_shadows import paint_scroll_background
 from case_loader import CaseLoader, prepare_case
 from case_loader import fitted as fitted_size
-from case_shell import CASE_DEPTH, CASE_SHADOW_DEPTH, case_frame_color, paint_cd_case, paint_shell, fitted_case_rect
+from case_shell import case_depth, case_frame_color, case_shadow_depth, paint_cd_case, paint_shell, fitted_case_rect
 from themes import PANEL_SHADE, WELL_SHADE, WELL_WALL_SHADE, RaisedLabel, control_offset, control_shadow, paint_raised_surface, paint_underline, raised_surface_face, surface_depth
 from case_geometry import CASE_WIDTH, CASE_HEIGHT, CASE_PIXMAP_SIZE, sleeve_rect
 from color_rules import timeline_colors
@@ -404,22 +404,16 @@ class NowPlayingCover(QWidget):
 	def pixmap(self):
 		return self._pixmap
 
-	def size_fraction(self):
-		"""How large the case is drawn, from 1 at full size down to 0, as a drag shrinks it."""
-		full = self.heightForWidth(self.width())
-		return max(0.0, min(1.0, self.height() / full)) if full > 0 else 1.0
-
 	def case_depth(self):
-		"""The case's thickness, shrinking along with the case so a small one isn't oddly thick."""
-		return CASE_DEPTH * self.size_fraction()
+		return case_depth(self.image_rect().width())
 
 	def shadow_depth(self):
-		return CASE_SHADOW_DEPTH * self.size_fraction()
+		return case_shadow_depth(self.image_rect().width())
 
 	def image_rect(self):
 		# Sat on the floor: when the width, not the height, limits the case, the spare height goes above it,
 		# so the case and the title under it never shift as a drag nears full size.
-		return fitted_case_rect(self.contentsRect(), bottom=True, depth=self.case_depth(), shadow_depth=self.shadow_depth())
+		return fitted_case_rect(self.contentsRect(), bottom=True)
 
 	def case_center_x(self):
 		rect = self.image_rect()
@@ -435,7 +429,7 @@ class NowPlayingCover(QWidget):
 		area = QRectF(self.contentsRect())
 		area.setHeight(area.width() * 4)
 		rect = fitted_case_rect(area)
-		shift = control_offset(self, rect, CASE_DEPTH).x()
+		shift = control_offset(self, rect, case_depth(rect.width())).x()
 		return rect.left() - shift, rect.right() - shift
 
 	def on_case(self, position):
@@ -515,7 +509,7 @@ class NowPlayingCover(QWidget):
 	def paint_baked(self, painter, target):
 		"""Copy a finished case, stretching the last one while a swipe resizes it."""
 		ratio = self.devicePixelRatioF()
-		margin = 2 * (CASE_DEPTH + CASE_SHADOW_DEPTH) + 4
+		margin = 2 * (case_depth(target.width()) + case_shadow_depth(target.width())) + 4
 		theme = self.frozen_theme or QApplication.instance().property('themeBackground')
 		tag = self.sheen_key, self._pixmap.cacheKey(), ratio, theme
 		if tag != self.baked_tag or (not self.resizing and abs(target.width() - self.baked_width) > .5):
