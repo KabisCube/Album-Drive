@@ -9,7 +9,7 @@ from weakref import WeakSet
 import re
 
 from PySide6.QtCore import QElapsedTimer, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QIcon, QIconEngine, QPainter, QPainterPath, QPen, QPixmap, QRegion, QTransform, QWheelEvent
+from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QIcon, QIconEngine, QImage, QPainter, QPainterPath, QPen, QPixmap, QRegion, QTransform, QWheelEvent
 from PySide6.QtWidgets import QApplication, QAbstractItemView, QAbstractScrollArea, QCheckBox, QComboBox, QFrame, QLabel, QLayout, QListView, QMenu, QPushButton, QSlider, QStyle, QStyleOptionButton, QStyleOptionSlider, QStylePainter, QStyledItemDelegate, QTabBar, QToolButton, QVBoxLayout, QWidget
 from button_sounds import play_button_sound
 from snap_scroll import SnapPager, SpringScroll
@@ -47,6 +47,8 @@ LOGO_BACKGROUND_HEIGHT = 1.8
 LOGO_MAX_DEPTH = 12
 LOGO_BACKGROUND_TRIM = 2
 LOGO_VERTICAL_OFFSET = -2
+SHADOW_STEPS_PER_PX = 2  # the shadow starts a pixel out, so it never shows through the letters' soft top edges
+LOGO_SUPERSAMPLE = 4  # the lettering renders this much finer, so its dark extrusion can't bleed through the face's soft edges
 MARKER_COLOR_DEFAULT = '#1b2834'
 DEFAULT_THEME_IDS = ('album-drive-default', 'album-drive-default-light', 'album-drive-default-dark')
 THEME_FADE_MAX_SECONDS = 5
@@ -889,12 +891,7 @@ class ThemedButton(QPushButton):
 
 
 @lru_cache(maxsize=32)
-def lettering_shadow(font_name, text, depth):
-	shadow = QPainterPath()
-	shadow.setFillRule(Qt.WindingFill)
-	offset = control_shadow(depth)
-	if offset.isNull():
-		return shadow
+def lettering_body(font_name, text, depth):
 	font = QFont()
 	font.fromString(font_name)
 	path = QPainterPath()
@@ -903,8 +900,19 @@ def lettering_shadow(font_name, text, depth):
 	body.setFillRule(Qt.WindingFill)
 	for step in range(1, max(1, round(depth * 2)) + 1):
 		body.addPath(path.translated(0, min(depth, step * .5)))
-	steps = max(1, ceil(max(abs(offset.x()), abs(offset.y())) * 2))
-	for step in range(steps + 1):
+	return body
+
+
+@lru_cache(maxsize=32)
+def lettering_shadow(font_name, text, depth):
+	shadow = QPainterPath()
+	shadow.setFillRule(Qt.WindingFill)
+	offset = control_shadow(depth)
+	if offset.isNull():
+		return shadow
+	body = lettering_body(font_name, text, depth)
+	steps = max(1, ceil(max(abs(offset.x()), abs(offset.y())) * SHADOW_STEPS_PER_PX))
+	for step in range(min(steps, SHADOW_STEPS_PER_PX), steps + 1):
 		shadow.addPath(body.translated(offset * (step / steps)))
 	return shadow
 
@@ -918,6 +926,34 @@ def lettering_shadow_pixmap(font_name, text, depth, width, height, ratio, x, y, 
 	painter.setRenderHint(QPainter.Antialiasing)
 	painter.fillPath(lettering_shadow(font_name, text, depth).translated(x, y), QColor(0, 0, 0, alpha))
 	painter.end()
+	return layer
+
+
+@lru_cache(maxsize=32)
+def lettering_pixmap(font_name, text, color_name, depth, width, height, ratio, x, y):
+	scale = ratio * LOGO_SUPERSAMPLE
+	image = QImage(ceil(width * ratio) * LOGO_SUPERSAMPLE, ceil(height * ratio) * LOGO_SUPERSAMPLE,
+				QImage.Format_ARGB32_Premultiplied)
+	image.fill(Qt.transparent)
+	font = QFont()
+	font.fromString(font_name)
+	path = QPainterPath()
+	path.addText(x, y, font, text)
+	color = QColor(color_name)
+	painter = QPainter(image)
+	painter.setRenderHint(QPainter.Antialiasing)
+	painter.scale(scale, scale)
+	painter.setPen(Qt.NoPen)
+	if depth:
+		painter.setBrush(color.darker(150))
+		for step in range(1, max(1, round(depth * 2)) + 1):
+			painter.drawPath(path.translated(0, min(depth, step * .5)))
+	painter.setBrush(color)
+	painter.drawPath(path)
+	painter.end()
+	layer = QPixmap.fromImage(image.scaled(ceil(width * ratio), ceil(height * ratio), Qt.IgnoreAspectRatio,
+											Qt.SmoothTransformation))
+	layer.setDevicePixelRatio(ratio)
 	return layer
 
 
@@ -949,18 +985,18 @@ class ChunkyBrand(QLabel):
 		# Lettering and its own extrusion are centered on the face together.
 		position = QPointF(stripe.center().x() - bounds.center().x(),
 						stripe.center().y() + LOGO_BACKGROUND_TRIM / 2 - depth / 2 - bounds.center().y() + LOGO_VERTICAL_OFFSET)
-		path.translate(position)
 		color = QColor(app.property('brandTextColor') or '#afbe0c')
-		painter.setPen(Qt.NoPen)
 		if depth:
 			painter.drawPixmap(0, 0, lettering_shadow_pixmap(
 				self.font().toString(), self.text(), depth, self.width(), self.height(),
 				self.devicePixelRatioF(), position.x(), position.y(), shadow_color().alpha()))
-			painter.setBrush(color.darker(150))
-			for step in range(1, max(1, round(depth * 2)) + 1):
-				painter.drawPath(path.translated(0, min(depth, step * .5)))
-		painter.setBrush(color)
-		painter.drawPath(path)
+			painter.drawPixmap(0, 0, lettering_pixmap(
+				self.font().toString(), self.text(), color.name(), depth, self.width(), self.height(),
+				self.devicePixelRatioF(), position.x(), position.y()))
+		else:
+			painter.setPen(Qt.NoPen)
+			painter.setBrush(color)
+			painter.drawPath(path.translated(position))
 
 
 def scroll_past_control(widget, event):
