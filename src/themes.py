@@ -56,6 +56,7 @@ NUMERIC_DEFAULTS = {
 	'ui_scale': UI_SCALE_DEFAULT,
 	'case_open_volume': 70,
 	'case_close_volume': 70,
+	'case_speed': 100,
 	'theme_fade_seconds': 2.0,
 	'album_scale': 102,
 	'corner_roundness': 32,
@@ -86,6 +87,7 @@ NUMERIC_DEFAULTS = {
 	'album_horizontal_spacing': 5,
 	'album_vertical_spacing': 5,
 }
+CASE_SPEED_INSTANT = 200
 THEME_FADE_MS = round(NUMERIC_DEFAULTS['theme_fade_seconds'] * 1000)
 
 # Shared by the settings dialog, stylesheet, and custom-painted controls.
@@ -624,13 +626,14 @@ class ThemeSaveIcon(QIconEngine):
 class KnobIcon(QIconEngine):
 	"""Paint slider artwork in memory, without generating an SVG per color."""
 
-	def __init__(self, accent, rounding, depth):
+	def __init__(self, accent, rounding, depth, widget=None):
 		super().__init__()
 		self.accent, self.rounding = QColor(accent), rounding
 		self.depth = depth
+		self.widget = widget
 
 	def clone(self):
-		return KnobIcon(self.accent, self.rounding, self.depth)
+		return KnobIcon(self.accent, self.rounding, self.depth, self.widget)
 
 	def paint(self, painter, rect, mode, state):
 		painter.save()
@@ -641,7 +644,7 @@ class KnobIcon(QIconEngine):
 		canvas.moveCenter(QRectF(rect).center())
 		rounding = control_property('cornerRoundness')
 		accent = disabled_text_color(self.accent) if mode == QIcon.Disabled else self.accent
-		paint_control(painter, painter.device(), canvas, accent,
+		paint_control(painter, self.widget or painter.device(), canvas, accent,
 					depth=self.depth, rounding=self.rounding if rounding is None else rounding, shadow=True)
 		painter.restore()
 
@@ -654,10 +657,10 @@ class KnobIcon(QIconEngine):
 		return pixmap
 
 
-def accent_knob(accent, fill=None, size=36):
+def accent_knob(accent, fill=None, size=36, widget=None):
 	amount = control_property('cornerRoundness')
 	rounding = 100 if amount is None else amount
-	return QIcon(KnobIcon(accent, rounding, ui_depth()))
+	return QIcon(KnobIcon(accent, rounding, ui_depth(), widget))
 
 
 def draw_centered_text(painter, rect, font, text, color, fit=False):
@@ -1103,7 +1106,7 @@ QSlider::handle:horizontal { width: 48px; height: 36px; margin: -20px 0 -8px 0; 
 		painter.fillRect(fill, groove if self.isEnabled() else disabled_text_color(groove))
 		painter.restore()
 		accent_knob(app.property('themeAccent') or GRASS_GREEN,
-					app.property('buttonFill') or '#f7f5f1', size=24).paint(
+					app.property('buttonFill') or '#f7f5f1', size=24, widget=self).paint(
 						painter, handle, Qt.AlignCenter, QIcon.Normal if self.isEnabled() else QIcon.Disabled)
 		if layer is not None:
 			painter.end()

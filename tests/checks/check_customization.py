@@ -9,6 +9,7 @@ from unittest.mock import patch
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 
 from PySide6.QtCore import QSettings, QPoint, Qt
+from waiting import wait_until
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -42,7 +43,7 @@ with tempfile.TemporaryDirectory() as directory:
 	with patch('main.play_case_sound') as case_sound:
 		button_sound.reset_mock()
 		QTest.mouseClick(window.album_presentation, Qt.LeftButton, pos=QPoint(2, 2))
-		assert window.viewed_album is None
+		wait_until(lambda: window.viewed_album is None)
 		case_sound.assert_called_once_with('close')
 		button_sound.assert_not_called()
 	window.show_album(window.albums[0])

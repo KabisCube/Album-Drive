@@ -8,7 +8,7 @@ from pathlib import Path
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 
 from PIL import Image
-from PySide6.QtCore import QPoint, QRectF, QSettings, Qt
+from PySide6.QtCore import QAbstractAnimation, QPoint, QRectF, QSettings, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionSlider, QTableWidgetItem
@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory() as directory:
 		album.artwork = artwork
 		expected = window.album_paper_colors(artwork)['paperBackgroundColor']
 		window.show_album(album)
-		QTest.qWait(460)
+		wait_until(lambda: window.album_presentation.animation.state() != QAbstractAnimation.Running)
 		table = window.album_table
 		table.setRowCount(60)
 		for row in range(1, 60):

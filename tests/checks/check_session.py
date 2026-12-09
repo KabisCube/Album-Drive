@@ -65,6 +65,7 @@ with tempfile.TemporaryDirectory() as directory:
 	QTest.qWait(60)
 	assert restored.player.playbackState() != QMediaPlayer.PlayingState
 	assert restored.player.position() == 2350
+	assert restored.now_playing.expanded and restored.now_playing.progress == 1, 'a resumed song starts with Now Playing already open'
 	assert restored.album_table.currentRow() == 1
 	assert restored.current_folder == root / 'Other library'
 	assert restored.viewed_album.folder == album

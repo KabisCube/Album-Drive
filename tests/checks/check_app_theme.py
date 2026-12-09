@@ -9,7 +9,7 @@ from unittest.mock import patch
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 
 from PIL import Image
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QAbstractAnimation, QSettings, Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QSplitterHandle
@@ -71,6 +71,7 @@ with tempfile.TemporaryDirectory() as directory:
 			window.play_index(1, autoplay=False)
 			assert window.theme_fade is animation  # Same album preserves progress.
 			QTest.qWait(600)
+			wait_until(lambda: window.album_presentation.animation.state() != QAbstractAnimation.Running)
 			assert window.album_presentation.progress == 1.0
 			assert window.album_presentation.paper_opacity.opacity() == 1.0
 			assert window.theme_fade is animation

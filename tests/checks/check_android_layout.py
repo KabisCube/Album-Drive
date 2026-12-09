@@ -13,6 +13,7 @@ os.environ['QT_QPA_PLATFORM'] = f'offscreen:configfile={SCREEN.as_posix()}'
 
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtTest import QTest
+from waiting import wait_until
 from PySide6.QtWidgets import QAbstractButton, QAbstractScrollArea, QApplication, QLabel
 
 
@@ -78,7 +79,8 @@ with TemporaryDirectory(ignore_cleanup_errors=True) as directory:
 		assert played == [0], 'one tap plays a track on Android'
 		window.album_presentation.animation.setCurrentTime(window.album_presentation.animation.duration())
 		QTest.qWait(120)
-		assert not window.settings_button.isEnabled() and not window.save_theme_button.isEnabled()
+		wait_until(lambda: window.view_fade is None)
+		assert all(button.testAttribute(Qt.WA_TransparentForMouseEvents) for button in (window.settings_button, window.save_theme_button))
 		header_bottom = window.album_header.mapTo(window, window.album_header.rect().bottomLeft()).y()
 		assert window.album_artwork.mapTo(window, window.album_artwork.rect().topLeft()).y() < header_bottom
 		window.show_albums()

@@ -103,9 +103,50 @@ class AlbumGrid(QListWidget):
 		rect.translate(dx, dy)
 		return rect, angle
 
-	def paint_case(self, painter, cell, index):
-		if self.suppressed_album is not None and index.data(Qt.UserRole) == self.suppressed_album:
+	def fade_in_album(self, album, duration):
+		previous = self.fade_animations.pop(album, None)
+		if previous is not None:
+			previous.stop()
+		if not duration:
+			self.album_opacity.pop(album, None)
 			return
+		animation = QVariantAnimation(self)
+		animation.setDuration(duration)
+		animation.setStartValue(0.0)
+		animation.setEndValue(1.0)
+		self.album_opacity[album] = 0.0
+		animation.valueChanged.connect(lambda amount: self.set_album_opacity(album, amount))
+		animation.finished.connect(lambda: self.finish_album_fade(album, animation))
+		self.fade_animations[album] = animation
+		animation.start()
+
+	def set_album_opacity(self, album, amount):
+		self.album_opacity[album] = float(amount)
+		self.viewport().update()
+
+	def finish_album_fade(self, album, animation):
+		if self.fade_animations.get(album) is animation:
+			del self.fade_animations[album]
+			self.album_opacity.pop(album, None)
+		self.viewport().update()
+
+	def album_away(self, album):
+		return self.album_away_provider is not None and self.album_away_provider(album)
+
+	def paint_case(self, painter, cell, index):
+		album = index.data(Qt.UserRole)
+		if album == self.suppressed_album or album in self.flying_albums or self.album_away(album):
+			return
+		opacity = self.album_opacity.get(index.data(Qt.UserRole))
+		if opacity is not None:
+			painter.save()
+			painter.setOpacity(painter.opacity() * opacity)
+			self.paint_visible_case(painter, cell, index)
+			painter.restore()
+		else:
+			self.paint_visible_case(painter, cell, index)
+
+	def paint_visible_case(self, painter, cell, index):
 		icon = self.icon_provider(index.row()) if self.icon_provider is not None else index.data(Qt.DecorationRole)
 		if icon is None:
 			return
@@ -252,7 +293,11 @@ class AlbumGrid(QListWidget):
 		self._frame_bakes = None
 		self._rebake_queued = False
 		self.sheen_key_provider = None
+		self.album_away_provider = None
 		self.suppressed_album = None
+		self.flying_albums = set()
+		self.album_opacity = {}
+		self.fade_animations = {}
 		self.animations = {}
 		self.tilts = {}
 		self.tilt_animations = {}
@@ -609,8 +654,13 @@ class AlbumGrid(QListWidget):
 		if row != self.hover_row:
 			self.set_hover(-1)  # Layout/settings updates must not create new tilts.
 
+	def away_at(self, point):
+		index = self.indexAt(point)
+		return index.isValid() and self.album_away(index.data(Qt.UserRole))
+
 	def mouseMoveEvent(self, event):
-		self.set_hover(self.indexAt(event.position().toPoint()).row())
+		point = event.position().toPoint()
+		self.set_hover(-1 if self.away_at(point) else self.indexAt(point).row())
 		super().mouseMoveEvent(event)
 
 	def row_pitch(self):
@@ -682,7 +732,7 @@ class AlbumGrid(QListWidget):
 		self.setDropIndicatorShown(False)
 
 	def mousePressEvent(self, event):
-		if event.button() == Qt.RightButton:
+		if event.button() == Qt.RightButton or self.away_at(event.position().toPoint()):
 			event.accept()
 			return
 		super().mousePressEvent(event)
@@ -787,6 +837,11 @@ class AlbumGrid(QListWidget):
 		self._reflow_starts.clear()
 		self._reflow_targets.clear()
 		self.suppressed_album = None
+		self.flying_albums.clear()
+		for animation in self.fade_animations.values():
+			animation.stop()
+		self.fade_animations.clear()
+		self.album_opacity.clear()
 		self.scroll_animation.stop()
 		self.scroll_target = 0
 		self.tidy_timer.stop()

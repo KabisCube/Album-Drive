@@ -5,7 +5,7 @@ from pathlib import Path
 
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, QSettings, Qt
+from PySide6.QtCore import QAbstractAnimation, QPoint, QPointF, QRectF, QSettings, Qt
 from PySide6.QtGui import QFont, QFontDatabase, QPainterPath
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtTest import QTest
@@ -118,7 +118,7 @@ with tempfile.TemporaryDirectory() as directory:
 	window.grid.setCurrentRow(0)
 	QTest.mouseClick(window.grid.viewport(), Qt.LeftButton,
 					pos=window.grid.visualItemRect(window.grid.item(0)).center())
-	QTest.qWait(460)
+	wait_for(lambda: window.album_presentation.animation.state() != QAbstractAnimation.Running)
 	assert window.library_pages.currentWidget() == window.album_page
 	assert QApplication.activeModalWidget() is None
 	assert window.album_presentation.booklet.layout().count() == 2  # Album title and tracks.
@@ -138,6 +138,7 @@ with tempfile.TemporaryDirectory() as directory:
 	assert abs(case_face.top() - paper_face.top()) <= 2 and abs(case_face.bottom() - paper_face.bottom()) <= 2, (case_face, paper_face)
 	assert not hasattr(window, 'play_album_button')
 	assert not window.album_artwork.pixmap.isNull()
+	wait_for(lambda: window.view_fade is None)
 	assert window.grid.isVisible() and window.library_opacity.opacity() == .2
 	assert all(effect.opacity() == .2 for effect in window.album_header_opacities)
 	assert window.settings_button.graphicsEffect() is None
@@ -154,11 +155,11 @@ with tempfile.TemporaryDirectory() as directory:
 	assert window.library_pages.currentWidget() == window.album_page
 	for point in (QPoint(20, 2), QPoint(20, window.album_presentation.height() - 2)):
 		QTest.mouseClick(window.album_presentation, Qt.LeftButton, pos=point)
-		assert window.library_pages.currentIndex() == 0
+		wait_for(lambda: window.library_pages.currentIndex() == 0 and window.view_fade is None)
 		assert window.library_opacity.opacity() == 1
 		assert all(effect.opacity() == 1 for effect in window.album_header_opacities)
 		window.open_album(window.grid.item(0))
-		QTest.qWait(460)
+		wait_for(lambda: window.view_fade is None and window.album_presentation.animation.state() != QAbstractAnimation.Running)
 	window.grab().save(str(Path('build/previews/album-preview.png')))
 	window.show_albums()
 	assert window.library_pages.currentIndex() == 0

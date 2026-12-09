@@ -7,6 +7,7 @@ os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 
 from PIL import Image
 from PySide6.QtCore import QAbstractAnimation, QPoint, QSettings, Qt
+from waiting import wait_until
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from adaptive_workspace import TRANSPORT_TRIM_BOTTOM, TRANSPORT_TRIM_TOP
@@ -122,7 +123,8 @@ with TemporaryDirectory() as directory:
 		assert paper_face.top() > case_face.bottom()
 		window.grab().save('build/previews/compact-tracks.png')
 		window.back_button.click()
-		assert window.viewed_album is None and window.workspace.page == 'library'
+		wait_until(lambda: window.viewed_album is None)
+		assert window.workspace.page == 'library'
 		window.back_button.click()
 		animation = window.workspace.page_animation
 		animation.pause()
@@ -142,8 +144,8 @@ with TemporaryDirectory() as directory:
 		window.update_compact_navigation()
 		assert not window.back_button.isVisible() and window.back_action.isEnabled()
 		QTest.keyClick(window.album_table, Qt.Key_Back)
-		settle(window)
-		assert window.viewed_album is None and window.workspace.page == 'library'
+		wait_until(lambda: window.viewed_album is None)
+		assert window.workspace.page == 'library'
 		QTest.keyClick(window.grid, Qt.Key_Back)
 		settle(window)
 		assert window.workspace.page == 'browser'

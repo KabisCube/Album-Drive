@@ -51,20 +51,21 @@ with TemporaryDirectory() as directory:
 		with patch('main.play_case_sound') as sound:
 			window.show_album(album)
 			sound.assert_called_once_with('open')
+			wait_until(lambda: window.view_fade is None)
 			assert window.settings_button.isEnabled()
-			assert all(not control.isEnabled() for control in header_controls)
+			assert all(control.testAttribute(Qt.WA_TransparentForMouseEvents) for control in header_controls)
 			assert window.album_size.grab().toImage().pixelColor(knob) != active_knob
 			assert all(effect.opacity() == .2 for effect in window.album_header_opacities)
 			value = window.album_size.value()
-			QTest.mouseClick(window.album_size, Qt.LeftButton, pos=window.album_size.rect().topRight())
+			QTest.mouseClick(window, Qt.LeftButton, pos=window.album_size.mapTo(window, window.album_size.rect().topRight()))
 			assert window.album_size.value() == value
 			for control in header_controls[1:]:
 				signal = control.activated if control is window.sort_albums else control.clicked
 				clicks = QSignalSpy(signal)
-				QTest.mouseClick(control, Qt.LeftButton)
+				QTest.mouseClick(window, Qt.LeftButton, pos=control.mapTo(window, control.rect().center()))
 				assert clicks.count() == 0
 			window.grid.tidyStateChanged.emit(False)
-			assert not window.tidy_button.isEnabled()
+			assert window.tidy_button.testAttribute(Qt.WA_TransparentForMouseEvents)
 			window.show_album(album)
 			assert sound.call_count == 1
 			window.show_albums()
@@ -72,6 +73,7 @@ with TemporaryDirectory() as directory:
 			assert all(control.isEnabled() for control in header_controls)
 			assert window.album_size.grab().toImage().pixelColor(knob) == active_knob
 			window.show_album(album)
+			wait_until(lambda: window.view_fade is None)
 			window.queue = [(track, album) for track in album.tracks]
 			window.play_index(0, autoplay=False)
 			assert window.windowTitle() == f'{APP_NAME} — {album.tracks[0].title}'

@@ -17,17 +17,9 @@ Album Drive changes its theme to match each album's art. It can match the art as
 
 
 
-
-
-
 ## Building from source
 
 For building instuctions see [BUILDING.md](BUILDING.md).
-
-
-## Found a bug?
-
-Unexpected Python errors are recorded in `logs/errors.log` beside the app. Native crash details are recorded in `logs/crash.log`. If that folder is not writable, logs use the operating system's local app-data folder instead. If you run into bugs, please file a bug report with relevant crash and error logs.
 
 
 ## licenses

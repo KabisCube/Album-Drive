@@ -2,7 +2,8 @@
 
 An intro page, then the top album and the top song, then the total listening time.
 The album and song pages take their colors from the #1's artwork and, when its file is on this device,
-fade that music in while the page shows. Main playback pauses meanwhile and resumes when the recap closes.
+fade that music in while the page shows. Main playback fades out under it, and fades back in once the
+recap's music has faded out at the end.
 """
 
 from pathlib import Path
@@ -14,7 +15,7 @@ from PySide6.QtWidgets import QDialog, QGridLayout, QHBoxLayout, QLabel, QSizePo
 
 from app_theme import artwork_theme_colors
 from case_geometry import CASE_HEIGHT, CASE_WIDTH
-from case_shell import CASE_DEPTH, case_depth, fitted_case_rect, paint_cd_case
+from case_shell import CASE_DEPTH, fitted_case_rect, paint_cd_case
 from file_paths import filesystem_path
 from listening_stats import SECONDS_PER_MINUTE, listening_time
 from responsive import ScreenFit, wrap_freely
@@ -28,6 +29,7 @@ TITLE_BAR_ROOM = 48
 # Layout
 SMALLEST_CASE_HEIGHT = 64
 ROW_GAP = 12
+HEADER_TOP_GAP = 4 * ROW_GAP
 COLUMN_GAP = 14
 
 # Text
@@ -39,6 +41,7 @@ MUTED_TEXT_MIX = .35
 # Music
 FADE_IN_MS = 2500
 FADE_OUT_MS = 600
+CLOSE_FADE_MS = 1500
 
 
 def counted(count, word):
@@ -79,23 +82,20 @@ class CaseView(QWidget):
 		header_room = 0
 		if header is not None:
 			header.setParent(self)
-			header_room = header.sizeHint().height() + 2 * ROW_GAP
+			header_room = HEADER_TOP_GAP + header.sizeHint().height() + ROW_GAP
 		self.setMinimumSize(case_width_for(SMALLEST_CASE_HEIGHT), SMALLEST_CASE_HEIGHT + 2 * CASE_DEPTH + header_room)
 		self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
 	def case_rect(self):
 		if self.header is None:
 			return fitted_case_rect(QRectF(self.rect()))
-		header_room = self.header.heightForWidth(self.width()) + 2 * ROW_GAP
+		header_room = HEADER_TOP_GAP + self.header.heightForWidth(self.width()) + ROW_GAP
 		return fitted_case_rect(QRectF(self.rect()).adjusted(0, header_room, 0, 0), bottom=True)
 
 	def resizeEvent(self, event):
 		super().resizeEvent(event)
 		if self.header is not None:
-			height = self.header.heightForWidth(self.width())
-			case = self.case_rect()
-			space_above_case = case.top() - case_depth(case.width())
-			self.header.setGeometry(0, round((space_above_case - height) / 2), self.width(), height)
+			self.header.setGeometry(0, HEADER_TOP_GAP, self.width(), self.header.heightForWidth(self.width()))
 
 	def paintEvent(self, event):
 		painter = QPainter(self)
@@ -126,42 +126,6 @@ def big_label(text, scale):
 	return label
 
 
-class RankedList(QWidget):
-	def __init__(self, entries, parent=None):
-		super().__init__(parent)
-		self.setProperty('settingsRow', True)
-		grid = QGridLayout(self)
-		grid.setContentsMargins(0, 0, 0, 0)
-		grid.setHorizontalSpacing(COLUMN_GAP)
-		grid.setVerticalSpacing(ROW_GAP)
-		grid.setColumnStretch(1, 1)
-		if not entries:
-			grid.addWidget(plain_label('Nothing yet.', 'muted'), 0, 0)
-			return
-		for row, entry in enumerate(entries):
-			grid.addWidget(QLabel(f'{row + 1}'), row, 0, Qt.AlignCenter)
-			text = QWidget()
-			text.setProperty('settingsRow', True)
-			lines = QVBoxLayout(text)
-			lines.setContentsMargins(0, 0, 0, 0)
-			lines.setSpacing(0)
-			lines.addWidget(plain_label(entry.name))
-			if entry.detail:
-				lines.addWidget(plain_label(entry.detail, 'muted'))
-			lines.addWidget(plain_label(plays_text(entry.count), 'muted'))
-			grid.addWidget(text, row, 1, Qt.AlignVCenter)
-
-	def row_bands(self):
-		grid = self.layout()
-		bands = []
-		for row in range(grid.rowCount()):
-			geometries = [grid.itemAtPosition(row, column).geometry() for column in range(grid.columnCount())
-						if grid.itemAtPosition(row, column) is not None]
-			if geometries:
-				bands.append((min(rect.top() for rect in geometries), max(rect.bottom() + 1 for rect in geometries)))
-		return bands
-
-
 class RunnersUp(QWidget):
 	def __init__(self, entries, parent=None):
 		super().__init__(parent)
@@ -178,7 +142,13 @@ class RecapMusic(QObject):
 	def __init__(self, host, parent=None):
 		super().__init__(parent)
 		self.host_player = host.player
+		self.host_audio = host.audio
+		self.host_volume = host.audio.volume()
 		self.resume_host = False
+		self.host_fade = QVariantAnimation(host)
+		self.host_fade.setDuration(FADE_IN_MS)
+		self.host_fade.valueChanged.connect(self.host_audio.setVolume)
+		self.host_fade.finished.connect(self.host_faded)
 		self.volume = host.audio.volume()
 		self.audio = QAudioOutput(host.audio.device(), self)
 		self.audio.setVolume(0)
@@ -187,43 +157,71 @@ class RecapMusic(QObject):
 		self.fade = QVariantAnimation(self)
 		self.fade.valueChanged.connect(self.audio.setVolume)
 		self.fade.finished.connect(self.faded)
+		self.after_fade = None
 		self.path = None
 
 	def play(self, path):
 		if not path or path == self.path or not filesystem_path(Path(path)).is_file():
 			return
-		if self.host_player.playbackState() == QMediaPlayer.PlayingState:
-			self.host_player.pause()
+		if self.host_player.playbackState() == QMediaPlayer.PlayingState and not self.resume_host:
 			self.resume_host = True
+			self.fade_host(0)
 		self.path = path
 		if self.player.playbackState() == QMediaPlayer.PlayingState:
-			self.fade_to(0, FADE_OUT_MS)
+			self.fade_to(0, FADE_OUT_MS, self.start)
 		else:
 			self.start()
 
-	def fade_to(self, volume, duration):
+	def fade_host(self, volume):
+		self.host_fade.stop()
+		self.host_fade.setStartValue(self.host_audio.volume())
+		self.host_fade.setEndValue(float(volume))
+		self.host_fade.start()
+
+	def host_faded(self):
+		if self.host_fade.endValue() == 0:
+			self.host_player.pause()
+			self.host_audio.setVolume(self.host_volume)
+
+	def fade_to(self, volume, duration, after=None):
 		self.fade.stop()
+		self.after_fade = after
 		self.fade.setStartValue(self.audio.volume())
 		self.fade.setEndValue(float(volume))
 		self.fade.setDuration(duration)
 		self.fade.start()
 
 	def faded(self):
-		if self.fade.endValue() == 0:
-			self.start()
+		after, self.after_fade = self.after_fade, None
+		if after is not None:
+			after()
 
 	def start(self):
 		self.player.setSource(QUrl.fromLocalFile(str(Path(self.path).resolve())))
 		self.player.play()
 		self.fade_to(self.volume, FADE_IN_MS)
 
+	def fade_out(self, then):
+		if self.player.playbackState() != QMediaPlayer.PlayingState:
+			self.stop()
+			then()
+			return
+		self.fade_to(0, CLOSE_FADE_MS, lambda: (self.stop(), then()))
+
 	def stop(self):
 		self.fade.stop()
+		self.after_fade = None
 		self.player.stop()
 		self.player.setSource(QUrl())
-		if self.resume_host:
-			self.resume_host = False
+		if not self.resume_host:
+			self.host_fade.deleteLater()
+			return
+		self.resume_host = False
+		if self.host_player.playbackState() != QMediaPlayer.PlayingState:
+			self.host_audio.setVolume(0)
 			self.host_player.play()
+		self.host_fade.finished.connect(self.host_fade.deleteLater)
+		self.fade_host(self.host_volume)
 
 
 class RecapDialog(QDialog):
@@ -234,6 +232,7 @@ class RecapDialog(QDialog):
 		self.setWindowTitle(f'{period_name(summary)} recap')
 		self.setAttribute(Qt.WA_DeleteOnClose)
 		self.music = RecapMusic(host, self)
+		self.closing = False
 		self.looks = []
 		outer = QVBoxLayout(self)
 		self.pages = QStackedWidget()
@@ -337,5 +336,9 @@ class RecapDialog(QDialog):
 		self.next_button.update()
 
 	def done(self, result):
-		self.music.stop()
-		super().done(result)
+		if self.closing:
+			return
+		self.closing = True
+		self.back_button.setEnabled(False)
+		self.next_button.setEnabled(False)
+		self.music.fade_out(lambda: super(RecapDialog, self).done(result))

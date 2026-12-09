@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory() as directory:
 			app.processEvents()
 			assert before_hover == window.grab(area).toImage(), 'Slider changed after hover following resize'
 	window.show_album(window.albums[0], play_sound=False)
-	app.processEvents()
+	wait_until(lambda: window.view_fade is None)
 	assert window.album_size.paint_opacity == .2
 	check_knob()
 	window.show_albums(play_sound=False)

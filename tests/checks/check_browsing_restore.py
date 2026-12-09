@@ -34,6 +34,7 @@ with tempfile.TemporaryDirectory() as directory:
 	window.tree.expand(index)
 	wait_until(lambda: window.files.rowCount(index) == 80 and window.tree.verticalScrollBar().maximum() > 740)
 	window.tree.verticalScrollBar().setValue(740)
+	window.tree.top_snap.snap_now()  # The folder list rests on whole rows.
 	window.grid.setCurrentRow(67)
 	window.grid.finish_reflow()
 	window.grid.verticalScrollBar().setValue(window.grid.nearest_row_snap(1700))  # The album list rests on whole rows.
@@ -47,6 +48,16 @@ with tempfile.TemporaryDirectory() as directory:
 	window.close()
 	QTest.qWait(80)
 	restored = PlayerWindow(QSettings(settings.fileName(), QSettings.IniFormat))
+	assert restored.tree.folders_hidden, 'the folder list waits out the restore instead of jumping'
+	shown_positions = []
+	restored.tree.verticalScrollBar().valueChanged.connect(
+		lambda value: shown_positions.append(value) if not restored.tree.folders_hidden else None)
+	original_show_folders = restored.tree.show_folders
+	def show_folders():
+		if restored.tree.folders_hidden:
+			shown_positions.append(restored.tree.verticalScrollBar().value())
+		original_show_folders()
+	restored.tree.show_folders = show_folders
 	restored.show()
 	wait_for_saved_library(restored)
 	wait_until(lambda: restored.queue_index == 0 and not restored.scanners and not restored.browsing_restore_timer.isActive())
@@ -54,6 +65,7 @@ with tempfile.TemporaryDirectory() as directory:
 	assert Path(restored.files.filePath(restored.tree.currentIndex())) == artist
 	assert restored.tree.isExpanded(restored.files.index(str(artist)))
 	assert restored.tree.verticalScrollBar().value() == browser_scroll
+	assert not restored.tree.folders_hidden and shown_positions and set(shown_positions) == {browser_scroll}, shown_positions
 	assert restored.grid.verticalScrollBar().value() == album_scroll
 	assert restored.albums[restored.grid.currentItem().data(Qt.UserRole)].folder == selected
 	assert restored.queue[0][1].folder == playing.folder

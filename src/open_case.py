@@ -2,11 +2,11 @@
 
 from io import BytesIO
 from PIL import Image
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QRectF, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QFont, QFontInfo, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QFont, QFontInfo, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap, QRegion, QTransform
 from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QLabel, QStyle, QStyledItemDelegate, QStyleOptionSlider, QTableWidget, QVBoxLayout, QWidget
 from responsive import running_on_android, wrap_freely
-from themes import CONTROL_HEADROOM, NUMERIC_DEFAULTS, PANEL_SHADE, WELL_WALL_SHADE, button_paint_rect, control_face, control_offset, control_shadow, control_shadow_body, corner_radius, paint_control, shadow_color, surface_depth, ui_depth
+from themes import CASE_SPEED_INSTANT, CONTROL_HEADROOM, NUMERIC_DEFAULTS, PANEL_SHADE, WELL_WALL_SHADE, button_paint_rect, control_face, control_offset, control_shadow, control_shadow_body, corner_radius, paint_control, shadow_color, surface_depth, ui_depth
 from font_support import font_family_css
 from shiboken6 import isValid
 from case_shell import case_depth, case_edge, case_shadow, case_shadow_depth, paint_cd_case, fitted_case_rect
@@ -200,16 +200,19 @@ class CaseFront(QWidget):
 		self.sheen_key = ''
 		self.lighting_source = None
 		self.casts_shadow = True
+		self.flight_rect = None
+		self.flight_angle = 0.0
+		self.drawn_elsewhere = False
 		self.setStyleSheet('background: transparent;')
 
 	def image_rect(self):
-		return fitted_case_rect(self.rect())
+		return self.flight_rect if self.flight_rect is not None else fitted_case_rect(self.rect())
 
 	def visible_face(self):
 		return visible_case_face(QRectF(self.rect()), self)
 
 	def paintEvent(self, event):
-		if self.pixmap.isNull():
+		if self.pixmap.isNull() or self.drawn_elsewhere:
 			return
 		painter = QPainter(self)
 		painter.setRenderHint(QPainter.SmoothPixmapTransform)
@@ -218,7 +221,7 @@ class CaseFront(QWidget):
 		if self.lighting_source is not None and isValid(self.lighting_source):
 			origin = self.mapFromGlobal(self.lighting_source.mapToGlobal(QPoint()))
 			lighting = QRectF(self.lighting_source.rect()).translated(origin)
-		paint_cd_case(painter, self, target, self.pixmap, self.sheen_key, visible=lighting, shadow=self.casts_shadow)
+		paint_cd_case(painter, self, target, self.pixmap, self.sheen_key, self.flight_angle, lighting, self.casts_shadow)
 
 
 def visible_case_face(rect, widget):
@@ -230,6 +233,29 @@ def visible_case_face(rect, widget):
 
 TRACK_LIST_GAP = 12
 PAPER_FADE_STEP_MS = 33
+REVEAL_MS = 420
+CASE_FLIGHT_MS = 440
+PAPER_DELAY_MS = 100
+FLIGHT_MS = PAPER_DELAY_MS + REVEAL_MS
+PAPER_FADE_SPEED = 4
+FLIGHT_FADE_START = .6
+REPAINT_SLACK = 2
+
+
+def scaled_rect(rect, factor, center):
+	return QRectF(center + (rect.topLeft() - center) * factor, rect.size() * factor)
+
+
+def case_duration(ms):
+	normal = NUMERIC_DEFAULTS['case_speed']
+	speed = QApplication.instance().property('caseSpeed') or normal
+	if speed >= CASE_SPEED_INSTANT:
+		return 0
+	scale = normal / speed if speed <= normal else (CASE_SPEED_INSTANT - speed) / (CASE_SPEED_INSTANT - normal)
+	return round(ms * scale)
+REVEAL_EASING = QEasingCurve(QEasingCurve.OutCubic)
+GLIDE_EASING = QEasingCurve(QEasingCurve.BezierSpline)
+GLIDE_EASING.addCubicBezierSegment(QPointF(.2, 0), QPointF(0, 1), QPointF(1, 1))
 
 
 TITLE_BAND_GAP = -3.4  # space above and below the album name, measured from the border thickness
@@ -293,6 +319,10 @@ class AlbumPresentation(QWidget):
 		self.setStyleSheet('QWidget#albumPresentation { background: transparent; }')
 		self.setMinimumSize(160, 180)
 		self.progress = 1.0
+		self.flight = 1.0
+		self.flight_origin = None
+		self.flight_angle = 0.0
+		self.flight_layer = None
 		self.paper_background = None
 		self.paper_palette = ()
 		self.artwork_text_color = None
@@ -345,10 +375,8 @@ class AlbumPresentation(QWidget):
 		self.front = CaseFront(self)
 		self.front.casts_shadow = False
 		self.animation = QVariantAnimation(self)
-		self.animation.setDuration(420)
 		self.animation.setStartValue(0.0)
 		self.animation.setEndValue(1.0)
-		self.animation.setEasingCurve(QEasingCurve.OutCubic)
 		self.animation.valueChanged.connect(self.advance)
 		self.animation.finished.connect(self.finish)
 		self.portrait_mix = None
@@ -362,20 +390,42 @@ class AlbumPresentation(QWidget):
 		self.layout_animation.valueChanged.connect(self.advance_layout)
 		self.update_theme()
 
-	def reveal(self, front):
+	def reveal(self, front, origin=None, angle=0.0, layer=None):
 		self.animation.stop()
+		self.flight_origin = origin
+		self.flight_layer = layer if origin is not None else None
+		self.flight_angle = angle
+		self.animation.setDuration(case_duration(FLIGHT_MS if origin is not None else REVEAL_MS))
 		self.front.pixmap = front
 		self.advance(0.0)
 		self.front.raise_()
-		self.animation.start()
+		if self.animation.duration():
+			self.animation.start()
+		else:
+			self.finish()
 
-	def advance(self, progress):
-		self.progress = float(progress)
-		self.paper_opacity.setOpacity(min(1.0, self.progress * 4))
+	def advance(self, time):
+		time = float(time)
+		if self.flight_origin is None:
+			self.flight = 1.0
+			self.progress = REVEAL_EASING.valueForProgress(time)
+		else:
+			elapsed = time * FLIGHT_MS
+			self.flight = GLIDE_EASING.valueForProgress(min(1.0, elapsed / CASE_FLIGHT_MS))
+			self.progress = REVEAL_EASING.valueForProgress(max(0.0, elapsed - PAPER_DELAY_MS) / REVEAL_MS)
+		self.paper_opacity.setOpacity(min(1.0, self.progress * PAPER_FADE_SPEED))
 		self.arrange()
 
 	def finish(self):
 		self.advance(1.0)
+		self.flight_origin = None
+
+	def drop_flight_layer(self):
+		layer, self.flight_layer = self.flight_layer, None
+		self.front.drawn_elsewhere = False
+		if layer is not None:
+			layer.hide()
+		return layer
 
 	def advance_layout(self, amount):
 		self.portrait_mix = float(amount)
@@ -497,23 +547,26 @@ class AlbumPresentation(QWidget):
 	def mouseReleaseEvent(self, event):
 		point = event.position().toPoint()
 		if event.button() == Qt.LeftButton:
-			if not (self.front.geometry().contains(point) or self.booklet.geometry().contains(point)):
+			case = self.front.flight_rect if self.front.flight_rect is not None else QRectF(self.front.geometry())
+			if not (case.contains(point) or self.booklet.geometry().contains(point)):
 				self.dismissed.emit()
 			event.accept()
 		else:
 			super().mouseReleaseEvent(event)
 
-	def layout_rects(self, portrait):
+	def layout_rects(self, portrait, progress=None):
+		progress = self.progress if progress is None else progress
 		width = max(1, min(self.width() - 20, 1200))
 		available_height = max(1, self.height() - 16)
-		scale = .94 + .06 * self.progress
+		lift = 1.0 if self.flight_origin is not None else self.progress
+		scale = .94 + .06 * lift
 		if portrait:
 			case_width = min(width - 12, available_height * .52 * CASE_WIDTH / CASE_HEIGHT, 640)
 			case_height = case_width * CASE_HEIGHT / CASE_WIDTH
 			left = (self.width() - case_width) / 2
 			top = 8
 			# Line the track list's front face up with the case face above it, one gap below the case's thickness.
-			case_face = visible_case_face(QRectF(left, top - 4 * self.progress, case_width, case_height), self)
+			case_face = visible_case_face(QRectF(left, top - 4 * lift, case_width, case_height), self)
 			paper_left = case_face.left() - self.paper_face_insets[0]
 			paper_width = case_face.width() + sum(self.paper_face_insets)
 			finish = case_face.bottom() + case_depth(case_face.width()) + TRACK_LIST_GAP - self.paper_face_top
@@ -521,7 +574,7 @@ class AlbumPresentation(QWidget):
 			front_rect = QRectF(0, 0, case_width * scale, case_height * scale)
 			front_rect.moveCenter(QRectF(left, top, case_width, case_height).center())
 			start = finish - paper_height - 28
-			paper_y = start + (finish - start) * self.progress
+			paper_y = start + (finish - start) * progress
 			paper_rect = QRectF(paper_left, paper_y, paper_width, paper_height)
 		else:
 			case_width = min(width * .55, available_height * CASE_WIDTH / CASE_HEIGHT, 640)
@@ -530,16 +583,18 @@ class AlbumPresentation(QWidget):
 			left = (self.width() - case_width - paper_width + 8) / 2
 			# The track list spans the full height of the case face beside it.
 			case_top = 8 + (available_height - case_height) / 2
-			case_face = visible_case_face(QRectF(left, case_top - 4 * self.progress, case_width, case_height), self)
+			case_face = visible_case_face(QRectF(left, case_top - 4 * lift, case_width, case_height), self)
 			top = case_face.top() - self.paper_face_top
 			paper_height = case_face.height() + self.paper_face_top + self.paper_face_bottom
 			front_rect = QRectF(0, 0, case_width * scale, case_height * scale)
 			front_rect.moveCenter(QRectF(left, case_top, case_width, case_height).center())
 			finish = case_face.right() + TRACK_LIST_GAP - self.paper_face_insets[0]
 			start = finish - paper_width - 16
-			paper_x = start + (finish - start) * self.progress
+			paper_x = start + (finish - start) * progress
 			paper_rect = QRectF(paper_x, top, paper_width, paper_height)
-		front_rect.translate(0, 6 * (1 - self.progress) - 4 * self.progress)
+		paper_rect = self.scaled_paper(paper_rect, scale, front_rect.center()).translated(0, 6 * (1 - lift))
+		paper_width, paper_height = paper_rect.width(), paper_rect.height()
+		front_rect.translate(0, 6 * (1 - lift) - 4 * lift)
 		extent = paper_rect.height() if portrait else paper_rect.width()
 		# Hide the paper only where it is still tucked under the visible case, not under the case's margins.
 		case_face = visible_case_face(front_rect, self)
@@ -548,6 +603,16 @@ class AlbumPresentation(QWidget):
 		visible = (QRectF(0, cut, paper_width, paper_height - cut) if portrait else
 				QRectF(cut, 0, paper_width - cut, paper_height))
 		return front_rect, paper_rect, visible
+
+	def scaled_paper(self, rect, factor, center):
+		frame = 1 - factor
+		left, right = self.paper_face_insets
+		scaled = scaled_rect(rect, factor, center)
+		return scaled.adjusted(-frame * left, -frame * self.paper_face_top, frame * right, frame * self.paper_face_bottom)
+
+	def tucked_paper_rect(self):
+		landscape, portrait = (self.layout_rects(portrait, 0.0)[1] for portrait in (False, True))
+		return lerp_rect(landscape, portrait, self.portrait_mix or 0.0)
 
 	def visible_faces(self):
 		"""The case face and the track list face, in this widget's coordinates."""
@@ -562,10 +627,12 @@ class AlbumPresentation(QWidget):
 		painter.setPen(Qt.NoPen)
 		color = shadow_color()
 		case = QPainterPath()
-		if not self.front.pixmap.isNull():
+		if not self.front.pixmap.isNull() and not self.front.drawn_elsewhere:
 			case_rect = self.front.image_rect()
-			case = case_shadow(self.front, case_rect, control_shadow(case_shadow_depth(case_rect.width()))).translated(
-				QPointF(self.front.pos()) + FLOATING_SHADOW)
+			case = case_shadow(self.front, case_rect, control_shadow(case_shadow_depth(case_rect.width())))
+			center = case_rect.center()
+			turn = QTransform().translate(center.x(), center.y()).rotate(self.front.flight_angle).translate(-center.x(), -center.y())
+			case = turn.map(case).translated(QPointF(self.front.pos()) + FLOATING_SHADOW * self.flight)
 			painter.fillPath(case, color)
 		if self.booklet.isVisible():
 			# One shadow: where the two overlap it is not darkened twice.
@@ -590,7 +657,26 @@ class AlbumPresentation(QWidget):
 		else:
 			front_rect, paper_rect, visible = (lerp_rect(start, end, self.portrait_mix) for start, end in
 											zip(self.layout_rects(False), self.layout_rects(True)))
-		self.front.setGeometry(front_rect.toRect())
+		if self.flight_origin is not None and self.flight < 1:
+			landing = fitted_case_rect(QRectF(front_rect.toRect()))
+			self.front.setGeometry(self.rect())
+			origin = self.flight_origin.translated(QPointF(self.mapFromGlobal(QPoint())))
+			self.front.flight_rect = lerp_rect(origin, landing, self.flight)
+			self.front.flight_angle = self.flight_angle * (1 - self.flight)
+			self.front.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+			growth = self.front.flight_rect.width() / landing.width()
+			paper_rect = self.scaled_paper(paper_rect, growth, landing.center()).translated(self.front.flight_rect.center() - landing.center())
+			if self.flight_layer is not None:
+				self.front.drawn_elsewhere = True
+				self.flight_layer.place(self.front.pixmap, self.front.sheen_key, self.front.lighting_source,
+					self.front.flight_rect.translated(QPointF(self.mapToGlobal(QPoint()))), self.front.flight_angle, self.flight)
+		else:
+			if self.flight_layer is not None:
+				self.drop_flight_layer().release()
+			self.front.setGeometry(front_rect.toRect())
+			self.front.flight_rect = None
+			self.front.flight_angle = 0.0
+			self.front.setAttribute(Qt.WA_TransparentForMouseEvents, False)
 		self.booklet.setGeometry(paper_rect.toRect())
 		self.booklet.setVisible(self.progress > 0 and not visible.isEmpty())
 		face = control_face(button_paint_rect(self.booklet), widget=self.booklet)
@@ -618,3 +704,164 @@ class AlbumPresentation(QWidget):
 		self.booklet.clearMask()
 		self.front.update()
 		self.update()
+
+
+def flying_case_bounds(rect, angle):
+	center = rect.center()
+	turn = QTransform().translate(center.x(), center.y()).rotate(angle).translate(-center.x(), -center.y())
+	margin = FLOATING_SHADOW_SHIFT + case_depth(rect.width()) + case_shadow_depth(rect.width()) + REPAINT_SLACK
+	return turn.mapRect(rect).adjusted(-margin, -margin, margin, margin)
+
+
+def paint_flying_case(painter, widget, rect, pixmap, key, angle, floating, lighting_source):
+	center = rect.center()
+	turn = QTransform().translate(center.x(), center.y()).rotate(angle).translate(-center.x(), -center.y())
+	shadow = case_shadow(widget, rect, control_shadow(case_shadow_depth(rect.width())))
+	painter.setPen(Qt.NoPen)
+	painter.fillPath(turn.map(shadow).translated(FLOATING_SHADOW * floating), shadow_color())
+	lighting = None
+	if lighting_source is not None and isValid(lighting_source):
+		lighting = QRectF(lighting_source.rect()).translated(QPointF(widget.mapFromGlobal(lighting_source.mapToGlobal(QPoint()))))
+	paint_cd_case(painter, widget, rect, pixmap, key, angle, lighting, False)
+
+
+class CaseLayer(QWidget):
+	def __init__(self, parent, covered):
+		super().__init__(parent)
+		self.setAttribute(Qt.WA_TransparentForMouseEvents)
+		self.covered = covered
+		self.pixmap = QPixmap()
+		self.key = ''
+		self.lighting_source = None
+		self.rect_on_screen = QRectF()
+		self.angle = 0.0
+		self.floating = 0.0
+		self.painted = QRectF()
+		self.hide()
+
+	def place(self, pixmap, key, lighting_source, rect_on_screen, angle, floating):
+		self.pixmap, self.key, self.lighting_source = pixmap, key, lighting_source
+		self.rect_on_screen, self.angle, self.floating = QRectF(rect_on_screen), angle, floating
+		self.covered.flight_hidden = True
+		self.covered.update()
+		if self.geometry() != self.parentWidget().rect():
+			self.setGeometry(self.parentWidget().rect())
+		if not self.isVisible():
+			self.show()
+			self.raise_()
+		painted = flying_case_bounds(self.rect_on_screen.translated(QPointF(self.mapFromGlobal(QPoint()))), self.angle)
+		self.update(self.painted.united(painted).toAlignedRect())
+		self.painted = painted
+
+	def release(self):
+		self.hide()
+		self.painted = QRectF()
+		self.covered.flight_hidden = False
+		self.covered.update()
+
+	def paintEvent(self, event):
+		painter = QPainter(self)
+		painter.setRenderHint(QPainter.Antialiasing)
+		painter.setRenderHint(QPainter.SmoothPixmapTransform)
+		rect = self.rect_on_screen.translated(QPointF(self.mapFromGlobal(QPoint())))
+		paint_flying_case(painter, self, rect, self.pixmap, self.key, self.angle, self.floating, self.lighting_source)
+
+
+class CaseFlight(QWidget):
+	landed = Signal()
+
+	def __init__(self, parent, pixmap, key, lighting_source, start, start_angle, end, end_angle,
+				paper=None, paper_rect=None, tucked_rect=None, paper_opacity=1.0, paper_out=0.0, start_opacity=1.0, end_opacity=1.0):
+		super().__init__(parent)
+		self.setAttribute(Qt.WA_TransparentForMouseEvents)
+		self.setGeometry(parent.rect())
+		self.pixmap = pixmap
+		self.key = key
+		self.lighting_source = lighting_source
+		self.start, self.end = QRectF(start), QRectF(end)
+		self.start_angle, self.end_angle = start_angle, end_angle
+		self.start_opacity, self.end_opacity = start_opacity, end_opacity
+		self.into_now_playing = False
+		self.behind = None
+		self.painted = QRectF()
+		self.paper, self.paper_opacity = paper, paper_opacity
+		self.paper_rect, self.tucked_rect = paper_rect, tucked_rect
+		self.paper_ms = REVEAL_MS * paper_out if paper is not None else 0.0
+		self.case_delay_ms = max(0.0, self.paper_ms + PAPER_DELAY_MS - CASE_FLIGHT_MS)
+		self.elapsed = 0.0
+		self.animation = QVariantAnimation(self)
+		self.animation.setDuration(case_duration(self.case_delay_ms + CASE_FLIGHT_MS))
+		self.animation.setStartValue(0.0)
+		self.animation.setEndValue(self.case_delay_ms + CASE_FLIGHT_MS)
+		self.animation.valueChanged.connect(self.advance)
+		self.animation.finished.connect(self.land)
+		self.show()
+		self.raise_()
+		if self.animation.duration():
+			self.animation.start()
+		else:
+			QTimer.singleShot(0, self.land)
+
+	def advance(self, elapsed):
+		self.elapsed = float(elapsed)
+		painted = self.painted_bounds()
+		self.update(self.painted.united(painted).toAlignedRect())
+		self.painted = painted
+
+	def paper_on_screen(self, case):
+		growth = case.width() / self.start.width()
+		paper = scaled_rect(lerp_rect(self.tucked_rect, self.paper_rect, self.paper_out()), growth, self.start.center())
+		return paper.translated(case.center() - self.start.center())
+
+	def painted_bounds(self):
+		origin = QPointF(self.mapFromGlobal(QPoint()))
+		case = self.case_on_screen()
+		bounds = flying_case_bounds(case.translated(origin), self.angle())
+		if self.paper_out() > 0:
+			bounds = bounds.united(self.paper_on_screen(case).translated(origin))
+		return bounds
+
+	def flight(self):
+		return GLIDE_EASING.valueForProgress(min(1.0, max(0.0, self.elapsed - self.case_delay_ms) / CASE_FLIGHT_MS))
+
+	def paper_out(self):
+		if not self.paper_ms:
+			return 0.0
+		return 1 - REVEAL_EASING.valueForProgress(min(1.0, self.elapsed / self.paper_ms))
+
+	def case_on_screen(self):
+		return lerp_rect(self.start, self.end, self.flight())
+
+	def angle(self):
+		return self.start_angle + (self.end_angle - self.start_angle) * self.flight()
+
+	def case_opacity(self):
+		flight = self.flight()
+		fade_span = 1 - FLIGHT_FADE_START
+		fade_in = min(1.0, flight / fade_span)
+		fade_out = max(0.0, flight - FLIGHT_FADE_START) / fade_span
+		return (self.start_opacity + (1 - self.start_opacity) * fade_in) * (1 + (self.end_opacity - 1) * fade_out)
+
+	def land(self):
+		self.landed.emit()
+		self.deleteLater()
+
+	def paintEvent(self, event):
+		painter = QPainter(self)
+		painter.setRenderHint(QPainter.Antialiasing)
+		origin = QPointF(self.mapFromGlobal(QPoint()))
+		case = self.case_on_screen()
+		rect = case.translated(origin)
+		if self.behind is not None:
+			shown = QRegion(self.rect())
+			for hidden in self.behind():
+				shown -= QRegion(QRectF(hidden).translated(origin).toAlignedRect())
+			painter.setClipRegion(shown)
+		out = self.paper_out()
+		if out > 0:
+			paper = self.paper_on_screen(case).translated(origin)
+			painter.setRenderHint(QPainter.SmoothPixmapTransform)
+			painter.setOpacity(self.paper_opacity * min(1.0, out * PAPER_FADE_SPEED))
+			painter.drawPixmap(paper, self.paper, QRectF(self.paper.rect()))
+		painter.setOpacity(self.case_opacity())
+		paint_flying_case(painter, self, rect, self.pixmap, self.key, self.angle(), 1 - self.flight(), self.lighting_source)

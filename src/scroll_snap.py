@@ -156,20 +156,27 @@ class TopSnap(QObject):
 					if not any(visible_top < option < visible_bottom for _, _, visible_top, visible_bottom in bands)]
 		return []
 
+	def snap_target(self):
+		bar = self.area.verticalScrollBar()
+		value = bar.value()
+		if value <= bar.minimum() or value >= bar.maximum():
+			return value
+		options = [min(bar.maximum(), max(bar.minimum(), top)) for top in self.candidates(value)]
+		return min(options, key=lambda top: abs(top - value)) if options else value
+
+	def snap_now(self):
+		self.timer.stop()
+		self.animation.stop()
+		self.glide(self.snap_target())
+
 	def snap(self):
 		if not self.area.isVisible():
 			return
 		if self.busy():
 			self.timer.start()
 			return
-		bar = self.area.verticalScrollBar()
-		value = bar.value()
-		if value <= bar.minimum() or value >= bar.maximum():
-			return
-		options = [min(bar.maximum(), max(bar.minimum(), top)) for top in self.candidates(value)]
-		if not options:
-			return
-		target = min(options, key=lambda top: abs(top - value))
+		value = self.area.verticalScrollBar().value()
+		target = self.snap_target()
 		if target != value:
 			self.animation.stop()
 			self.animation.setStartValue(float(value))

@@ -4,7 +4,7 @@ from pathlib import Path
 
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -56,6 +56,19 @@ with tempfile.TemporaryDirectory() as directory:
 	dialog.numbers['settings_vertical_spacing'].setValue(-8)
 	dialog.reset_buttons['settings_vertical_spacing'].click()
 	assert dialog.numbers['settings_vertical_spacing'].value() == -12
+	speed = dialog.numbers['case_speed']
+	speed_area = next(dialog.tabs.widget(i) for i in range(dialog.tabs.count()) if dialog.tabs.widget(i).isAncestorOf(speed))
+	dialog.tabs.setCurrentWidget(speed_area)
+	QTest.qWait(30)
+	speed_area.ensureWidgetVisible(speed)
+	speed.setValue(150)
+	QTest.qWait(30)
+	scrolled = speed_area.verticalScrollBar().value()
+	QTest.mouseClick(dialog.reset_buttons['case_speed'], Qt.LeftButton)
+	QTest.qWait(30)
+	assert speed.value() == NUMERIC_DEFAULTS['case_speed'] and speed.slider.hasFocus()
+	assert speed_area.verticalScrollBar().value() == scrolled, 'resetting keeps the page where it was'
+	dialog.tabs.setCurrentIndex(1)
 	dialog.rounding_slider.setValue(0)
 	assert not dialog.reset_buttons['corner_roundness'].isHidden()
 	dialog.reset_buttons['corner_roundness'].click()
@@ -113,4 +126,4 @@ with tempfile.TemporaryDirectory() as directory:
 	dialog.reject()
 	window.close()
 	QTest.qWait(50)
-print('PASS: per-setting defaults, stable rows, dynamic dependencies, Apply/Cancel and saved changes')
+print('PASS: per-setting defaults, stable rows and scroll on reset, dynamic dependencies, Apply/Cancel and saved changes')

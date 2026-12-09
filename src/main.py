@@ -26,18 +26,19 @@ logging.basicConfig(level=logging.WARNING)
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QFontDatabase, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QRegion, QTextLayout, QTextOption, QTransform
 from PySide6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
 from PySide6.QtWidgets import (
-	QApplication, QDialog, QFileSystemModel, QGraphicsOpacityEffect, QHBoxLayout,
+	QAbstractItemView, QApplication, QDialog, QFileSystemModel, QGraphicsOpacityEffect, QHBoxLayout,
 	QHeaderView, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem, QLayout,
 	QMainWindow, QScrollBar, QScroller, QSlider, QSizePolicy, QSplitter, QStackedLayout, QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionSlider, QStyleOptionViewItem, QTableWidget,
 	QTableWidgetItem, QToolButton, QTreeView, QVBoxLayout, QWidget,
 )
+from shiboken6 import isValid
 
 from library import folder_art, natural_key, read_track, scan_library
 from file_paths import filesystem_path
 from status_bar import FadingStatusBar
 from metadata_editor import MetadataEditor
 from album_grid import AlbumGrid
-from open_case import AlbumPresentation, PLAYING_ROLE
+from open_case import CASE_FLIGHT_MS, AlbumPresentation, CaseFlight, CaseLayer, PLAYING_ROLE, case_duration
 from overflow_controls import OverflowControls
 from adaptive_workspace import AdaptiveWorkspace, ResponsiveTransport
 from music_folders import choose_music_directory, music_directory
@@ -367,6 +368,8 @@ class NowPlayingCover(QWidget):
 		self._pixmap = QPixmap()
 		self.sheen_key = ''
 		self.cover_pressed = False
+		self.flight_hidden = False
+		self.opened_elsewhere = False
 		self.drag_enabled = False
 		self.dragging = False
 		self.press_y = 0.0
@@ -488,7 +491,7 @@ class NowPlayingCover(QWidget):
 
 	def paintEvent(self, event):
 		target = self.image_rect()
-		if self._pixmap.isNull() or target.isEmpty():
+		if self._pixmap.isNull() or target.isEmpty() or self.flight_hidden or self.opened_elsewhere:
 			return
 		painter = QPainter(self)
 		painter.setRenderHint(QPainter.SmoothPixmapTransform)
@@ -575,13 +578,13 @@ class NowPlayingPanel(QWidget):
 		self.setFixedHeight(0)
 		self.hide()
 
-	def reveal(self, expanded):
+	def reveal(self, expanded, animate=True):
 		if self.expanded == expanded:
 			self.arrange()
 			return
 		self.expanded = expanded
 		self.animation.stop()
-		if not self.window().isVisible():
+		if not animate or not self.window().isVisible():
 			self.setVisible(expanded)
 			self.arrange()
 			self.set_progress(1.0 if expanded else 0.0)
@@ -1003,6 +1006,7 @@ class FolderBrowser(QTreeView):
 	def __init__(self, parent=None):
 		super().__init__(parent)
 		self.setVerticalScrollMode(QTreeView.ScrollPerPixel)
+		self.folders_hidden = False
 		self.scroll_target = 0
 		self.wheel_steps = WheelSteps()
 		self.scroll_animation = QVariantAnimation(self)
@@ -1165,7 +1169,13 @@ class FolderBrowser(QTreeView):
 		# The edge halftone is drawn before this paint event, so it goes back on top of the new background.
 		paint_scroll_background(painter, self.viewport())
 		painter.end()
-		super().paintEvent(event)
+		if not self.folders_hidden:
+			super().paintEvent(event)
+
+	def show_folders(self):
+		if self.folders_hidden:
+			self.folders_hidden = False
+			self.viewport().update()
 
 	def updateGeometries(self):
 		super().updateGeometries()
@@ -1577,6 +1587,10 @@ ANDROID_TRANSPORT_ROW_GAP = -8
 PLAYBACK_STALL_MS = 1500
 RECAP_CHECK_MS = 60_000
 FILE_MANAGER_LABEL = 'Open in Windows Explorer' if sys.platform == 'win32' else 'Open in file manager'
+ALBUM_BACKDROP_OPACITY = .2
+NOW_PLAYING_LANDING_SHARE = .9
+FOLDER_RESTORE_LIMIT_MS = 2000
+FOLDER_RESTORE_STEADY_TICKS = 3
 
 
 class PlayerWindow(QMainWindow):
@@ -1615,6 +1629,9 @@ class PlayerWindow(QMainWindow):
 		self.generation = 0
 		self.closing = False
 		self.current_folder = None
+		self.playing_from = None
+		self.now_playing_album = None
+		self.album_to_reveal = None
 		try:
 			self.browsing_state = json.loads(str(self.settings.value('browsing_state', '{}')))
 			if not isinstance(self.browsing_state, dict):
@@ -1628,6 +1645,8 @@ class PlayerWindow(QMainWindow):
 		self.browsing_restore_attempts = 0
 		self.browsing_restore_signature = None
 		self.browsing_restore_stable = 0
+		self.folder_restore_signature = None
+		self.folder_restore_stable = 0
 		self.browsing_restore_timer = QTimer(self)
 		self.browsing_restore_timer.setSingleShot(True)
 		self.browsing_restore_timer.setInterval(30)
@@ -1730,6 +1749,9 @@ class PlayerWindow(QMainWindow):
 		self.open_folder_action.triggered.connect(lambda: self.open_in_file_manager(self.folder_menu_path))
 		self.folder_menu_path = None
 		self.files.directoryLoaded.connect(self.schedule_browsing_restore)
+		if self.browsing_state.get('root'):
+			self.tree.folders_hidden = True
+			QTimer.singleShot(FOLDER_RESTORE_LIMIT_MS, self.tree.show_folders)
 		self.tree.pressed.connect(self.cancel_browsing_restore)
 		self.tree.scroll_bar().sliderPressed.connect(self.cancel_browsing_restore)
 		self.tree.search_bar.expandedChanged.connect(lambda expanded: self.cancel_browsing_restore())
@@ -1756,6 +1778,7 @@ class PlayerWindow(QMainWindow):
 		self.cover = NowPlayingCover()
 		self.cover.auto_height = False
 		now_playing.cover = self.cover
+		self.cover_layer = CaseLayer(self, self.cover)
 		self.cover.setObjectName('cover')
 		self.cover.clicked.connect(self.open_now_playing_album)
 		self.cover.dragged.connect(self.drag_now_playing)
@@ -1779,6 +1802,7 @@ class PlayerWindow(QMainWindow):
 		now_playing.geometryChanged.connect(self.restore_sidebar_split, Qt.QueuedConnection)
 		now_playing.geometryChanged.connect(self.track_title.span_changed)
 		now_playing.geometryChanged.connect(self.update_album_shortcut)
+		now_playing.geometryChanged.connect(lambda: self.grid.viewport().update())
 		self.split_animation = QVariantAnimation(self)
 		self.split_animation.setDuration(180)
 		self.split_animation.setEasingCurve(QEasingCurve.OutCubic)
@@ -1931,6 +1955,7 @@ class PlayerWindow(QMainWindow):
 		self.grid.verticalScrollBar().valueChanged.connect(self.schedule_icon_prefetch)
 		self.grid.icon_provider = self.album_icon
 		self.grid.sheen_key_provider = lambda row: str(self.albums[self.grid.item(row).data(Qt.UserRole)].folder)
+		self.grid.album_away_provider = lambda index: 0 <= index < len(self.albums) and self.album_in_now_playing(self.albums[index])
 		placeholder = QPixmap(CASE_PIXMAP_SIZE)
 		placeholder.setDevicePixelRatio(3)
 		placeholder.fill(Qt.transparent)
@@ -1960,14 +1985,15 @@ class PlayerWindow(QMainWindow):
 		self.album_page = AlbumOverlay()
 		self.album_page.setObjectName('albumOverlay')
 		self.album_page.setStyleSheet('QWidget#albumOverlay { background: transparent; }')
-		self.album_page.dismissed.connect(self.show_albums)
+		self.album_page.dismissed.connect(self.close_album)
 		self.library_pages.addWidget(self.album_page)
 		self.library_pages.layout().setStackingMode(QStackedLayout.StackAll)
 		self.album_page.hide()
 		album_layout = QVBoxLayout(self.album_page)
 		album_layout.setContentsMargins(16, 0, 0, 0)
 		self.album_presentation = AlbumPresentation()
-		self.album_presentation.dismissed.connect(self.show_albums)
+		self.album_presentation.dismissed.connect(self.close_album)
+		self.case_flights = {}
 		album_layout.addWidget(self.album_presentation, 1)
 		self.album_artwork = self.album_presentation.front
 		self.album_artwork.lighting_source = self.grid.viewport()
@@ -2456,7 +2482,9 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 		self.theme_fade.finished.connect(self.clear_theme_fade)
 		self.theme_fade.start()
 
-	def update_now_playing_cover(self, album=None):
+	def update_now_playing_cover(self, album=None, instant=False):
+		album_changed = self.return_previous_playing_album(album)
+		self.sync_now_playing_cover()
 		self.cover.sheen_key = str(album.folder) if album is not None else ''
 		self.cover.setCursor(Qt.PointingHandCursor if album is not None else Qt.ArrowCursor)
 		if album is None:
@@ -2466,12 +2494,14 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 		case = cd_case_pixmap(album.artwork, album.title, handwriting_font=font,
 							case_key=str(album.folder))
 		self.cover.setPixmap(case)
-		self.now_playing.reveal(True)
+		self.now_playing.reveal(True, animate=not instant)
 		if hasattr(self, 'track_title'):
 			self.track_title.span_changed()
 		if self.now_playing.resizable and self.now_playing.height() == 0:
 			height = self.browser_splitter.contentsRect().height()
 			self.browser_splitter.setSizes([round(height * .4), round(height * .6)])
+		if album_changed and not instant:
+			self.bring_playing_album_in(album)
 
 	def show_first_run_setup(self):
 		self.recap_timer.start()
@@ -2681,6 +2711,8 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 			self.refresh_open_album_colors()
 		if not previous or 'continuous_playback' in changed:
 			self.set_controls()
+		if not previous or 'case_speed' in changed:
+			app.setProperty('caseSpeed', self.settings.value('case_speed', NUMERIC_DEFAULTS['case_speed'], type=int))
 		if not previous or 'audio_output_device' in changed:
 			app.setProperty('audioOutputDevice', str(self.settings.value('audio_output_device', '')))
 			self.refresh_audio_output()
@@ -2908,7 +2940,7 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 			# Back and Esc close an open folder search before they leave the page.
 			self.tree.search_bar.set_expanded(False)
 		elif self.viewed_album is not None and (not self.compact_mode or self.workspace.page == 'library'):
-			self.show_albums()
+			self.close_album()
 		elif self.compact_mode and self.workspace.page == 'library':
 			self.show_compact_browser()
 
@@ -3248,6 +3280,8 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 				if album.folder == queued_folder:
 					self.grid.setCurrentRow(index)
 					break
+		if self.album_to_reveal is not None and self.reveal_album_in_grid(self.album_to_reveal):
+			self.album_to_reveal = None
 		self.schedule_browsing_restore()
 		reconnected, self.library_reconnected = getattr(self, 'library_reconnected', False), False
 		if skipped:
@@ -3505,23 +3539,103 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 		self.set_album_backdrop_opacity(1)
 		self.library_pages.setCurrentIndex(0)
 		self.viewed_album = None
+		self.sync_now_playing_cover()
 		self.update_album_header_controls()
 		self.grid.setFocus()
 
+	def close_album(self):
+		album = self.viewed_album
+		layer = self.album_presentation.drop_flight_layer()
+		end, end_angle = (self.now_playing_case_placement(NOW_PLAYING_LANDING_SHARE) if self.is_playing_album(album) else None), 0.0
+		to_now_playing = end is not None
+		if layer is not None and not to_now_playing:
+			layer.release()
+		if not to_now_playing:
+			end, end_angle = self.grid_case_placement(album) if album is not None else (None, 0.0)
+		if end is None:
+			self.show_albums()
+			return
+		play_case_sound('close')
+		presentation = self.album_presentation
+		front = presentation.front
+		start = front.image_rect().translated(QPointF(front.mapToGlobal(QPoint())))
+		booklet = presentation.booklet
+		paper = booklet.grab() if booklet.isVisible() else None
+		to_screen = QPointF(presentation.mapToGlobal(QPoint()))
+		paper_rect = QRectF(booklet.geometry()).translated(to_screen)
+		tucked_rect = presentation.tucked_paper_rect().translated(to_screen)
+		self.end_case_flight(album)
+		if to_now_playing:
+			self.cover.flight_hidden = True
+			self.cover.update()
+		flight = CaseFlight(self if to_now_playing else self.library_pages, front.pixmap, front.sheen_key,
+			self.cover if to_now_playing else self.grid.viewport(), start,
+			front.flight_angle, end, end_angle, paper, paper_rect, tucked_rect, presentation.paper_opacity.opacity(),
+			presentation.progress)
+		flight.into_now_playing = to_now_playing
+		self.case_flights[album.folder] = flight
+		index = self.album_index(album)
+		if not to_now_playing:
+			self.grid.flying_albums.add(index)
+		flight.landed.connect(lambda: self.case_landed(album, index, flight))
+		backdrop = self.library_opacity.opacity()
+		self.show_albums(play_sound=False)
+		flight.raise_()
+		self.set_album_backdrop_opacity(backdrop)
+		self.fade_album_backdrop(1.0)
+
+	def case_landed(self, album, index, flight):
+		if self.case_flights.get(album.folder) is flight:
+			del self.case_flights[album.folder]
+		if flight.into_now_playing:
+			self.cover.flight_hidden = False
+			self.cover.update()
+		self.grid.flying_albums.discard(index)
+		self.grid.viewport().update()
+
+	def end_case_flight(self, album):
+		flight = self.case_flights.pop(album.folder, None)
+		if flight is None or not isValid(flight):
+			return None
+		place = flight.case_on_screen(), flight.angle()
+		flight.animation.stop()
+		flight.land()
+		return place
+
+	def fade_album_backdrop(self, target):
+		self.stop_view_fade()
+		duration = case_duration(CASE_FLIGHT_MS)
+		if not duration:
+			self.set_album_backdrop_opacity(target)
+			return
+		self.view_fade = QVariantAnimation(self)
+		self.view_fade.setDuration(duration)
+		start = self.library_opacity.opacity()
+		self.view_fade.setStartValue(0.0)
+		self.view_fade.setEndValue(1.0)
+		self.view_fade.valueChanged.connect(
+			lambda amount: self.set_album_backdrop_opacity(start * (1 - amount) + target * amount))
+		self.view_fade.finished.connect(self.stop_view_fade)
+		self.view_fade.start()
+
 	def open_album(self, item):
 		album = self.albums[item.data(Qt.UserRole)]
-		self.show_album(album)
+		if not self.album_in_now_playing(album):
+			self.show_album(album)
 
-	def show_metadata_menu(self, album, track, position):
+	def show_metadata_menu(self, album, track, position, navigable=False):
 		if not hasattr(self, 'metadata_menu'):
 			self.metadata_menu = ThemedMenu(self)
 			self.metadata_menu.setObjectName('metadataContextMenu')
+			self.navigate_action = self.metadata_menu.addAction('Navigate to album')
+			self.navigate_action.triggered.connect(self.navigate_to_playing_album)
 			self.metadata_action = self.metadata_menu.addAction('View metadata')
 			self.metadata_action.triggered.connect(self.open_metadata_editor)
 			if not self.is_android:
 				self.metadata_folder_action = self.metadata_menu.addAction(FILE_MANAGER_LABEL)
 				self.metadata_folder_action.triggered.connect(self.open_metadata_target_folder)
 		self.metadata_target = album, track
+		self.navigate_action.setVisible(navigable)
 		self.metadata_menu.popup(position)
 
 	def open_metadata_target_folder(self):
@@ -3533,7 +3647,7 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 
 	def show_album_metadata_menu(self, position):
 		item = self.grid.itemAt(position)
-		if item is not None:
+		if item is not None and not self.grid.away_at(position):
 			self.show_metadata_menu(self.albums[item.data(Qt.UserRole)], None, self.grid.viewport().mapToGlobal(position))
 
 	def show_track_metadata_menu(self, position):
@@ -3543,7 +3657,36 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 
 	def show_playing_metadata_menu(self, position):
 		if 0 <= self.queue_index < len(self.queue):
-			self.show_metadata_menu(self.queue[self.queue_index][1], None, self.cover.mapToGlobal(position))
+			self.show_metadata_menu(self.queue[self.queue_index][1], None, self.cover.mapToGlobal(position), navigable=True)
+
+	def navigate_to_playing_album(self):
+		if not 0 <= self.queue_index < len(self.queue):
+			return
+		album = self.queue[self.queue_index][1]
+		folder = Path(self.playing_from or album.folder.parent)
+		if self.current_folder is not None and folder == Path(self.current_folder):
+			if self.viewed_album is not None:
+				self.close_album()
+			if self.reveal_album_in_grid(album.folder):
+				return
+		self.album_to_reveal = album.folder
+		root = self.files.filePath(self.tree.rootIndex())
+		if str(folder) in self.optical_discs:
+			self.scan(folder)
+		elif root and folder.resolve().is_relative_to(Path(root).resolve()):
+			self.select_folder(root, folder)
+		else:
+			self.select_folder(folder)
+
+	def reveal_album_in_grid(self, folder):
+		for row in range(self.grid.count()):
+			item = self.grid.item(row)
+			if self.albums[item.data(Qt.UserRole)].folder == folder:
+				self.grid.setCurrentItem(item)
+				self.grid.doItemsLayout()
+				self.grid.scrollToItem(item, QAbstractItemView.PositionAtCenter)
+				return True
+		return False
 
 	def show_open_metadata_menu(self, position, source=None):
 		if self.viewed_album is not None:
@@ -3646,18 +3789,135 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 		self.set_controls()
 
 	def open_now_playing_album(self):
-		if 0 <= self.queue_index < len(self.queue):
-			self.show_album(self.queue[self.queue_index][1])
+		if not 0 <= self.queue_index < len(self.queue):
+			return
+		album = self.queue[self.queue_index][1]
+		if self.album_page.isVisible() and self.viewed_album is not None and self.viewed_album.folder == album.folder:
+			self.show_compact_library()
+			return
+		self.show_album(album, from_now_playing=True)
+
+	def return_previous_playing_album(self, album):
+		previous, self.now_playing_album = self.now_playing_album, album
+		self.grid.viewport().update()
+		if previous is None or album is None:
+			return previous is not album
+		if previous.folder == album.folder:
+			return False
+		cover = self.cover
+		start = None if cover.opened_elsewhere or cover.flight_hidden else self.now_playing_case_placement()
+		if start is None:
+			return True
+		index = self.album_index(previous)
+		end, end_angle = self.grid_case_placement(previous) if index is not None else (None, 0.0)
+		if end is not None:
+			flight = CaseFlight(self, cover.pixmap(), cover.sheen_key, self.grid.viewport(), start, 0.0, end, end_angle,
+				end_opacity=self.library_opacity.opacity())
+			self.grid.flying_albums.add(index)
+		else:
+			end = self.folder_name_target(previous.folder, start.width() / start.height())
+			if end is None:
+				return
+			flight = CaseFlight(self, cover.pixmap(), cover.sheen_key, cover, start, 0.0, end, 0.0, end_opacity=0.0)
+		flight.behind = self.open_album_rects
+		self.end_case_flight(previous)
+		self.case_flights[previous.folder] = flight
+		flight.landed.connect(lambda: self.case_landed(previous, index, flight))
+		return True
+
+	def bring_playing_album_in(self, album):
+		cover = self.cover
+		if album is None or cover.opened_elsewhere or cover.flight_hidden:
+			return
+		end = self.now_playing_case_placement(NOW_PLAYING_LANDING_SHARE)
+		if end is None:
+			return
+		start, start_angle = self.grid_case_placement(album)
+		start_opacity = self.library_opacity.opacity()
+		if start is None:
+			start, start_angle, start_opacity = self.folder_name_target(album.folder, end.width() / end.height()), 0.0, 0.0
+		if start is None:
+			return
+		self.end_case_flight(album)
+		flight = CaseFlight(self, cover.pixmap(), cover.sheen_key, cover, start, start_angle, end, 0.0, start_opacity=start_opacity)
+		flight.into_now_playing = True
+		flight.behind = self.open_album_rects
+		cover.flight_hidden = True
+		cover.update()
+		self.case_flights[album.folder] = flight
+		flight.landed.connect(lambda: self.case_landed(album, None, flight))
+
+	def open_album_rects(self):
+		if not self.album_page.isVisible():
+			return []
+		presentation = self.album_presentation
+		front, booklet = presentation.front, presentation.booklet
+		rects = [front.image_rect().translated(QPointF(front.mapToGlobal(QPoint())))]
+		if booklet.isVisible():
+			rects.append(QRectF(booklet.rect()).translated(QPointF(booklet.mapToGlobal(QPoint()))))
+		return rects
+
+	def folder_name_target(self, folder, case_aspect):
+		tree = self.tree
+		if not tree.isVisible():
+			return None
+		viewport = tree.viewport()
+		root = tree.rootIndex()
+		index = self.files.index(str(folder))
+		row = tree.visualRect(index)
+		while index.isValid() and index != root and row.isEmpty():
+			index = index.parent()
+			row = tree.visualRect(index)
+		height = tree.fontMetrics().height() if row.isEmpty() else row.height()
+		if row.isEmpty() or row.bottom() < 0:
+			center = QPointF(viewport.width() / 2, 0)
+		elif row.top() > viewport.height():
+			center = QPointF(viewport.width() / 2, viewport.height())
+		else:
+			name_width = min(tree.fontMetrics().horizontalAdvance(self.files.fileName(index)), row.width())
+			center = QPointF(row.left() + name_width / 2, row.center().y())
+		target = QRectF(0, 0, height * case_aspect, height)
+		target.moveCenter(center + QPointF(viewport.mapToGlobal(QPoint())))
+		return target
+
+	def album_in_now_playing(self, album):
+		return self.is_playing_album(album) and self.now_playing_case_placement(NOW_PLAYING_LANDING_SHARE) is not None
+
+	def sync_now_playing_cover(self):
+		opened = self.is_playing_album(self.viewed_album)
+		if self.cover.opened_elsewhere != opened:
+			self.cover.opened_elsewhere = opened
+			self.cover.update()
+
+	def is_playing_album(self, album):
+		return album is not None and 0 <= self.queue_index < len(self.queue) and self.queue[self.queue_index][1].folder == album.folder
+
+	def now_playing_case_placement(self, least_visible_share=0.0):
+		cover = self.cover
+		if cover.pixmap().isNull() or not cover.isVisible() or cover.height() < MINIMUM_TOUCH_TARGET:
+			return None
+		case = cover.image_rect()
+		shown = QRectF(case)
+		widget = cover
+		while widget.parentWidget() is not None and not widget.isWindow():
+			shown = shown.translated(QPointF(widget.pos())).intersected(QRectF(widget.parentWidget().rect()))
+			widget = widget.parentWidget()
+		if shown.isEmpty() or shown.width() * shown.height() < least_visible_share * case.width() * case.height():
+			return None
+		return case.translated(QPointF(cover.mapToGlobal(QPoint())))
 
 	def update_album_header_controls(self):
 		enabled = self.viewed_album is None
-		for control in (self.album_scale_control, self.sort_albums, self.save_theme_button):
-			control.setEnabled(enabled)
+		controls = [self.album_scale_control, self.sort_albums, self.save_theme_button, self.tidy_button]
+		if self.is_android:
+			controls.append(self.settings_button)
+		for control in controls:
+			for widget in (control, *control.findChildren(QWidget)):
+				widget.setAttribute(Qt.WA_TransparentForMouseEvents, not enabled)
 		self.album_header.set_pinned(not enabled)
 		if self.is_android:
-			self.settings_button.setEnabled(enabled)
 			self.album_header.raise_() if enabled else self.album_header.lower()
-		self.tidy_button.setEnabled(enabled and not self.grid.tidying)
+		self.tidy_button.setEnabled(not self.grid.tidying)
 		if hasattr(self, 'escape_action'):
 			self.update_compact_navigation()
 
@@ -3674,26 +3934,62 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 			fade.deleteLater()
 			self.view_fade = None
 
-	def show_album(self, album, play_sound=True):
+	def show_album(self, album, play_sound=True, from_now_playing=False):
+		from_now_playing = from_now_playing or self.album_in_now_playing(album)
+		origin, angle, layer = None, 0.0, None
+		if not self.album_page.isVisible():
+			origin = self.now_playing_case_placement() if from_now_playing else None
+			if origin is not None:
+				layer = self.cover_layer
+			else:
+				origin, angle = self.grid_case_placement(album)
+		flight = self.case_flights.get(album.folder)
+		to_now_playing = flight is not None and isValid(flight) and flight.into_now_playing
+		in_flight = self.end_case_flight(album)
+		if in_flight is not None and not self.album_page.isVisible():
+			origin, angle = in_flight
+			layer = self.cover_layer if to_now_playing else None
 		self.show_compact_library()
 		if play_sound and (self.viewed_album is None or self.viewed_album.folder != album.folder):
 			play_case_sound('open')
 		self.stop_view_fade()
 		self.viewed_album = album
+		self.sync_now_playing_cover()
 		self.update_album_header_controls()
 		self.album_artwork.sheen_key = str(album.folder)
 		self.album_presentation.set_album_title(album.title)
 		self.album_presentation.set_artwork(album.artwork, self.album_paper_colors(album.artwork))
-		self.grid.suppressed_album = next((index for index, entry in enumerate(self.albums)
-										if entry.folder == album.folder), None)
+		self.grid.suppressed_album = None if layer is not None else self.album_index(album)
 		self.grid.viewport().update()
 		self.populate_album_tracks(album)
-		self.set_album_backdrop_opacity(.2)
+		if origin is None:
+			self.set_album_backdrop_opacity(ALBUM_BACKDROP_OPACITY)
+		else:
+			self.fade_album_backdrop(ALBUM_BACKDROP_OPACITY)
 		self.album_page.show()
 		self.library_pages.setCurrentWidget(self.album_page)
+		for flight in self.case_flights.values():
+			flight.raise_()
+		self.album_page.raise_()
 		self.album_presentation.reveal(cd_case_pixmap(
-			album.artwork, album.title, handwriting_font=self.artist_handwriting(album.folder.parent), case_key=str(album.folder)))
+			album.artwork, album.title, handwriting_font=self.artist_handwriting(album.folder.parent), case_key=str(album.folder)),
+			origin, angle, layer)
 		self.album_table.setFocus()
+
+	def album_index(self, album):
+		return next((index for index, entry in enumerate(self.albums) if entry.folder == album.folder), None)
+
+	def grid_case_placement(self, album):
+		for row in range(self.grid.count()):
+			item = self.grid.item(row)
+			if self.albums[item.data(Qt.UserRole)].folder != album.folder:
+				continue
+			cell = self.grid.visualRect(self.grid.indexFromItem(item))
+			rect, angle = self.grid.case_geometry(cell, row)
+			if self.grid.isVisible() and QRectF(self.grid.viewport().rect()).intersects(rect):
+				return QRectF(rect).translated(QPointF(self.grid.viewport().mapToGlobal(QPoint()))), angle
+			break
+		return None, 0.0
 
 	def populate_album_tracks(self, album):
 		self.album_table.setRowCount(len(album.tracks))
@@ -3710,6 +4006,7 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 
 	def play_album(self, album, index):
 		self.queue = [(track, album) for track in album.tracks]
+		self.playing_from = self.current_folder
 		self.play_index(index)
 
 	def clear_playback_file(self):
@@ -3742,7 +4039,7 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 			self.player.setSource(url)
 		return True
 
-	def play_index(self, index, autoplay=True, position=0):
+	def play_index(self, index, autoplay=True, position=0, instant=False):
 		if not 0 <= index < len(self.queue):
 			return
 		self.queue_index = index
@@ -3757,7 +4054,7 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 		if self.viewed_album and self.viewed_album.folder == album.folder:
 			self.album_table.selectRow(index)
 		self.track_title.setText(track.title)
-		self.update_now_playing_cover(album)
+		self.update_now_playing_cover(album, instant)
 		self.setWindowTitle(f'{APP_NAME} — {track.title}')
 		self.resume_position = max(0, int(position)) or None
 		self.resume_play_requested = False
@@ -3815,6 +4112,7 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 				for index, track in enumerate(album.tracks):
 					if track.path.resolve() == track_path.resolve():
 						self.queue = [(entry, album) for entry in album.tracks]
+						self.playing_from = self.current_folder
 						self.show_album(album, play_sound=False)
 						# Restore the resumed album's final palette immediately;
 						# fades are reserved for later album changes.
@@ -3823,7 +4121,7 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 								if self.settings.value('artwork_theme_enabled', ARTWORK_THEME_DEFAULT, type=bool) else None)
 						colors.update(artwork or {})
 						self.set_theme(str(self.settings.value('theme', THEME_DEFAULT)), colors, bool(artwork))
-						self.play_index(index, autoplay=False, position=position)
+						self.play_index(index, autoplay=False, position=position, instant=True)
 						for row, visible in enumerate(self.albums):
 							if visible.folder == album.folder:
 								self.grid.setCurrentRow(row)
@@ -3899,6 +4197,7 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 	def cancel_browsing_restore(self, *args):
 		self.browsing_restore_attempts = 100
 		self.browsing_restore_timer.stop()
+		self.tree.show_folders()
 
 	def restore_browsing_state(self):
 		ready = self.resume_scanner is None and not any(isinstance(scanner, Scanner) for scanner in self.scanners)
@@ -3918,6 +4217,8 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 					self.tree.setCurrentIndex(selected)
 			self.tree.doItemsLayout()
 			self.tree.verticalScrollBar().setValue(int(state.get('browser_scroll', 0)))
+			if getattr(self.tree, 'top_snap', None) is not None:
+				self.tree.top_snap.snap_now()
 			self.tree.horizontalScrollBar().setValue(int(state.get('browser_horizontal', 0)))
 		elif self.current_folder is not None:
 			self.tree.scrollTo(self.files.index(str(self.current_folder)))
@@ -3934,6 +4235,12 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 					break
 			if matches:
 				self.grid.verticalScrollBar().setValue(int(state.get('album_scroll', 0)))
+		folder_signature = (self.tree.verticalScrollBar().maximum(), self.tree.verticalScrollBar().value())
+		self.folder_restore_stable = self.folder_restore_stable + 1 if folder_signature == self.folder_restore_signature else 0
+		self.folder_restore_signature = folder_signature
+		folders_placed = not matches or self.tree.verticalScrollBar().maximum() >= int(state.get('browser_scroll', 0))
+		if folders_placed and self.folder_restore_stable >= FOLDER_RESTORE_STEADY_TICKS:
+			self.tree.show_folders()
 		signature = (self.tree.verticalScrollBar().maximum(), self.grid.verticalScrollBar().maximum(), self.grid.count())
 		self.browsing_restore_stable = self.browsing_restore_stable + 1 if signature == self.browsing_restore_signature else 0
 		self.browsing_restore_signature = signature

@@ -39,7 +39,7 @@ with TemporaryDirectory(ignore_cleanup_errors=True) as directory:
 
 		window.show_metadata_menu(album, track, window.mapToGlobal(window.rect().center()))
 		QTest.qWait(40)
-		assert [action.text() for action in window.metadata_menu.actions()] == ['View metadata', FILE_MANAGER_LABEL]
+		assert [action.text() for action in window.metadata_menu.actions() if action.isVisible()] == ['View metadata', FILE_MANAGER_LABEL]
 		window.metadata_menu.close()
 		with patch.object(main.subprocess, 'Popen') as popen, patch.object(main.sys, 'platform', 'win32'):
 			window.metadata_folder_action.trigger()

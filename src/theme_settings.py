@@ -13,7 +13,7 @@ from themes import ARTWORK_THEME_DEFAULT, ARTWORK_THEME_MODE_DEFAULT, UI_FONT_DE
 from settings_store import read_theme_files, write_theme_files
 from color_picker import ColorPickerDialog
 from color_rules import disabled_text_color
-from themes import MERGED_NUMERIC_SETTINGS, MERGED_COLOR_SETTINGS, THEME_FADE_MAX_SECONDS
+from themes import CASE_SPEED_INSTANT, MERGED_NUMERIC_SETTINGS, MERGED_COLOR_SETTINGS, THEME_FADE_MAX_SECONDS
 from responsive import NARROW_WIDTH, ScreenFit, running_on_android, wrap_freely
 from themes import PRIMARY_COLOR_KEYS, CONTROL_HEADROOM, BUTTON_SHADOW, MAX_FONT_SIZE, FONT_SCALE_KEYS, button_scale, button_text_sizing, local_control_theme, migrate_button_size, migrate_font_settings
 from app_theme import simplify_color_settings
@@ -25,7 +25,7 @@ from app_identity import APP_VERSION
 from app_updates import AppUpdater, can_install_updates
 import sqlite3
 from listening_stats import TRACKING_KEY, ListeningLog, stats_path, tracking_enabled
-from year_recap import RankedList, RecapDialog, plain_label, total_text
+from year_recap import RecapDialog, plain_label, total_text
 
 
 def custom_color_settings(settings):
@@ -115,6 +115,7 @@ NUMERIC_SETTINGS = (
 	('Appearance', 'Button text size', 'button_font_size', NUMERIC_DEFAULTS['button_font_size'], 8, 30, ' px', 1),
 	('General', 'Button sound volume', 'button_sound_volume', NUMERIC_DEFAULTS['button_sound_volume'], 0, 100, ' %', 1),
 	('General', 'CD case opening volume', 'case_open_volume', NUMERIC_DEFAULTS['case_open_volume'], 0, 100, ' %', 1),
+	('Appearance', 'Open and close speed', 'case_speed', NUMERIC_DEFAULTS['case_speed'], 50, CASE_SPEED_INSTANT, ' %', 1),
 	('General', 'CD case closing volume', 'case_close_volume', NUMERIC_DEFAULTS['case_close_volume'], 0, 100, ' %', 1),
 	('Text', 'Track list text size', 'track_list_font_size', NUMERIC_DEFAULTS['track_list_font_size'], 12, 48, ' px', 1),
 	('Appearance', 'Track list vertical spacing', 'track_list_vertical_spacing', NUMERIC_DEFAULTS['track_list_vertical_spacing'], -32, 48, ' px', 1),
@@ -271,9 +272,10 @@ class SettingsFormLayout(QFormLayout):
 
 
 class NumericSlider(QWidget):
-	def __init__(self, default, low, high, suffix, step, display_scale=1, display_offset=0, percent_of=None):
+	def __init__(self, default, low, high, suffix, step, display_scale=1, display_offset=0, percent_of=None, maximum_text=None):
 		super().__init__()
 		self.percent_of = percent_of
+		self.maximum_text = maximum_text
 		self.setProperty('settingsRow', True)
 		self.fractional = isinstance(default, float)
 		self.display_offset = display_offset
@@ -294,6 +296,9 @@ class NumericSlider(QWidget):
 		self.setValue(default)
 
 	def update_label(self):
+		if self.maximum_text and self.slider.value() == self.slider.maximum():
+			self.label.setText(self.maximum_text)
+			return
 		if self.percent_of:
 			self.label.setText(f'{round(100 * self.value() / self.percent_of)}{self.suffix}')
 			return
@@ -632,6 +637,7 @@ class ThemeSettingsDialog(QDialog):
 		self.numbers['button_sound_volume'].setToolTip('Adjust click volume. 0% mutes clicks.')
 		self.numbers['handwriting_font_size'].setToolTip('Resize titles on covers without artwork.')
 		self.numbers['hover_rotation'].setToolTip('Set how far albums tilt on hover.')
+		self.numbers['case_speed'].setToolTip('Speed up or slow down opening and closing albums. 200% is instant.')
 		self.prepare_setting_resets()
 		yield from self.organize_settings(forms)
 		self.update_reset_buttons()
@@ -749,6 +755,7 @@ class ThemeSettingsDialog(QDialog):
 		elements = {
 			'ui_scale': ('General', 'Display'),
 			'theme_fade_seconds': ('Style', 'Theme'),
+			'case_speed': ('Style', 'Interface'),
 			'main_font_size': ('Style', 'Interface'), 'theme_text_color': ('Style', 'Interface'),
 			'corner_roundness': ('Style', 'Interface'), 'ui_thickness': ('Style', 'Interface'),
 			'theme_accent_color': ('Style', 'Interface'), 'theme_background_color': ('Style', 'Interface'),
@@ -870,6 +877,8 @@ class ThemeSettingsDialog(QDialog):
 						return -2, 0
 					if field is self.numbers['main_font_size']:
 						return -1, 0
+					if field is self.numbers['case_speed']:
+						return -1, 1
 					if isinstance(field, NumericSlider) or field is self.rounding_row:
 						key = self.reset_specs[field][0]
 						return 3, slider_order.get(key, 99)
@@ -944,7 +953,12 @@ class ThemeSettingsDialog(QDialog):
 			enabled = self.rounding_slider.isEnabled
 		button = SettingResetButton(title)
 		button.setObjectName(key + 'Reset')
-		button.clicked.connect(lambda checked=False: setter(default() if callable(default) else default))
+		focus_target = field.slider if isinstance(field, NumericSlider) else field if isinstance(field, QWidget) else self.rounding_slider
+		def reset():
+			if button.hasFocus():
+				focus_target.setFocus(Qt.OtherFocusReason)
+			setter(default() if callable(default) else default)
+		button.clicked.connect(reset)
 		signal.connect(self.update_reset_buttons)
 		layout.addWidget(button)
 		self.reset_buttons[key] = button
@@ -1289,7 +1303,8 @@ class ThemeSettingsDialog(QDialog):
 		# while showing and stepping button depth in actual pixels.
 		control = NumericSlider(default, low, high, suffix, step, display_scale=.04 if key == 'ui_thickness' else 1,
 								display_offset=NUMERIC_DEFAULTS[key] if key in ('settings_vertical_spacing', 'folder_vertical_spacing', 'track_list_vertical_spacing') else 0,
-								percent_of=NUMERIC_DEFAULTS[key] if key == 'main_font_size' else None)
+								percent_of=NUMERIC_DEFAULTS[key] if key == 'main_font_size' else None,
+								maximum_text='Instant' if key == 'case_speed' else None)
 		control.setObjectName(key)
 		control.slider.setAccessibleName(label)
 		setting_key = FONT_SCALE_KEYS[key] if scalable else key
@@ -1429,12 +1444,6 @@ class ThemeSettingsDialog(QDialog):
 			layout.addWidget(plain_label('Nothing yet.', 'muted'))
 			return
 		layout.addWidget(plain_label(total_text(summary)))
-		for title, entries in (('Albums', summary.albums),
-							('Songs', summary.songs), ('Genres', summary.genres)):
-			heading = SettingsSectionLabel(title)
-			heading.setObjectName('settingsSection')
-			layout.addWidget(heading)
-			layout.addWidget(RankedList(entries))
 		self.page_layout_timer.start(0)
 
 	def show_recap(self):
