@@ -11,6 +11,13 @@ from button_sounds import play_button_sound
 from themes import BUTTON_SHADOW, CONTROL_HEADROOM, button_paint_rect, control_face, button_scale, paint_control
 
 SEARCH_FACE_HEIGHT = 28
+SEARCH_ICON_SHARE = .62
+
+
+def search_icon_size(face_height):
+	"""The icon's share of the face, kept to the face's even or odd size so it centers on whole pixels."""
+	margin = round(face_height * (1 - SEARCH_ICON_SHARE) / 2)
+	return round(face_height) - 2 * margin
 SEARCH_DELAY_MS = 220
 SEARCH_MATCH_LIMIT = 400
 WIGGLE_WIDTH = 22
@@ -249,7 +256,7 @@ class FolderSearchBar(QWidget):
 		ink = QColor(app.property('themeBackgroundAccent') or '#16191e')
 		face = paint_control(painter, self, self.outer_rect(), fill, self.pressed_part in ('icon', 'clear'))
 		self.apply_text_color(ink)
-		size = face.height() * .62
+		size = search_icon_size(face.height())
 		icon = QRectF(0, 0, size, size)
 		icon.moveCenter(self.icon_rect(face).center())
 		# Once open, the button only closes the bar, so it shows that instead of the magnifier.

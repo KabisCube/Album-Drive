@@ -3,7 +3,7 @@ from PySide6.QtCore import QEvent, QObject, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QApplication, QAbstractScrollArea, QScrollBar, QStyle, QStyleOptionSlider
 
-from themes import CONTROL_HEADROOM, GROOVE_SHADE, PANEL_SHADE, control_face, groove_radius, paint_control
+from themes import CONTROL_HEADROOM, GROOVE_SHADE, PANEL_SHADE, control_face, groove_radius, has_dark_base, paint_control
 from responsive import running_on_android
 from scroll_shadows import install_scroll_shadows
 
@@ -23,9 +23,10 @@ class LiveScrollbars(QObject):
 		accent = QColor(app.property('themeAccent') or '#888888')
 		rail_accent = QColor(app.property('themeBackgroundAccent')) if app.property('themeBackgroundAccent') else None
 		paper_rail_accent = None
-		surface = QColor(background)
-		fill_surface = True
-		parent = widget.parentWidget()
+		surface = background.darker(PANEL_SHADE) if has_dark_base(widget.window()) else QColor(background)
+		# A scrollbar on the window frame leaves the frame behind it showing, so it never covers the frame's edge.
+		fill_surface = not widget.property('scrollBarOnFrame')
+		parent = widget.parentWidget() if fill_surface else None
 		while parent is not None:
 			paper = parent.property('paperBackgroundColor')
 			if paper:
@@ -38,7 +39,7 @@ class LiveScrollbars(QObject):
 					paper_rail_accent = QColor(paper_rail)
 				break
 			if parent.objectName() == 'fileBrowser':
-				surface = background.darker(PANEL_SHADE)
+				surface = QColor(background)
 				break
 			if isinstance(parent, QAbstractScrollArea) and parent.window().objectName() == 'albumDriveDropdown':
 				# The popup's rounded face is already behind it; a square fill would show past its corners.

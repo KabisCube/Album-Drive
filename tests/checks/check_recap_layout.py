@@ -39,8 +39,14 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
 		header = dialog.pages.currentWidget().findChild(CaseView).header
 		heading_tops.append(header.mapTo(dialog, QPoint()).y())
 	assert heading_tops[0] == heading_tops[1], heading_tops
+	page_colors = {'themeBackground': '#203040', 'textColor': '#f0f0f0', 'themeAccent': '#123456',
+				'themeBackgroundAccent': '#654321', 'themeHighlight': '#abcdef'}
+	dialog.apply_colors(page_colors)
+	assert dialog.next_button.property('faceTextColor') == page_colors['themeAccent'], 'Next takes its text color from the page'
+	dialog.apply_colors(None)
+	assert dialog.next_button.property('faceTextColor') is None
 	dialog.closing = True
 	dialog.close()
 	window.close()
 	wait_until(lambda: not window.scanners)
-print('PASS: recap headings sit at the same height on every page')
+print('PASS: recap headings sit at the same height on every page, and Next takes its text color from the page')

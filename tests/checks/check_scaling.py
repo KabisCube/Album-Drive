@@ -8,7 +8,7 @@ os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 
 from PySide6.QtCore import QSettings, QSize, Qt, QPoint, QRect, QRectF
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionSlider
+from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionSlider, QWidget
 
 from main import PlayerWindow
 from case_geometry import CASE_WIDTH, CASE_HEIGHT
@@ -58,9 +58,8 @@ with tempfile.TemporaryDirectory() as directory:
 			assert slider.parentWidget().rect().contains(slider.geometry())
 			area = QRect(slider.mapTo(window, QPoint()), slider.size())
 			assert window.rect().contains(area)
-			from scale_ghost import ScaleGhost
 			for _ in range(150):
-				if not window.findChildren(ScaleGhost):
+				if all(control.property('thicknessGrowth') is None for control in window.findChildren(QWidget)):
 					break
 				QTest.qWait(10)
 			QTest.mouseMove(window, QPoint(1, 1))

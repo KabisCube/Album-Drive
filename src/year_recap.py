@@ -20,6 +20,7 @@ from file_paths import filesystem_path
 from listening_stats import SECONDS_PER_MINUTE, listening_time
 from responsive import ScreenFit, wrap_freely
 from themes import ThemedButton
+from window_frame import use_app_frame
 
 # Window
 RECAP_WIDTH = 500
@@ -227,6 +228,7 @@ class RecapMusic(QObject):
 class RecapDialog(QDialog):
 	def __init__(self, summary, host, parent=None):
 		super().__init__(parent)
+		use_app_frame(self)
 		self.host = host
 		self.setObjectName('recap')
 		self.setWindowTitle(f'{period_name(summary)} recap')
@@ -322,6 +324,7 @@ class RecapDialog(QDialog):
 			self.back_button.setProperty('faceColor', None)
 			self.back_button.setProperty('faceTextColor', None)
 			self.next_button.setProperty('faceColor', None)
+			self.next_button.setProperty('faceTextColor', None)
 			self.next_button.setProperty('themeRole', 'highlight')
 		else:
 			background, text = colors['themeBackground'], colors['textColor']
@@ -331,7 +334,9 @@ class RecapDialog(QDialog):
 							f'QLabel#muted {{ color: {muted}; }}')
 			self.back_button.setProperty('faceColor', colors['themeAccent'])
 			self.back_button.setProperty('faceTextColor', colors['themeBackgroundAccent'])
+			# Like any highlighted button, its text takes the accent, here the page's own.
 			self.next_button.setProperty('faceColor', colors['themeHighlight'])
+			self.next_button.setProperty('faceTextColor', colors['themeAccent'])
 		self.back_button.update()
 		self.next_button.update()
 

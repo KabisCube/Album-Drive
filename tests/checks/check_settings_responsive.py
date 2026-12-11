@@ -31,7 +31,7 @@ with TemporaryDirectory() as directory:
 	for width, height in ((1040, 680), (393, 780), (320, 600), (600, 320), (1040, 680)):
 		dialog.resize(width, height)
 		for index in range(dialog.tabs.count()):
-			dialog.tabs.setCurrentIndex(index)
+			dialog.open_tab(index)
 			QTest.qWait(40)
 			assert dialog.size().width() == width
 			wait_until(lambda: not (dialog.action_row.timer.isActive() or dialog.page_layout_timer.isActive()
@@ -41,7 +41,7 @@ with TemporaryDirectory() as directory:
 			for button in row.shown_items():
 				rect = button.geometry().translated(button.parentWidget().mapTo(dialog, button.parentWidget().rect().topLeft()))
 				assert dialog.rect().contains(rect), (width, button.text(), rect)
-			assert (len(row.shown_items()) == len(dialog.action_buttons)) == (not row.scroll_right.isVisible() and not row.scroll_left.isVisible())
+			assert (len(row.shown_items()) == len(row.items())) == (not row.scroll_right.isVisible() and not row.scroll_left.isVisible())
 			area = dialog.tabs.currentWidget()
 			page = area.widget()
 			if width < 640:

@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QFormLayout, QHBoxLayout, Q
 from color_rules import disabled_text_color
 from responsive import ScreenFit
 from themes import FIELD_SHADE, ColorSwatch, ThemeSlider, ThemedButton, corner_radius
+from window_frame import use_app_frame
 
 
 class ColorField(QWidget):
@@ -71,6 +72,7 @@ class ColorField(QWidget):
 class ColorPickerDialog(QDialog):
 	def __init__(self, initial, parent=None, title='Choose color'):
 		super().__init__(parent)
+		use_app_frame(self)
 		self.setWindowTitle(title)
 		self.color = QColor(initial)
 		self.hue = max(0., self.color.hsvHueF())

@@ -1,13 +1,52 @@
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLayout, QSizePolicy, QWidget
-from scale_ghost import ScaleGhost, grow_widget, snapshot
+from thickness_growth import grow_widget
 from snap_scroll import SnapPager
 from themes import CONTROL_HEADROOM, TabScrollButton, button_scale
 
 FLEXIBLE_MINIMUM_WIDTH = 96
 
 
+class OverlappingRow(QHBoxLayout):
+	"""A row whose neighbors may overlap by their empty side room, for gaps narrower than that room."""
+
+	def __init__(self, parent=None):
+		super().__init__(parent)
+		self.overlap = 0
+
+	def set_overlap(self, overlap):
+		if overlap != self.overlap:
+			self.overlap = overlap
+			self.invalidate()
+
+	def visible_count(self):
+		items = (self.itemAt(index) for index in range(self.count()))
+		return sum(1 for item in items if item.widget() is not None and not item.widget().isHidden())
+
+	def overlapped(self, size):
+		return QSize(size.width() - self.overlap * max(0, self.visible_count() - 1), size.height())
+
+	def sizeHint(self):
+		return self.overlapped(super().sizeHint())
+
+	def minimumSize(self):
+		return self.overlapped(super().minimumSize())
+
+	def setGeometry(self, rect):
+		super().setGeometry(rect.adjusted(0, 0, self.overlap * max(0, self.visible_count() - 1), 0))
+		shift = 0
+		for index in range(self.count()):
+			widget = self.itemAt(index).widget()
+			if widget is None or widget.isHidden():
+				continue
+			if shift:
+				widget.move(widget.x() - shift, widget.y())
+			shift += self.overlap
+
+
 class OverflowControls(QWidget):
+	arranged = Signal()
+
 	def __init__(self, count, parent=None):
 		super().__init__(parent)
 		self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -17,10 +56,11 @@ class OverflowControls(QWidget):
 		self.content = QWidget(self.viewport)
 		self.viewport.setStyleSheet('background: transparent;')
 		self.content.setStyleSheet('background: transparent;')
-		self.controls = QHBoxLayout(self.content)
+		self.controls = OverlappingRow(self.content)
 		self.controls.setContentsMargins(0, 0, 0, 0)
 		self.controls.setSizeConstraint(QLayout.SetNoConstraint)
 		self.flexible = None
+		self.set_aside = []
 		self.pager = SnapPager(self)
 		self.pager.moved.connect(self.place_content)
 		self.pinned = False
@@ -69,6 +109,25 @@ class OverflowControls(QWidget):
 		size = self.controls.sizeHint().expandedTo(self.controls.minimumSize())
 		return QSize(size.width() + self.count.sizeHint().width() + max(0, self.controls.spacing()), size.height())
 
+	def fitting_width(self, shrunk=False):
+		width = self.controls.sizeHint().expandedTo(self.controls.minimumSize()).width()
+		widget = self.flexible
+		if widget is not None and not widget.isHidden():
+			width += (FLEXIBLE_MINIMUM_WIDTH if shrunk else self.preferred_width(widget)) - widget.minimumWidth()
+		spacing = max(0, self.controls.spacing())
+		return width + sum(aside.sizeHint().width() + spacing for aside in self.set_aside)
+
+	def smallest_width(self):
+		return self.fitting_width(shrunk=True)
+
+	def preferred_width(self, widget):
+		return widget.property('preferredWidth') or widget.sizeHint().width()
+
+	def row_item(self, widget):
+		while widget.parentWidget() is not self.content:
+			widget = widget.parentWidget()
+		return widget, self.controls.itemAt(self.controls.indexOf(widget))
+
 	def minimumSizeHint(self):
 		return QSize(2 * self.arrow_width() + 64, self.sizeHint().height())
 
@@ -90,21 +149,25 @@ class OverflowControls(QWidget):
 		widget = self.flexible
 		if widget is None:
 			return
-		item = self.controls.itemAt(self.controls.indexOf(widget))
-		others = self.controls.sizeHint().width() - item.sizeHint().width()
+		holder, item = self.row_item(widget)
+		around = item.sizeHint().width() - widget.minimumWidth() if holder is not widget else 0
+		others = self.controls.sizeHint().width() - item.sizeHint().width() + around
 		room = self.width() - others
 		if room < FLEXIBLE_MINIMUM_WIDTH:
 			room = self.width() - 2 * self.arrow_width()
-		width = max(FLEXIBLE_MINIMUM_WIDTH, min(widget.sizeHint().width(), room))
+		width = max(FLEXIBLE_MINIMUM_WIDTH, min(self.preferred_width(widget), room))
 		if width != widget.minimumWidth() or width != widget.maximumWidth():
 			widget.setFixedWidth(width)
+			if holder is not widget and holder.layout() is not None:
+				holder.layout().activate()
+				holder.updateGeometry()
 			self.controls.invalidate()
 
 	def items(self):
 		widgets = (self.controls.itemAt(index).widget() for index in range(self.controls.count()))
 		return [widget for widget in widgets if widget is not None and not widget.isHidden()]
 
-	def refresh(self, animate=False, ghosts=None):
+	def refresh(self, animate=False):
 		self.fit_flexible()
 		size = self.controls.sizeHint().expandedTo(self.controls.minimumSize())
 		if self.minimumHeight() != size.height():
@@ -118,12 +181,7 @@ class OverflowControls(QWidget):
 		self.count.setGeometry(0, 0, count_width, self.height())
 		available = max(1, self.width() - left)
 		arrow = self.arrow_width()
-		before = self.on_screen() if self.isVisible() else {}
-		# Controls that leave shrink away as one ghost each, made when the move starts. While the row is
-		# still sliding, every frame would otherwise see the half-visible controls as leaving again and
-		# pile up another ghost of each.
-		if ghosts is None:
-			ghosts = not self.pager.spring.moving
+		before = self.on_screen() if self.isVisible() else set()
 		fits = size.width() <= available
 		self.content.resize(available if self.fill and fits else size.width(), self.height())
 		self.controls.activate()
@@ -132,8 +190,6 @@ class OverflowControls(QWidget):
 			self.pager.start = len(extents)
 		self.pager.update(extents, available, arrow, animate)
 		shown = self.shown_items()
-		leaving = [(widget, rect, source, pixmap) for widget, (rect, source, pixmap) in before.items()
-				if widget not in shown and not widget.isHidden()]
 		self.scroll_left.set_shown(bool(self.pager.left_arrow) and not self.pinned)
 		self.scroll_right.set_shown(bool(self.pager.right_arrow) and not self.pinned)
 		self.scroll_left.setGeometry(left, 0, arrow, self.height())
@@ -150,24 +206,19 @@ class OverflowControls(QWidget):
 		else:
 			self.viewport.setGeometry(left, 0, available, self.height())
 		self.place_content()
-		# Leaving controls shrink under the arrows and the controls that stay, holding their place in the
-		# window while a resize slides this row along.
-		for widget, rect, source, pixmap in leaving if ghosts else ():
-			ScaleGhost(self, pixmap, rect, source, owner=widget, below=True)
 		if before and not animate and not self.pager.spring.moving:
 			for widget in shown:
 				if widget not in before and not widget.isHidden():
-					rect = widget.geometry().translated(self.content.pos() + self.viewport.pos())
-					grow_widget(widget, self, rect)
+					grow_widget(widget)
 
 	def on_screen(self):
 		window = self.viewport.geometry()
-		found = {}
+		found = set()
 		for widget in self.items():
 			rect = widget.geometry().translated(self.content.pos() + self.viewport.pos())
 			visible = rect.intersected(window)
 			if visible.width() > 0 and visible.height() > 0:
-				found[widget] = (visible, visible.translated(-rect.topLeft()), snapshot(widget))
+				found.add(widget)
 		return found
 
 	def shown_items(self):
@@ -181,14 +232,13 @@ class OverflowControls(QWidget):
 		else:
 			x = self.viewport.width() - self.content.width()
 		self.content.move(x, 0)
+		self.arranged.emit()
 
 	def scroll(self, direction):
 		if self.pinned:
 			return
-		# The scroll itself starts the slide, so whether a slide was already running is asked first.
-		sliding = self.pager.spring.moving
 		self.pager.scroll(direction)
-		self.refresh(animate=True, ghosts=not sliding)
+		self.refresh(animate=True)
 
 	def reveal_focus(self, previous, current):
 		if self.pinned or current is None or not self.content.isAncestorOf(current):

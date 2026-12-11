@@ -61,14 +61,14 @@ with tempfile.TemporaryDirectory() as directory:
 	dialog.applied.connect(window.apply_settings)
 	dialog.show()
 	QTest.qWait(30)
-	assert not any(button.isVisible() for button in dialog.tabs.tabBar().findChildren(QToolButton))
+	assert [button.text() for button in dialog.tab_buttons] == names
 	# The dialog's bottom buttons stretch to its width once its layout settles.
 	QTest.qWait(300)
 	controls = (window.play, window.previous, window.next, window.settings_button,
 				window.sort_albums, dialog.action_buttons[-1], dialog.library_button)
 	original_sizes = [control.size() for control in controls]
 	original_hints = [control.sizeHint() for control in controls]
-	original_tabs = [dialog.tabs.tabBar().tabSizeHint(i) for i in range(dialog.tabs.count())]
+	original_tabs = [button.sizeHint() for button in dialog.tab_buttons]
 	for text_size, icon_size in ((75, 96), (125, 8), (125, 96)):
 		dialog.numbers['button_font_size'].setValue(text_size)
 		assert dialog.numbers['button_font_size'].value() == text_size
@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory() as directory:
 		QTest.qWait(30)
 		assert [control.size() for control in controls] == original_sizes, [(c.accessibleName() or c.objectName(), c.size(), o) for c, o in zip(controls, original_sizes) if c.size() != o]
 		assert [control.sizeHint() for control in controls] == original_hints
-		assert [dialog.tabs.tabBar().tabSizeHint(i) for i in range(dialog.tabs.count())] == original_tabs
+		assert [button.sizeHint() for button in dialog.tab_buttons] == original_tabs
 	dialog.numbers['button_font_size'].setValue(100)
 	dialog.numbers['button_icon_size'].setValue(NUMERIC_DEFAULTS['button_icon_size'])
 	dialog.apply()
@@ -100,7 +100,7 @@ with tempfile.TemporaryDirectory() as directory:
 	for widget, key in ((window.tree, 'folder_font_size'), (window.brand, 'logo_font_size'),
 						(window.count_label, 'secondary_font_size'), (window.track_title, 'now_playing_font_size'),
 						(window.now_playing_heading, 'now_playing_heading_font_size'),
-						(window.sort_albums, 'dropdown_font_size'), (dialog.tabs.tabBar(), 'button_font_size'),
+						(window.sort_albums, 'dropdown_font_size'), (dialog.tab_buttons[0], 'button_font_size'),
 						(dialog.library_label, 'main_font_size'), (dialog.action_buttons[-1], 'button_font_size'),
 						(window.album_table, 'track_list_font_size')):
 		assert widget.font().pixelSize() == sizes.get(key, NUMERIC_DEFAULTS[key]), (key, widget.font().pixelSize())
@@ -118,11 +118,10 @@ with tempfile.TemporaryDirectory() as directory:
 		dialog.numbers['button_size'].setValue(scale)
 		dialog.apply()
 		QTest.qWait(30)
-		assert all(control.width() <= 300 for control in dialog.findChildren(ThemedButton) + dialog.findChildren(ThemedComboBox))
-		assert not any(button.isVisible() for button in dialog.tabs.tabBar().findChildren(QToolButton))
-		assert all(dialog.tabs.tabBar().tabSizeHint(index).width() <= 300 for index in range(dialog.tabs.count()))
+		assert all(control.width() <= 300 for control in dialog.findChildren(ThemedButton) + dialog.findChildren(ThemedComboBox)
+			if control not in dialog.column_buttons())
 		heights.append((window.play.height(), window.previous.height(), dialog.library_button.sizeHint().height(),
-						window.sort_albums.height(), dialog.tabs.tabBar().tabSizeHint(0).height()))
+						window.sort_albums.height(), dialog.tab_buttons[0].sizeHint().height()))
 	assert all(a < b < c for a, b, c in zip(*heights)), heights
 	dialog.tabs.setCurrentIndex(3)
 	dialog.grab().save('build/settings-large-buttons.png')

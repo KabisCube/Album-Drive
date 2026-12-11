@@ -10,7 +10,7 @@ import re
 
 from PySide6.QtCore import QElapsedTimer, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QIcon, QIconEngine, QImage, QPainter, QPainterPath, QPen, QPixmap, QRegion, QTransform, QWheelEvent
-from PySide6.QtWidgets import QApplication, QAbstractItemView, QAbstractScrollArea, QCheckBox, QComboBox, QFrame, QLabel, QLayout, QListView, QMenu, QPushButton, QSlider, QStyle, QStyleOptionButton, QStyleOptionSlider, QStylePainter, QStyledItemDelegate, QTabBar, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QAbstractItemView, QAbstractScrollArea, QCheckBox, QComboBox, QFrame, QLabel, QLayout, QListView, QMainWindow, QMenu, QPushButton, QSlider, QStyle, QStyleOptionButton, QStyleOptionSlider, QStylePainter, QStyledItemDelegate, QTabBar, QToolButton, QVBoxLayout, QWidget
 from button_sounds import play_button_sound
 from snap_scroll import SnapPager, SpringScroll
 from responsive import running_on_android
@@ -36,11 +36,11 @@ CONTROL_HEADROOM = 12
 FIELD_SHADE = 115  # text fields, plain menus, the color picker, table rows and headers: 13% darker than the background
 HALFTONE_SHADE = 125  # halftone dots: 20% darker than the surface they fade into
 GROOVE_SHADE = 105  # slider and scrollbar track parts in the button color: 5% darker than it
-PANEL_SHADE = 110  # the raised panels behind the logo, file browser and now playing
+PANEL_SHADE = 110  # the main window's base under its raised panels, and dropdown lists
 WELL_SHADE = 100 + (PANEL_SHADE - 100) // 2  # the sunken folder list: half as dark as the panels
 WELL_WALL_SHADE = 125  # the walls of the sunken folder list and track list, below the panel's rim
 WELL_HALFTONE_SHADE = 100 + (HALFTONE_SHADE - 100) // 2  # the sunken folder list's halftone: half as dark as elsewhere
-SURFACE_MAX_DEPTH = 7  # px the raised panels behind the logo, file browser and now playing extrude at most
+SURFACE_MAX_DEPTH = 4  # px the raised panels behind the logo, file browser and now playing extrude at most
 ANDROID_FOLDER_FONT_BOOST = 2
 _control_preview = ContextVar('control_preview', default=None)
 LOGO_BACKGROUND_HEIGHT = 1.8
@@ -254,8 +254,8 @@ def local_control_theme(cls):
 		own = cls.__dict__.get('hideEvent')
 
 		def hideEvent(self, event):
-			from scale_ghost import ghost_on_hide
-			ghost_on_hide(self)
+			from thickness_growth import remember_layout_hide
+			remember_layout_hide(self)
 			if own is not None:
 				own(self, event)
 			else:
@@ -268,7 +268,7 @@ def local_control_theme(cls):
 				own_show(self, event)
 			else:
 				super(cls, self).showEvent(event)
-			from scale_ghost import grow_on_show
+			from thickness_growth import grow_on_show
 			grow_on_show(self)
 		cls.showEvent = showEvent
 	return cls
@@ -295,9 +295,32 @@ def button_font_metrics(widget):
 	return QFontMetrics(font)
 
 
-def ui_depth():
+def thickness_depth(amount):
+	return 4 * max(0, min(300, amount)) / 100
+
+
+def ui_depth(widget=None):
+	"""The controls' thickness, capped where the widget or a parent of it sets a 'maxThickness', and scaled
+	while the widget or a parent of it springs up from flat after appearing."""
 	amount = control_property('uiThickness')
-	return 4 * max(0, min(300, NUMERIC_DEFAULTS['ui_thickness'] if amount is None else amount)) / 100
+	depth = thickness_depth(NUMERIC_DEFAULTS['ui_thickness'] if amount is None else amount)
+	cap = None
+	growth = 1.0
+	while isinstance(widget, QWidget):
+		if cap is None:
+			cap = widget.property('maxThickness')
+		widget_growth = widget.property('thicknessGrowth')
+		if widget_growth is not None:
+			growth *= widget_growth
+		widget = widget.parentWidget()
+	if cap is not None:
+		depth = min(depth, cap)
+	return depth * growth
+
+
+def has_dark_base(window):
+	"""Windows whose content sits on a base darker than the theme background, with the frame around it."""
+	return isinstance(window, QMainWindow) or bool(window.property('darkBase'))
 
 
 def surface_depth():
@@ -316,7 +339,7 @@ def control_offset(widget, rect, depth):
 
 
 def control_face(rect, pressed=False, widget=None, depth=None):
-	depth = ui_depth() if depth is None else depth
+	depth = ui_depth(widget) if depth is None else depth
 	offset = control_offset(widget, rect, depth)
 	face = rect.adjusted(CONTROL_HEADROOM, CONTROL_HEADROOM, -CONTROL_HEADROOM, 0)
 	return face if pressed else face.translated(-offset)
@@ -360,7 +383,7 @@ DROPDOWN_MINIMUM_TEXT_SCALE = .8
 
 
 def control_silhouette(widget, rect, pressed=False):
-	depth = ui_depth()
+	depth = ui_depth(widget)
 	raised = control_face(rect, widget=widget, depth=depth)
 	face = control_face(rect, pressed, widget, depth)
 	radius = corner_radius(12, face.width(), face.height())
@@ -407,9 +430,9 @@ def raised_surface_face(widget, rect, depth=None):
 	return face, offset
 
 
-def paint_raised_surface(painter, widget, rect, color, base_radius=8):
+def paint_raised_surface(painter, widget, rect, color, base_radius=8, depth=None):
 	"""A large panel with the same body as the controls on it. Returns its face."""
-	face, offset = raised_surface_face(widget, rect)
+	face, offset = raised_surface_face(widget, rect, depth)
 	radius = corner_radius(base_radius, face.width(), face.height())
 	painter.setPen(Qt.NoPen)
 	if not offset.isNull():
@@ -457,7 +480,7 @@ class RaisedLabel(QLabel):
 def paint_control(painter, widget, rect, color, pressed=False, depth=None, rounding=None, shadow=True):
 	if isinstance(widget, QWidget) and not widget.isEnabled():
 		color = disabled_text_color(color)
-	depth = ui_depth() if depth is None else depth
+	depth = ui_depth(widget) if depth is None else depth
 	raised = control_face(rect, widget=widget, depth=depth)
 	face = control_face(rect, pressed, widget, depth)
 	radius = (corner_radius(12, face.width(), face.height()) if rounding is None
@@ -660,7 +683,7 @@ class KnobIcon(QIconEngine):
 def accent_knob(accent, fill=None, size=36, widget=None):
 	amount = control_property('cornerRoundness')
 	rounding = 100 if amount is None else amount
-	return QIcon(KnobIcon(accent, rounding, ui_depth(), widget))
+	return QIcon(KnobIcon(accent, rounding, ui_depth(widget), widget))
 
 
 def draw_centered_text(painter, rect, font, text, color, fit=False):
@@ -961,8 +984,13 @@ def lettering_pixmap(font_name, text, color_name, depth, width, height, ratio, x
 
 
 class ChunkyBrand(QLabel):
+	frame_gap = 0
+	lettering_center = None
+
 	def sizeHint(self):
 		size = super().sizeHint()
+		if self.property('onWindowFrame'):
+			return QSize(size.width(), ceil(self.background_rect().height()) + self.frame_gap)
 		return QSize(size.width(), ceil(self.background_rect().height() + LOGO_BACKGROUND_TRIM + control_shadow(LOGO_MAX_DEPTH).y()))
 
 	def minimumSizeHint(self):
@@ -974,20 +1002,44 @@ class ChunkyBrand(QLabel):
 		height = ceil(path.boundingRect().height() * LOGO_BACKGROUND_HEIGHT + LOGO_MAX_DEPTH) - LOGO_BACKGROUND_TRIM
 		return QRectF(0, 0, self.width(), height)
 
+	def lettering_position(self, stripe):
+		"""Where the lettering is drawn. At the default thickness the lettering and its extrusion are centered on
+		the face together. The base of the extrusion stays there at every thickness, and only the lettering rises."""
+		bounds = self.lettering_bounds()
+		default_depth = thickness_depth(NUMERIC_DEFAULTS['ui_thickness'])
+		default_stripe = raised_surface_face(self, self.background_rect(), min(default_depth, SURFACE_MAX_DEPTH))[0]
+		base = default_stripe.center().y() + LOGO_BACKGROUND_TRIM / 2 + default_depth / 2
+		center = stripe.center().x() if self.lettering_center is None else self.lettering_center
+		return QPointF(center - bounds.center().x(),
+					base - ui_depth() - bounds.center().y() + LOGO_VERTICAL_OFFSET)
+
+	def lettering_bounds(self):
+		path = QPainterPath()
+		path.addText(0, 0, self.font(), self.text())
+		return path.boundingRect()
+
+	def lettering_span(self):
+		"""The top of the lettering, the bottom of its extrusion and the bottom of its shadow, in this widget."""
+		bounds = self.lettering_bounds()
+		depth = ui_depth()
+		top = self.lettering_position(self.background_rect()).y() + bounds.top()
+		bottom = top + bounds.height() + depth
+		return top, bottom, bottom + control_shadow(depth).y()
+
 	def paintEvent(self, event):
 		painter = QPainter(self)
 		painter.setRenderHint(QPainter.Antialiasing)
 		path = QPainterPath()
 		path.addText(0, 0, self.font(), self.text())
-		bounds = path.boundingRect()
 		app = QApplication.instance()
 		depth = ui_depth()
 		# The logo panel has the controls' thickness, and the lettering rides on its face.
-		stripe = paint_raised_surface(painter, self, self.background_rect(),
-									QApplication.instance().property('brandLineColor') or '#f7f5f1', base_radius=6)
-		# Lettering and its own extrusion are centered on the face together.
-		position = QPointF(stripe.center().x() - bounds.center().x(),
-						stripe.center().y() + LOGO_BACKGROUND_TRIM / 2 - depth / 2 - bounds.center().y() + LOGO_VERTICAL_OFFSET)
+		if self.property('onWindowFrame'):
+			stripe = raised_surface_face(self, self.background_rect())[0]
+		else:
+			stripe = paint_raised_surface(painter, self, self.background_rect(),
+										QApplication.instance().property('brandLineColor') or '#f7f5f1', base_radius=6)
+		position = self.lettering_position(stripe)
 		color = QColor(app.property('brandTextColor') or '#afbe0c')
 		if depth:
 			painter.drawPixmap(0, 0, lettering_shadow_pixmap(
@@ -1165,7 +1217,7 @@ class TabScrollButton(ThemedButton):
 		self.direction = direction
 		self.lift = lift
 		self.own_appear_animation = True
-		from scale_ghost import pop_spring
+		from thickness_growth import pop_spring
 		self.grow = pop_spring(self)
 		self.grow.jump(1)
 		self.grow.moved.connect(self.update)
@@ -1193,15 +1245,9 @@ class TabScrollButton(ThemedButton):
 		app = QApplication.instance()
 		# No backdrop: whoever holds the arrows clips the scrolling controls short of them,
 		# so a filled box would only smear window colour over neighbours as the arrow springs.
-		scale = max(0.0, self.grow.value)
-		if scale <= 0:
-			return
-		middle = QRectF(self.rect()).center()
-		painter.translate(middle)
-		painter.scale(scale, scale)
-		painter.translate(-middle)
+		depth = ui_depth(self) * max(0.0, self.grow.value)
 		outer = button_paint_rect(self).translated(0, -self.lift)
-		face = paint_control(painter, self, outer, app.property('themeAccent') or GRASS_GREEN, self.isDown(), shadow=True)
+		face = paint_control(painter, self, outer, app.property('themeAccent') or GRASS_GREEN, self.isDown(), depth=depth, shadow=True)
 		size = min(face.width(), face.height()) * .45
 		center = face.center()
 		arrow = QPainterPath()
@@ -1222,8 +1268,6 @@ class ChunkyTabBar(QTabBar):
 		self.setElideMode(Qt.ElideNone)
 		self.pager = SnapPager(self)
 		self.pager.moved.connect(self.update)
-		self.tab_growth = {}
-		self.tab_leaving = {}  # tab index: (snapshot, where it was, the part of the snapshot shown, spring)
 		self.scroll_left = TabScrollButton(-1, self)
 		self.scroll_right = TabScrollButton(1, self)
 		self.scroll_left.clicked.connect(lambda: self.scroll_tabs(-1))
@@ -1284,59 +1328,7 @@ class ChunkyTabBar(QTabBar):
 		return self.pager.maximum
 
 	def layout_pages(self, animate=False):
-		before = self.tabs_on_screen()
 		self.pager.update(self.tab_extents(), self.width(), self.scroll_button_width(), animate)
-		self.release_tabs(before, grow=not animate and not self.pager.spring.moving)
-
-	def tabs_on_screen(self):
-		if not self.isVisible() or not hasattr(self, 'pager'):
-			return {}
-		return dict(getattr(self, 'painted_tabs', {}))
-
-	def remember_painted_tabs(self):
-		window = self.tab_viewport()
-		painted = {}
-		for index in self.visible_tabs():
-			rect = self.tabRect(index)
-			visible = rect.intersected(window)
-			if visible.width() > 0 and visible.height() > 0:
-				painted[index] = (visible, rect)
-		self.painted_tabs = painted
-
-	def tab_snapshot(self, index, rect):
-		ratio = self.devicePixelRatioF()
-		pixmap = QPixmap(round(rect.width() * ratio), round(rect.height() * ratio))
-		pixmap.setDevicePixelRatio(ratio)
-		pixmap.fill(Qt.transparent)
-		painter = QPainter(pixmap)
-		painter.setRenderHint(QPainter.Antialiasing)
-		painter.translate(-rect.topLeft())
-		self.paint_tab(painter, index)
-		painter.end()
-		return pixmap
-
-	def release_tabs(self, before, grow=False):
-		if not before:
-			return
-		from scale_ghost import pop_spring
-		shown = self.shown_tabs()
-		for index, (visible, rect) in before.items():
-			if index not in shown:
-				# The bar paints leaving tabs itself, under the tabs that stay; a ghost widget would sit on top.
-				spring = pop_spring(self)
-				previous = self.tab_leaving.get(index)
-				spring.jump(previous[3].value if previous and previous[1] == visible and previous[3].moving else 1)
-				spring.moved.connect(self.update)
-				spring.glide(0)
-				self.tab_leaving[index] = (self.tab_snapshot(index, rect), visible, visible.translated(-rect.topLeft()), spring)
-		if grow:
-			for index in shown:
-				if index not in before:
-					spring = pop_spring(self)
-					spring.moved.connect(self.update)
-					spring.jump(0)
-					spring.glide(1)
-					self.tab_growth[index] = spring
 
 	def shown_tabs(self):
 		visible = self.visible_tabs()
@@ -1373,28 +1365,20 @@ class ChunkyTabBar(QTabBar):
 		self.scroll_right.setGeometry(self.width() - width, 0, width, self.height())
 		self.scroll_left.set_shown(bool(self.pager.left_arrow))
 		self.scroll_right.set_shown(bool(self.pager.right_arrow))
-		# Tabs on their way out shrink under the arrows, not over them.
-		from scale_ghost import ScaleGhost
-		for ghost in self.findChildren(ScaleGhost):
-			ghost.raise_()
 		self.scroll_left.raise_()
 		self.scroll_right.raise_()
 		self.update()
 
 	def scroll_tabs(self, direction):
 		self.layout_pages()
-		before = self.tabs_on_screen()
 		self.pager.scroll(direction)
-		self.release_tabs(before)
 		self.update_scroll_buttons()
 
 	def ensure_current_visible(self, index=None):
 		index = self.currentIndex() if index is None else index
 		self.layout_pages()
 		if index in self.visible_tabs():
-			before = self.tabs_on_screen()
 			self.pager.reveal(self.visible_tabs().index(index))
-			self.release_tabs(before)
 		self.update_scroll_buttons()
 
 	def resizeEvent(self, event):
@@ -1457,40 +1441,12 @@ class ChunkyTabBar(QTabBar):
 		painter = QPainter(self)
 		painter.setRenderHint(QPainter.Antialiasing)
 		app = QApplication.instance()
-		painter.fillRect(self.rect(), QColor(app.property('themeBackground') or BUILDING_GRAY))
-		self.paint_leaving_tabs(painter)
+		if not self.property('onWindowFrame'):
+			painter.fillRect(self.rect(), QColor(app.property('themeBackground') or BUILDING_GRAY))
 		painter.setClipRect(self.tab_viewport())
 		for index in range(self.count()):
-			if not self.isTabVisible(index):
-				continue
-			growth = self.tab_growth.get(index)
-			if growth is not None and not growth.moving:
-				del self.tab_growth[index]
-				growth = None
-			painter.save()
-			if growth is not None:
-				middle = QRectF(self.tabRect(index)).center()
-				painter.translate(middle)
-				painter.scale(max(0.0, growth.value), max(0.0, growth.value))
-				painter.translate(-middle)
-			self.paint_tab(painter, index)
-			painter.restore()
-		self.remember_painted_tabs()
-
-	def paint_leaving_tabs(self, painter):
-		for index, (pixmap, rect, source, spring) in list(self.tab_leaving.items()):
-			scale = max(0.0, spring.value)
-			if not spring.moving or scale <= 0:
-				del self.tab_leaving[index]
-				continue
-			ratio = pixmap.devicePixelRatio()
-			area = QRectF(source.x() * ratio, source.y() * ratio, source.width() * ratio, source.height() * ratio)
-			middle = QRectF(rect).center()
-			half = QPointF(rect.width() * scale / 2, rect.height() * scale / 2)
-			painter.save()
-			painter.setRenderHint(QPainter.SmoothPixmapTransform)
-			painter.drawPixmap(QRectF(middle - half, middle + half), pixmap, area)
-			painter.restore()
+			if self.isTabVisible(index):
+				self.paint_tab(painter, index)
 
 	def paint_tab(self, painter, index):
 		app = QApplication.instance()
@@ -1771,7 +1727,7 @@ class ThemedComboBox(QComboBox):
 		origin = self.mapToGlobal(QPoint(0, self.height() + 2))
 		row_height = max(self.view().sizeHintForRow(0), self.view().fontMetrics().height() + 18)
 		margin = CONTROL_HEADROOM + 16 + 2 * BUTTON_SHADOW
-		desired = row_height * min(self.count(), self.maxVisibleItems()) + margin + ui_depth()
+		desired = row_height * min(self.count(), self.maxVisibleItems()) + margin + ui_depth(self)
 		below = available.bottom() - origin.y() + 1
 		button_top = self.mapToGlobal(QPoint()).y() - 2
 		above = button_top - available.top()
@@ -1795,17 +1751,17 @@ class ThemedComboBox(QComboBox):
 			final.moveTop(self.popup_edge - round(popup_face.bottom()))
 		else:
 			# Below the button's raised underside too, so the popup's rounded top corners are never cut off.
-			self.popup_edge = self.mapToGlobal(QPointF(0, own_face.bottom() + ui_depth()).toPoint()).y()
+			self.popup_edge = self.mapToGlobal(QPointF(0, own_face.bottom() + ui_depth(self)).toPoint()).y()
 			final.moveTop(self.popup_edge - round(popup_face.top()))
 		self.popup_final = final
 		self.popup.setGeometry(self.popup_final)
 		padding = 6
-		offset = control_offset(self.popup, QRectF(self.popup.rect()), ui_depth())
+		offset = control_offset(self.popup, QRectF(self.popup.rect()), ui_depth(self))
 		# A scrollbar's empty sides tuck into the popup's edge padding and under the list, so only its knob takes room.
 		scrolls = self.count() > self.maxVisibleItems()
 		tuck = CONTROL_HEADROOM if scrolls else 0
 		# Opening downward, the popup's raised underside adds to its bottom border; the top gets the same so both read equal.
-		balance = 0 if self.popup_opens_up else ui_depth()
+		balance = 0 if self.popup_opens_up else ui_depth(self)
 		self.popup.layout().setContentsMargins(round(padding + CONTROL_HEADROOM - offset.x()),
 											round(padding + CONTROL_HEADROOM - offset.y() + balance) + BUTTON_SHADOW,
 											round(padding + CONTROL_HEADROOM + offset.x()) - tuck,

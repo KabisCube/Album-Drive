@@ -4,7 +4,7 @@ from io import BytesIO
 from PIL import Image
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QFont, QFontInfo, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap, QRegion, QTransform
-from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QLabel, QStyle, QStyledItemDelegate, QStyleOptionSlider, QTableWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QLabel, QStyle, QStyledItemDelegate, QStyleOptionSlider, QStyleOptionViewItem, QTableWidget, QVBoxLayout, QWidget
 from responsive import running_on_android, wrap_freely
 from themes import CASE_SPEED_INSTANT, CONTROL_HEADROOM, NUMERIC_DEFAULTS, PANEL_SHADE, WELL_WALL_SHADE, button_paint_rect, control_face, control_offset, control_shadow, control_shadow_body, corner_radius, paint_control, shadow_color, surface_depth, ui_depth
 from font_support import font_family_css
@@ -68,8 +68,18 @@ def readable_paper_text(background, preferred, palette=()):
 	return artwork_text_color((background,), (preferred,))
 
 
+def first_row_content(table, option, index):
+	room = getattr(table, 'edge_room', 0)
+	if index.row() != 0 or not room:
+		return option
+	content = QStyleOptionViewItem(option)
+	content.rect = option.rect.adjusted(0, room, 0, 0)
+	return content
+
+
 class TrackNumberDelegate(QStyledItemDelegate):
 	def paint(self, painter, option, index):
+		option = first_row_content(self.parent(), option, index)
 		painter.save()
 		painter.setRenderHint(QPainter.Antialiasing)
 		painter.setRenderHint(QPainter.TextAntialiasing)
@@ -120,9 +130,10 @@ class TrackNumberDelegate(QStyledItemDelegate):
 class TrackTitleDelegate(QStyledItemDelegate):
 	def paint(self, painter, option, index):
 		table = self.parent()
+		option = first_row_content(table, option, index)
 		color = QColor(table.property('paperForegroundColor') or
 					QApplication.instance().property('paperTextColor') or '#24383f')
-		space = option.rect.adjusted(0, 0, -line_gap(table), 0)
+		space = option.rect.adjusted(0, 0, -round(line_gap(table) / 2), 0)
 		text = option.fontMetrics.elidedText(str(index.data(Qt.DisplayRole) or ''), Qt.ElideRight, space.width())
 		painter.save()
 		painter.setRenderHint(QPainter.TextAntialiasing)
@@ -140,12 +151,25 @@ class TrackTable(QTableWidget):
 	edge_room = 0
 	scrollbar_margins = None
 
+	def __init__(self, *args):
+		super().__init__(*args)
+		self.model().rowsInserted.connect(self.fit_first_row)
+		self.model().rowsRemoved.connect(self.fit_first_row)
+		self.model().modelReset.connect(self.fit_first_row)
+
 	def set_edges(self, left_wall, right_wall, room):
 		self.edge_room = room
-		style = f'QTableWidget {{ padding: {room}px {right_wall}px 0px {left_wall}px; }}'
+		style = f'QTableWidget {{ padding: 0px {right_wall}px 0px {left_wall}px; }}'
 		if style != self.styleSheet():
 			self.setStyleSheet(style)
+		self.fit_first_row()
 		self.fit_scrollbar_ends()
+
+	def fit_first_row(self, *changed):
+		if self.rowCount():
+			height = self.verticalHeader().defaultSectionSize() + self.edge_room
+			if self.rowHeight(0) != height:
+				self.setRowHeight(0, height)
 
 	def resizeEvent(self, event):
 		super().resizeEvent(event)
@@ -211,6 +235,10 @@ class CaseFront(QWidget):
 	def visible_face(self):
 		return visible_case_face(QRectF(self.rect()), self)
 
+	def body_rect(self):
+		"""The face together with the thickness it leans away from."""
+		return fitted_case_rect(QRectF(self.rect())).united(self.visible_face())
+
 	def paintEvent(self, event):
 		if self.pixmap.isNull() or self.drawn_elsewhere:
 			return
@@ -232,6 +260,15 @@ def visible_case_face(rect, widget):
 
 
 TRACK_LIST_GAP = 12
+# Below the roomy width, the room beside the case and track list goes to the track list, down to this share at the cramped width.
+ROOMY_LANDSCAPE_WIDTH = 1000
+CRAMPED_LANDSCAPE_WIDTH = 620
+CRAMPED_SIDE_ROOM = .1
+# With room for fewer track rows than this beside or below the case, the track list covers the case and takes all the room.
+MIN_VISIBLE_TRACKS = 4
+PORTRAIT_SIDE_ROOM = 16
+MIN_TRACK_LIST_WIDTH = 230
+COVERED_PAPER_MARGIN = 8
 PAPER_FADE_STEP_MS = 33
 REVEAL_MS = 420
 CASE_FLIGHT_MS = 440
@@ -284,7 +321,7 @@ class TrackListBackground(QWidget):
 		background = QColor(self.property('paperBackgroundColor') or '#f2efdf')
 		# The border and thickness use the panel shade the file browser would have in the opened album's theme.
 		background_of_theme = self.property('paperThemeBackground') or QApplication.instance().property('themeBackground')
-		border = QColor(background_of_theme or '#393939').darker(PANEL_SHADE)
+		border = QColor(background_of_theme or '#393939')
 		face = paint_control(painter, self, button_paint_rect(self), border, shadow=False)
 		width = track_list_border()
 		outer = corner_radius(12, face.width(), face.height())
@@ -369,6 +406,8 @@ class AlbumPresentation(QWidget):
 		layout.addWidget(self.table, 1)
 		self.table.model().dataChanged.connect(self.fit_number_column)
 		self.table.model().rowsRemoved.connect(self.fit_number_column)
+		for change in (self.table.model().rowsInserted, self.table.model().rowsRemoved, self.table.model().modelReset):
+			change.connect(self.arrange_later)
 		self.paper_opacity = QGraphicsOpacityEffect(self.booklet)
 		self.paper_opacity.setOpacity(1)
 		self.booklet.setGraphicsEffect(self.paper_opacity)
@@ -380,6 +419,10 @@ class AlbumPresentation(QWidget):
 		self.animation.valueChanged.connect(self.advance)
 		self.animation.finished.connect(self.finish)
 		self.portrait_mix = None
+		self.tracks_overflow = {}
+		self.case_covered = {}
+		self.side_room = PORTRAIT_SIDE_ROOM
+		self.covering_case = False
 		self.portrait_target = None
 		self.paper_face_insets = (0.0, 0.0)
 		self.paper_face_top = 0.0
@@ -490,9 +533,16 @@ class AlbumPresentation(QWidget):
 		app = QApplication.instance()
 		families = font_family_css(str(app.property('trackListFamily') or app.font().family()))
 		background = self.paper_background or QColor('#f2efdf')
+		# Paper in the album's own background is part of the album view, so it takes the darker base.
+		darkened = bool(self.paper_theme_background) and QColor(self.paper_theme_background) == background
+		if darkened:
+			background = background.darker(PANEL_SHADE)
 		preferred = self.artwork_text_color or QColor(app.property('paperTextColor') or '#24383f')
 		foreground = (preferred if self.artwork_text_color is not None or self.paper_background is None
 					else readable_paper_text(background, preferred, self.paper_palette))
+		if darkened:
+			# Text picked for the lighter background stays readable on the darker paper.
+			foreground = readable_paper_text(background, foreground)
 		style = self.booklet_style.replace('#f2efdf', background.name()).replace('#24383f', foreground.name())
 		if self.paper_background is not None:
 			style = style.replace('#dedfd2', background.name())
@@ -561,7 +611,7 @@ class AlbumPresentation(QWidget):
 		lift = 1.0 if self.flight_origin is not None else self.progress
 		scale = .94 + .06 * lift
 		if portrait:
-			case_width = min(width - 12, available_height * .52 * CASE_WIDTH / CASE_HEIGHT, 640)
+			case_width = min(self.width() - 2 * self.side_room, available_height * .52 * CASE_WIDTH / CASE_HEIGHT, 640)
 			case_height = case_width * CASE_HEIGHT / CASE_WIDTH
 			left = (self.width() - case_width) / 2
 			top = 8
@@ -570,7 +620,11 @@ class AlbumPresentation(QWidget):
 			paper_left = case_face.left() - self.paper_face_insets[0]
 			paper_width = case_face.width() + sum(self.paper_face_insets)
 			finish = case_face.bottom() + case_depth(case_face.width()) + TRACK_LIST_GAP - self.paper_face_top
-			paper_height = max(1, top + available_height - 4 - finish)
+			case_tall = case_face.height() + self.paper_face_top + self.paper_face_bottom
+			fitted = max(case_tall, self.fitted_paper_height())
+			room = top + available_height - 4 - finish
+			self.tracks_overflow[portrait] = self.fitted_paper_height() > room
+			paper_height = max(1, min(room, fitted))
 			front_rect = QRectF(0, 0, case_width * scale, case_height * scale)
 			front_rect.moveCenter(QRectF(left, top, case_width, case_height).center())
 			start = finish - paper_height - 28
@@ -580,18 +634,30 @@ class AlbumPresentation(QWidget):
 			case_width = min(width * .55, available_height * CASE_WIDTH / CASE_HEIGHT, 640)
 			case_height = case_width * CASE_HEIGHT / CASE_WIDTH
 			paper_width = min(width - case_width + 8, case_width * .9)
-			left = (self.width() - case_width - paper_width + 8) / 2
 			# The track list spans the full height of the case face beside it.
 			case_top = 8 + (available_height - case_height) / 2
-			case_face = visible_case_face(QRectF(left, case_top - 4 * lift, case_width, case_height), self)
+			case_face = visible_case_face(QRectF(0, case_top - 4 * lift, case_width, case_height), self)
+			def faces_width():
+				return (case_face.right() + TRACK_LIST_GAP - self.paper_face_insets[0] + paper_width
+						- self.paper_face_insets[1] - case_face.left())
+			cramped = (ROOMY_LANDSCAPE_WIDTH - self.width()) / (ROOMY_LANDSCAPE_WIDTH - CRAMPED_LANDSCAPE_WIDTH)
+			cramped = max(0.0, min(1.0, cramped))
+			paper_width += max(0.0, self.width() - faces_width()) * cramped * (1 - CRAMPED_SIDE_ROOM)
+			# Center the case face and the track list face together, so both sides get the same room.
+			faces_width = faces_width()
+			left = (self.width() - faces_width) / 2 - case_face.left()
+			case_face.translate(left, 0)
 			top = case_face.top() - self.paper_face_top
 			paper_height = case_face.height() + self.paper_face_top + self.paper_face_bottom
+			self.tracks_overflow[portrait] = self.fitted_paper_height() > paper_height
 			front_rect = QRectF(0, 0, case_width * scale, case_height * scale)
 			front_rect.moveCenter(QRectF(left, case_top, case_width, case_height).center())
 			finish = case_face.right() + TRACK_LIST_GAP - self.paper_face_insets[0]
 			start = finish - paper_width - 16
 			paper_x = start + (finish - start) * progress
 			paper_rect = QRectF(paper_x, top, paper_width, paper_height)
+		covered = self.tracks_cramped(paper_width, room if portrait else paper_height)
+		self.case_covered[portrait] = covered
 		paper_rect = self.scaled_paper(paper_rect, scale, front_rect.center()).translated(0, 6 * (1 - lift))
 		paper_width, paper_height = paper_rect.width(), paper_rect.height()
 		front_rect.translate(0, 6 * (1 - lift) - 4 * lift)
@@ -602,7 +668,28 @@ class AlbumPresentation(QWidget):
 		cut = max(0, min(extent, edge))
 		visible = (QRectF(0, cut, paper_width, paper_height - cut) if portrait else
 				QRectF(cut, 0, paper_width - cut, paper_height))
+		if covered:
+			paper_rect = QRectF(self.rect()).adjusted(COVERED_PAPER_MARGIN, COVERED_PAPER_MARGIN,
+													-COVERED_PAPER_MARGIN, -COVERED_PAPER_MARGIN)
+			visible = QRectF(0, 0, paper_rect.width(), paper_rect.height())
+			self.tracks_overflow[portrait] = self.fitted_paper_height() > paper_rect.height()
 		return front_rect, paper_rect, visible
+
+	def tracks_cramped(self, width, height):
+		header = self.table.verticalHeader()
+		rows = max(1, min(MIN_VISIBLE_TRACKS, self.table.rowCount()))
+		chrome = self.fitted_paper_height() - header.length()
+		return width < MIN_TRACK_LIST_WIDTH or height - chrome < rows * header.defaultSectionSize()
+
+	def fitted_paper_height(self):
+		layout = self.booklet.layout()
+		margins = layout.contentsMargins()
+		height = (margins.top() + margins.bottom() + 2 * self.table.frameWidth()
+				+ self.table.verticalHeader().length())
+		if not self.album_title.isHidden():
+			title_width = self.booklet.width() - margins.left() - margins.right()
+			height += self.album_title.heightForWidth(title_width) + layout.spacing()
+		return height
 
 	def scaled_paper(self, rect, factor, center):
 		frame = 1 - factor
@@ -640,6 +727,19 @@ class AlbumPresentation(QWidget):
 			painter.setOpacity(self.paper_opacity.opacity())
 			painter.fillPath(paper.subtracted(case), color)
 
+	def show_scroll_bar_when_resting_overflows(self):
+		if running_on_android():
+			return
+		resting = bool(self.portrait_target)
+		if resting not in self.tracks_overflow:
+			self.layout_rects(resting)
+		policy = Qt.ScrollBarAsNeeded if self.tracks_overflow[resting] else Qt.ScrollBarAlwaysOff
+		if self.table.verticalScrollBarPolicy() != policy:
+			self.table.setVerticalScrollBarPolicy(policy)
+
+	def arrange_later(self, *changed):
+		QTimer.singleShot(0, self, self.arrange)
+
 	def arrange(self):
 		window = self.window().frameGeometry()
 		target = float(window.width() < window.height() * PORTRAIT_ASPECT_RATIO)
@@ -657,6 +757,15 @@ class AlbumPresentation(QWidget):
 		else:
 			front_rect, paper_rect, visible = (lerp_rect(start, end, self.portrait_mix) for start, end in
 											zip(self.layout_rects(False), self.layout_rects(True)))
+		self.show_scroll_bar_when_resting_overflows()
+		covered = self.case_covered.get(bool(round(self.portrait_mix)), False)
+		if covered != self.covering_case:
+			self.covering_case = covered
+			if covered:
+				self.booklet.stackUnder(self.front)
+				self.front.stackUnder(self.booklet)
+			else:
+				self.booklet.stackUnder(self.front)
 		if self.flight_origin is not None and self.flight < 1:
 			landing = fitted_case_rect(QRectF(front_rect.toRect()))
 			self.front.setGeometry(self.rect())
@@ -664,8 +773,9 @@ class AlbumPresentation(QWidget):
 			self.front.flight_rect = lerp_rect(origin, landing, self.flight)
 			self.front.flight_angle = self.flight_angle * (1 - self.flight)
 			self.front.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-			growth = self.front.flight_rect.width() / landing.width()
-			paper_rect = self.scaled_paper(paper_rect, growth, landing.center()).translated(self.front.flight_rect.center() - landing.center())
+			if not covered:
+				growth = min(1.0, self.front.flight_rect.width() / landing.width())
+				paper_rect = self.scaled_paper(paper_rect, growth, landing.center()).translated(self.front.flight_rect.center() - landing.center())
 			if self.flight_layer is not None:
 				self.front.drawn_elsewhere = True
 				self.flight_layer.place(self.front.pixmap, self.front.sheen_key, self.front.lighting_source,
@@ -809,7 +919,7 @@ class CaseFlight(QWidget):
 		self.painted = painted
 
 	def paper_on_screen(self, case):
-		growth = case.width() / self.start.width()
+		growth = min(1.0, case.width() / self.start.width())
 		paper = scaled_rect(lerp_rect(self.tucked_rect, self.paper_rect, self.paper_out()), growth, self.start.center())
 		return paper.translated(case.center() - self.start.center())
 

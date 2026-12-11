@@ -8,11 +8,11 @@ from PySide6.QtWidgets import QApplication, QAbstractScrollArea, QHeaderView, QS
 from responsive import running_on_android
 from touch_input import add_touch
 from scroll_snap import install_top_snap
-from themes import HALFTONE_SHADE, PANEL_SHADE, WELL_HALFTONE_SHADE, WELL_SHADE
+from themes import HALFTONE_SHADE, PANEL_SHADE, WELL_HALFTONE_SHADE, WELL_SHADE, has_dark_base
 
 
 @lru_cache(maxsize=32)
-def halftone_mask(width, height, bottom, ratio):
+def halftone_mask(width, height, bottom, ratio, solid_height=0):
 	image = QImage(ceil(width * ratio), ceil(height * ratio), QImage.Format_ARGB32_Premultiplied)
 	image.setDevicePixelRatio(ratio)
 	image.fill(Qt.transparent)
@@ -27,7 +27,8 @@ def halftone_mask(width, height, bottom, ratio):
 		for column in range(-1, ceil(width / spacing) + 1):
 			x = origin + column * spacing
 			side = max(0, min(1, (x / max(1, width) - .02) / .1, (.98 - x / max(1, width)) / .1))
-			radius = spacing / 2 * sqrt((1 - distance / max(1, height)) * side)
+			fading = max(0, distance - solid_height) / max(1, height - solid_height)
+			radius = spacing / 2 * sqrt((1 - fading) * side)
 			if radius > 0:
 				painter.drawEllipse(QPointF(x, y), radius, radius)
 	painter.end()
@@ -39,6 +40,7 @@ class ScrollEdgeFade(QWidget):
 		super().__init__(parent)
 		self.bottom = bottom
 		self.background_only = background_only
+		self.solid_height = 0
 		self.opacity = 0.0
 		self.requested_visible = False
 		self.animation = QVariantAnimation(self)
@@ -103,7 +105,8 @@ class ScrollEdgeFade(QWidget):
 		background = area.property('paperBackgroundColor')
 		if not background:
 			background = QApplication.instance().property('themeBackground') or '#393939'
-			if area.objectName() in ('albumDriveDropdownView', 'opticalDiscs'):
+			if area.objectName() == 'albumDriveDropdownView' or (has_dark_base(area.window()) and not area.property('onWindowFrame')
+																and area.objectName() != 'opticalDiscs'):
 				background = QColor(background).darker(PANEL_SHADE)
 			elif area.objectName() == 'fileBrowser':
 				background = QColor(background).darker(WELL_SHADE)
@@ -111,10 +114,10 @@ class ScrollEdgeFade(QWidget):
 		color = QColor(background).darker(WELL_HALFTONE_SHADE if well else HALFTONE_SHADE)
 		color.setAlpha(170 if area.objectName() == 'fileBrowser' else 105)
 		ratio = self.devicePixelRatioF()
-		signature = (self.width(), self.height(), color.rgba(), self.bottom, ratio)
+		signature = (self.width(), self.height(), color.rgba(), self.bottom, ratio, self.solid_height)
 		if signature != getattr(self, '_signature', None):
 			self._signature = signature
-			self._image = QImage(halftone_mask(self.width(), self.height(), self.bottom, ratio))
+			self._image = QImage(halftone_mask(self.width(), self.height(), self.bottom, ratio, self.solid_height))
 			layer = QPainter(self._image)
 			layer.setCompositionMode(QPainter.CompositionMode_SourceIn)
 			layer.fillRect(self.rect(), color)

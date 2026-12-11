@@ -10,7 +10,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QScrollBar, QStyle, QStyleOptionSlider, QWidget
 from live_scrollbars import install_live_scrollbars
 from theme_settings import SECTION_GAP, SETTING_INDENT, ThemeSettingsDialog
-from themes import BUTTON_SHADOW, CONTROL_HEADROOM, ChunkyBrand, ChunkyCheckBox, ThemedButton, ThemeSlider, button_paint_rect, button_scale, chunky_style, control_face, control_shadow, text_style
+from themes import BUTTON_SHADOW, CONTROL_HEADROOM, PANEL_SHADE, ChunkyBrand, ChunkyCheckBox, ThemedButton, ThemeSlider, button_paint_rect, button_scale, chunky_style, control_face, control_shadow, text_style
 
 
 app = QApplication([])
@@ -24,7 +24,7 @@ install_live_scrollbars(app)
 with tempfile.TemporaryDirectory() as directory:
 	settings = QSettings(directory + '/settings.ini', QSettings.IniFormat)
 	dialog = ThemeSettingsDialog(settings)
-	dialog.resize(850, 850)
+	dialog.resize(1150, 850)
 	dialog.show()
 	for background in ('#000000', '#393939', '#e3d2c1'):
 		app.setProperty('themeBackground', background)
@@ -37,14 +37,16 @@ with tempfile.TemporaryDirectory() as directory:
 		headings = page.findChildren(QLabel, 'settingsSection')
 		assert [heading.text() for heading in headings] == ['Music library', 'Display', 'Playback', 'Updates']
 		title = dialog.library_label
-		assert title.x() - headings[0].x() == SETTING_INDENT
+		assert title.x() - headings[0].x() == SETTING_INDENT, (title.x(), headings[0].x(), SETTING_INDENT)
 		category_color = QColor(text)
 		heading_image = headings[0].grab().toImage()
 		assert any(heading_image.pixelColor(x, y).name() == category_color.name()
 				for y in range(heading_image.height()) for x in range(heading_image.width()))
 		for index, heading in enumerate(headings):
 			color = image.pixelColor(12, heading.geometry().center().y())
-			assert (color.name() != background) == bool(index % 2), (index, background, color.name())
+			# The pages sit on the darker base, like the main window's albums.
+			base = QColor(background).darker(PANEL_SHADE).name()
+			assert (color.name() != base) == bool(index % 2), (index, base, color.name())
 		for form in dialog.forms.values():
 			for spacer in form.parentWidget().findChildren(QWidget, 'settingsSectionSpacer'):
 				assert spacer.height() >= SECTION_GAP

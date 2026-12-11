@@ -17,6 +17,7 @@ from main import PlayerWindow
 from open_case import color_contrast
 from test_library import make_wave
 from themes import GROOVE_SHADE, control_face
+from window_surfaces import paper_color
 
 
 def paper_pixel(table, point):
@@ -47,7 +48,7 @@ with tempfile.TemporaryDirectory() as directory:
 	wait_until(lambda: len(window.albums) == 3 and not window.scanners)
 	for album, artwork in zip(window.albums, (dark, light, b'')):
 		album.artwork = artwork
-		expected = window.album_paper_colors(artwork)['paperBackgroundColor']
+		expected = paper_color(window.album_paper_colors(artwork))
 		window.show_album(album)
 		wait_until(lambda: window.album_presentation.animation.state() != QAbstractAnimation.Running)
 		table = window.album_table

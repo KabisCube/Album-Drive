@@ -6,9 +6,9 @@ from collections import OrderedDict, deque
 
 from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QMimeData, QPoint, QPointF, QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QCursor, QDrag, QPainter, QPixmap, QTransform
-from PySide6.QtWidgets import QAbstractItemView, QApplication, QListWidget, QScroller, QStyledItemDelegate
+from PySide6.QtWidgets import QAbstractItemView, QApplication, QListWidget, QScroller, QStyledItemDelegate, QWidget
 from themes import CLEANING_DEFAULT, NUMERIC_DEFAULTS, control_offset, control_shadow
-from case_shell import case_depth, case_frame_color, case_shadow_depth, paint_cd_case
+from case_shell import case_depth, case_frame_color, case_shadow_depth, paint_case_base, paint_cd_case
 from responsive import running_on_android
 from case_geometry import CASE_WIDTH, CASE_HEIGHT, GRID_CASE_WIDTH
 from scroll_shadows import ScrollEdgeFade as AlbumEdgeFade
@@ -136,6 +136,7 @@ class AlbumGrid(QListWidget):
 	def paint_case(self, painter, cell, index):
 		album = index.data(Qt.UserRole)
 		if album == self.suppressed_album or album in self.flying_albums or self.album_away(album):
+			paint_case_base(painter, *self.case_geometry(cell, index.row()))
 			return
 		opacity = self.album_opacity.get(index.data(Qt.UserRole))
 		if opacity is not None:
@@ -263,6 +264,11 @@ class AlbumGrid(QListWidget):
 		self._content_height = 0
 		self.layout_columns = 1
 		self._row_pitch = 1
+		self.top_inset = 0
+		self.scroll_bar_spacer = QWidget()
+		self.scroll_bar_spacer.setStyleSheet('background: transparent;')
+		self.scroll_bar_spacer.setFixedHeight(0)
+		self.addScrollBarWidget(self.scroll_bar_spacer, Qt.AlignTop)
 		self._last_item_size = QSize()
 		self._reflow_icon_start = self.iconSize()
 		self._pending_icon_start = None
@@ -323,6 +329,7 @@ class AlbumGrid(QListWidget):
 		self.row_snap_timer.timeout.connect(self.snap_to_row)
 		self.verticalScrollBar().valueChanged.connect(lambda _: self.row_snap_timer.start())
 		self.verticalScrollBar().sliderReleased.connect(self.row_snap_timer.start)
+		self.outside_scroll_bars = []
 		self.scroll_animation.finished.connect(self.row_snap_timer.start)
 		self.wheel_steps = WheelSteps()
 		self.pixel_remainder = 0
@@ -342,15 +349,27 @@ class AlbumGrid(QListWidget):
 		self.verticalScrollBar().rangeChanged.connect(self.update_edge_fades)
 		self.update_edge_fades()
 
+	def set_top_inset(self, inset):
+		"""Room above the first row for a panel floating over the grid; the albums scroll on beneath it."""
+		if inset == self.top_inset:
+			return
+		self.top_inset = inset
+		self.scroll_bar_spacer.setFixedHeight(inset)
+		self._reflow_timer.start(0)
+
 	def update_edge_fades(self, *args):
 		if not hasattr(self, 'edge_fades'):
 			return
+		# Above the floating header the top halftone is solid, then it fades out below the header as usual.
+		top_inset = getattr(self, 'top_inset', 0)
 		rect = self.viewport().geometry()
-		height = min(24, rect.height() // 4)
+		height = max(0, min(24, (rect.height() - top_inset) // 4))
 		bar = self.verticalScrollBar()
+		top_fade, bottom_fade = self.edge_fades
+		top_fade.solid_height = top_inset
+		top_fade.setGeometry(rect.x(), rect.y(), rect.width(), top_inset + height)
+		bottom_fade.setGeometry(rect.x(), rect.bottom() - height + 1, rect.width(), height)
 		for index, fade in enumerate(self.edge_fades):
-			fade.setGeometry(rect.x(), rect.y() if index == 0 else rect.bottom() - height + 1,
-							rect.width(), height)
 			fade.reveal(height > 0 and (bar.value() > bar.minimum() if index == 0 else bar.value() < bar.maximum()))
 			fade.raise_()
 		self.viewport().update()
@@ -360,11 +379,16 @@ class AlbumGrid(QListWidget):
 		self.reflow_animation.stop()
 		self._reflow_timer.start(0)
 
-	def display_icon_size(self):
+	def fitted_icon_size(self):
 		target = self.iconSize()
 		available = max(1, self.viewport().width() - 12)
 		if target.width() > available:
 			target = target.scaled(available, target.height(), Qt.KeepAspectRatio)
+		return target
+
+	def display_icon_size(self):
+		target = self.fitted_icon_size()
+		available = max(1, self.viewport().width() - 12)
 		if self._reflow_targets and self._reflow_progress < 1:
 			amount = self._reflow_progress
 			size = QSize(round(self._reflow_icon_start.width() + (target.width() - self._reflow_icon_start.width()) * amount),
@@ -375,6 +399,8 @@ class AlbumGrid(QListWidget):
 	def resizeEvent(self, event):
 		super().resizeEvent(event)
 		self.update_edge_fades()
+		if self.gridSize().isValid():
+			self.update_grid_size()
 		if hasattr(self, '_reflow_timer') and not self._positioning:
 			self._reflow_timer.start(0)
 
@@ -425,7 +451,7 @@ class AlbumGrid(QListWidget):
 		columns = max(1, min(count, width // grid_width))
 		self.layout_columns = columns
 		self._row_pitch = grid_height
-		self._content_height = ((count - 1) // columns) * grid_height + item_size.height() + 4
+		self._content_height = self.top_inset + ((count - 1) // columns) * grid_height + item_size.height() + 4
 		animate = (not self._layout_model_changed and len(previous) == count
 				and previous_size.isValid() and self.isVisible())
 		scroll = self.verticalOffset()
@@ -434,7 +460,7 @@ class AlbumGrid(QListWidget):
 		for row in range(count):
 			row_count = min(columns, count - row // columns * columns)
 			x = (width - row_count * grid_width) / 2 + row % columns * grid_width + (grid_width - item_size.width()) / 2
-			y = row // columns * grid_height
+			y = self.top_inset + row // columns * grid_height
 			target = QPoint(round(x), round(y))
 			start = target
 			if animate:
@@ -547,9 +573,10 @@ class AlbumGrid(QListWidget):
 
 	def update_grid_size(self):
 		# Only size and spacing control the grid; hover never reflows its rows.
-		size = self.iconSize()
-		grid_size = QSize(size.width() + 12 + self.horizontal_spacing,
-						size.height() + 16 + self.vertical_spacing)
+		size = self.fitted_icon_size()
+		shrink = size.width() / max(1, self.iconSize().width())
+		grid_size = QSize(round(size.width() + (12 + self.horizontal_spacing) * shrink),
+						round(size.height() + (16 + self.vertical_spacing) * shrink))
 		if grid_size != self.gridSize():
 			self.setGridSize(grid_size)
 		self.viewport().update()
@@ -684,9 +711,15 @@ class AlbumGrid(QListWidget):
 		elif state == QScroller.Inactive:
 			self.row_snap_timer.start()
 
+	def add_outside_scroll_bar(self, bar):
+		"""A scrollbar elsewhere that scrolls these albums; while it is held, the rows wait to snap."""
+		self.outside_scroll_bars.append(bar)
+		bar.sliderReleased.connect(self.row_snap_timer.start)
+
 	def snap_to_row(self):
 		bar = self.verticalScrollBar()
-		busy = (bar.isSliderDown() or self.scroll_animation.state() == QVariantAnimation.Running
+		held = any(scroll_bar.isSliderDown() for scroll_bar in (bar, *self.outside_scroll_bars))
+		busy = (held or self.scroll_animation.state() == QVariantAnimation.Running
 				or self.reflow_animation.state() == QAbstractAnimation.Running
 				or (QScroller.hasScroller(self.viewport())
 					and QScroller.scroller(self.viewport()).state() != QScroller.Inactive))

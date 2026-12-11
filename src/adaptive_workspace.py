@@ -7,6 +7,7 @@ DESKTOP_TRANSPORT_GAP = 12
 # Empty shadow room above and below the button faces that the transport row does not need to keep.
 TRANSPORT_TRIM_TOP = 9
 TRANSPORT_TRIM_BOTTOM = 10
+PANE_GAP = 6
 
 
 class WorkspaceHandle(QWidget):
@@ -105,7 +106,7 @@ class AdaptiveWorkspace(QWidget):
 			return
 		width, height = self.width(), self.height()
 		sidebar = min(self.sidebar_width, width * .45)
-		desktop = (QRectF(0, 0, sidebar, height), QRectF(sidebar + 6, 0, max(1, width - sidebar - 6), height))
+		desktop = (QRectF(0, 0, sidebar, height), QRectF(sidebar + PANE_GAP, 0, max(1, width - sidebar - PANE_GAP), height))
 		offset = self.page_mix * (width + 16)
 		narrow = (QRectF(-offset, 0, width, height), QRectF(width + 16 - offset, 0, width, height))
 		moving = any(animation.state() == QAbstractAnimation.Running for animation in
@@ -113,7 +114,7 @@ class AdaptiveWorkspace(QWidget):
 		for index, widget in enumerate(self.panes):
 			widget.setGeometry(lerp_rect(desktop[index], narrow[index], self.mode_mix).toRect())
 			widget.setVisible(not self.compact or moving or index == (1 if self.page == 'library' else 0))
-		self.handle.setGeometry(round(sidebar) - 3, 0, 6, height)
+		self.handle.setGeometry(round(sidebar) - PANE_GAP // 2, 0, PANE_GAP, height)
 		self.handle.setVisible(not self.compact and not moving)
 		self.handle.raise_()
 

@@ -66,7 +66,7 @@ with TemporaryDirectory(ignore_cleanup_errors=True) as directory:
 		assert not window.album_scale_control.isVisible() and not hasattr(window, 'refresh_button')
 		header = window.album_header
 		assert not header.scroll_left.isVisible() and not header.scroll_right.isVisible()
-		for button in (window.sort_albums, window.save_theme_button, window.settings_button):
+		for button in (window.sort_albums, window.settings_button):
 			assert button.isVisible() and header.rect().contains(button.mapTo(header, button.rect().bottomRight()))
 		assert window.sort_albums.width() >= 96
 		assert window.transport.isVisible() and window.transport.geometry().top() > window.grid.mapTo(window, window.grid.rect().topLeft()).y()
@@ -80,7 +80,7 @@ with TemporaryDirectory(ignore_cleanup_errors=True) as directory:
 		window.album_presentation.animation.setCurrentTime(window.album_presentation.animation.duration())
 		QTest.qWait(120)
 		wait_until(lambda: window.view_fade is None)
-		assert all(button.testAttribute(Qt.WA_TransparentForMouseEvents) for button in (window.settings_button, window.save_theme_button))
+		assert all(button.testAttribute(Qt.WA_TransparentForMouseEvents) for button in (window.settings_button,))
 		header_bottom = window.album_header.mapTo(window, window.album_header.rect().bottomLeft()).y()
 		assert window.album_artwork.mapTo(window, window.album_artwork.rect().topLeft()).y() < header_bottom
 		window.show_albums()
@@ -105,15 +105,21 @@ with TemporaryDirectory(ignore_cleanup_errors=True) as directory:
 		assert dialog.original_settings['session/position'] in (1234, '1234')
 		assert dialog.color_preview_timer.isActive()
 		assert_fits(dialog)
-		assert [button.text() for button in dialog.action_buttons] == ['Reset defaults', 'OK']
-		assert dialog.action_buttons[0].y() == dialog.action_buttons[1].y()
+		assert [button.text() for button in dialog.action_buttons] == ['OK']
 		assert 'Cancel' not in [button.text() for button in dialog.findChildren(QAbstractButton)]
-		for index in range(dialog.tabs.count()):
-			dialog.tabs.setCurrentIndex(index)
+		assert dialog.tab_column.isVisible() and not dialog.tabs.isVisible(), 'Settings opens on the tab list'
+		assert dialog.reset_button.isVisible() and dialog.action_buttons[0].isVisible()
+		assert [button.text() for button in dialog.tab_buttons] == [dialog.tabs.tabText(index) for index in range(dialog.tabs.count())]
+		for index, button in enumerate(dialog.tab_buttons):
+			button.click()
 			QTest.qWait(60)
+			assert dialog.tabs.isVisible() and not dialog.tab_column.isVisible() and dialog.tabs.currentIndex() == index
 			area = dialog.tabs.currentWidget()
 			assert not area.verticalScrollBar().isVisible() and not area.horizontalScrollBar().isVisible()
 			assert area.widget().width() >= area.viewport().width() - 1
+			QTest.keyClick(dialog, Qt.Key_Back)
+			QTest.qWait(60)
+			assert window.settings_dialog is dialog and dialog.tab_column.isVisible() and not dialog.tabs.isVisible(), 'Back returns to the tab list'
 		original = dialog.rounding_slider.value()
 		dialog.rounding_slider.setValue(original + 10)
 		QTest.qWait(120)

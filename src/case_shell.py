@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPolygon
 from case_finish import paint_case_finish
 from case_geometry import CASE_WIDTH, CASE_HEIGHT, CASE_PIXMAP_SIZE, GRID_CASE_WIDTH, sleeve_rect
 from themes import (NUMERIC_DEFAULTS, control_body, control_offset, control_property, control_shadow, control_shadow_body,
-	shadow_color)
+	shadow_color, SHADOW_ALPHA)
 
 
 # Thickness and shadow of a case as wide as the album list's at its default zoom; other sizes scale from these.
@@ -20,6 +20,7 @@ DEFAULT_GRID_CASE_WIDTH = GRID_CASE_WIDTH * NUMERIC_DEFAULTS['album_scale'] / 10
 CASE_RADIUS = 2.4
 CASE_EDGE_INSET = .4  # the molded plastic edge sits this far inside the case's box, in case units
 CASE_COLOR = '#dddddd'
+CASE_BASE_SHARE = .25  # the silhouette left where a case was picked up is a quarter as dark as its shadow
 def case_frame_color():
 	background = QColor(control_property('themeBackground') or '#808080')
 	amount = min(1, max(0, background.lightnessF() * 2))
@@ -98,6 +99,22 @@ def case_shadow(widget, rect, shadow_offset):
 	return control_shadow_body(round(face.width(), 3), round(face.height(), 3),
 							round(CASE_RADIUS * min(scale_x, scale_y), 3), round(offset.x(), 3), round(offset.y(), 3),
 							round(shadow_offset.x(), 3), round(shadow_offset.y(), 3)).translated(face.topLeft())
+
+
+def paint_case_base(painter, rect, angle=0):
+	"""The faint footprint of a case's base, left behind where the case was picked up."""
+	if rect.isEmpty():
+		return
+	radius = CASE_RADIUS * min(rect.width() / CASE_WIDTH, rect.height() / CASE_HEIGHT)
+	painter.save()
+	painter.setRenderHint(QPainter.Antialiasing)
+	painter.translate(rect.center())
+	painter.rotate(angle)
+	painter.translate(-rect.center())
+	painter.setPen(Qt.NoPen)
+	painter.setBrush(shadow_color(round(SHADOW_ALPHA * CASE_BASE_SHARE)))
+	painter.drawRoundedRect(case_edge(rect), radius, radius)
+	painter.restore()
 
 
 def paint_cd_case(painter, widget, rect, pixmap, key='', angle=0, visible=None, shadow=True,

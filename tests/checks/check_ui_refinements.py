@@ -27,6 +27,7 @@ with tempfile.TemporaryDirectory() as directory:
 	QTest.qWait(100)
 	window.edit_theme_settings()
 	dialog = window.settings_dialog
+	dialog.resize(1340, 700)
 	QTest.qWait(30)
 	assert not hasattr(dialog, 'font_choice')
 	assert 'heading_font_size' not in dialog.numbers
@@ -49,7 +50,8 @@ with tempfile.TemporaryDirectory() as directory:
 	form = dialog.forms['Style']
 	brightness = form.getWidgetPosition(dialog.artwork_theme_mode.parentWidget())[0]
 	saved = form.getWidgetPosition(dialog.saved_theme_choice)[0]
-	assert saved == brightness + 1
+	assert form.getWidgetPosition(dialog.save_theme_button)[0] == brightness + 1
+	assert saved == brightness + 2
 	assert dialog.option_labels[dialog.saved_theme_choice].text() == 'Saved themes'
 	dialog.artwork_theme.setChecked(True)
 	assert not dialog.saved_theme_choice.isEnabled()
@@ -104,16 +106,17 @@ with tempfile.TemporaryDirectory() as directory:
 		app.property('themeBackground'), app.property('themeAccent'), app.property('themeBackgroundAccent'))
 	for value in (0, 100000):
 		seek.setValue(value)
+		grabbed = seek.grab().toImage()
 		path = seek.timestamp_path()
 		bounds = path.boundingRect().adjusted(-2, -2, 2, 2).toAlignedRect()
-		expected = QPixmap(seek.size())
+		expected = QImage(seek.size(), grabbed.format())
 		expected.fill(fill if value else rail)
 		painter = QPainter(expected)
 		painter.setRenderHint(QPainter.Antialiasing)
 		painter.fillPath(path, filled_text if value else unfilled_text)
 		painter.end()
-		actual = seek.grab().toImage().copy(bounds).convertToFormat(QImage.Format_RGBA8888)
-		reference = expected.toImage().copy(bounds).convertToFormat(QImage.Format_RGBA8888)
+		actual = grabbed.copy(bounds).convertToFormat(QImage.Format_RGBA8888)
+		reference = expected.copy(bounds).convertToFormat(QImage.Format_RGBA8888)
 		assert actual.constBits().tobytes() == reference.constBits().tobytes()
 
 	grid = window.grid

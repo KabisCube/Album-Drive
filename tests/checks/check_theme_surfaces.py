@@ -11,6 +11,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionSlider
 from main import PlayerWindow
 from themes import THEME_FADE_MS, WELL_SHADE, PANEL_SHADE
+from window_surfaces import base_color, gap_color
 from test_library import make_wave
 
 app = QApplication([])
@@ -56,7 +57,7 @@ with tempfile.TemporaryDirectory() as directory:
 				for x in range(folder_rect.left(), folder_rect.right())
 				for y in range(folder_rect.top(), folder_rect.bottom())), 'Folder text disappeared during theme fade'
 		background = QColor(app.property('themeBackground'))
-		assert app.property('brandLineColor') == background.darker(110).name()
+		assert app.property('brandLineColor') == background.name()
 		assert browser.pixelColor(browser.width() - 3, browser.height() - 3).name() == background.darker(WELL_SHADE).name()
 		option = QStyleOptionSlider()
 		bar.initStyleOption(option)
@@ -64,9 +65,8 @@ with tempfile.TemporaryDirectory() as directory:
 		knob = bar.grab().toImage().pixelColor(handle.center()).name()
 		expected = window.album_table.property('paperButtonColor') or app.property('themeAccent')
 		assert knob == expected, (knob, expected)
-		backdrop = window.library_pages.grab().toImage()
-		color = backdrop.pixelColor(backdrop.width() - 3, backdrop.height() - 3).name()
-		assert color == background.name(), ('backdrop', color, background.name())
+		color = gap_color(window)
+		assert color == base_color(background), ('backdrop', color, base_color(background))
 
 	check_surfaces()
 	settings.setValue('theme_background_color', '#d0b090')

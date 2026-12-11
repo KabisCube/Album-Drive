@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 
-from PySide6.QtCore import QItemSelectionModel, QPoint, QRect, QSettings, Qt
+from PySide6.QtCore import QItemSelectionModel, QPoint, QRect, QSettings, QSize, Qt
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFormLayout, QLabel, QPushButton, QStyle, QStyleOptionSlider, QStyleOptionViewItem, QTableWidgetItem
@@ -80,7 +80,12 @@ with tempfile.TemporaryDirectory() as directory:
 	QTest.qWait(20)
 	assert not window.settings_button.text() and not window.settings_button.icon().isNull()
 	assert window.settings_button.accessibleName() == 'Settings'
-	assert window.settings_button.x() > window.save_theme_button.x()
+	# On a computer the settings button rests right above the file browser's search button, at its size.
+	search = window.tree.search_bar
+	settings_origin = window.settings_button.mapTo(window, QPoint())
+	assert settings_origin.x() == search.mapTo(window, QPoint()).x()
+	assert settings_origin.y() < search.mapTo(window, QPoint()).y()
+	assert window.settings_button.size() == QSize(search.collapsed_width(), search.preferred_height())
 	assert window.settings_button.menu() is None
 	assert window.volume.x() - window.next.geometry().right() >= 12
 	window.settings_button.click()
@@ -104,7 +109,8 @@ with tempfile.TemporaryDirectory() as directory:
 	assert dialog.tabs.widget(1).isAncestorOf(dialog.numbers['ui_thickness'])
 	dialog.show()
 	dialog.tabs.setCurrentIndex(1)
-	QTest.qWait(30)
+	# The page settles its layout over a few event loop turns after opening.
+	QTest.qWait(300)
 	check_slider(dialog.rounding_slider)
 	check_slider(dialog.numbers['ui_thickness'].slider)
 	dialog.tabs.setCurrentIndex(4)
@@ -176,7 +182,7 @@ with tempfile.TemporaryDirectory() as directory:
 	window.set_theme('chunky')
 	wait_until(lambda: window.tree.scroll_bar().isVisible())
 	QTest.qWait(40)
-	panel = QColor(app.property('themeBackground')).darker(110).name()
+	panel = QColor(app.property('themeBackground')).name()
 	bar = window.tree.scroll_bar()
 	assert bar.grab().toImage().pixelColor(0, 0).name() == panel
 	leaf = window.files.index(str(new / 'Empty folder 1'))

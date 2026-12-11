@@ -14,6 +14,7 @@ from library import scan_library
 from metadata import FIELDS, read_documents, write_metadata
 from settings_store import library_cache_path
 from themes import ChunkyTabBar, ThemedButton
+from window_frame import use_app_frame
 
 
 class MetadataJob(QThread):
@@ -33,6 +34,7 @@ class MetadataJob(QThread):
 class TagValueDialog(QDialog):
 	def __init__(self, key='', value=None, parent=None):
 		super().__init__(parent)
+		use_app_frame(self)
 		self.setWindowTitle('Edit metadata tag' if key else 'Add metadata tag')
 		ScreenFit(self, 620, 440)
 		self.original_key, self.original_value = key, value
@@ -88,6 +90,7 @@ class MetadataEditor(QDialog):
 
 	def __init__(self, album, track=None, parent=None):
 		super().__init__(parent)
+		use_app_frame(self)
 		self.setObjectName('metadataEditor')
 		self.setWindowTitle('Album metadata' if track is None else 'Track metadata')
 		self.setWindowModality(Qt.WindowModal)

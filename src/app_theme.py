@@ -74,7 +74,7 @@ def simplify_theme_colors(colors):
 	colors.update({key: text for key in TEXT_KEYS})
 	colors.update({key: ink for key in INK_KEYS})
 	colors.update(themeBackground=background.name(), themeAccent=button, timelineColor=button, buttonFill=button,
-				themeHighlight=accent, brandTextColor=accent, brandLineColor=background.darker(110).name())
+				themeHighlight=accent, brandTextColor=accent, brandLineColor=background.name())
 	return colors
 
 

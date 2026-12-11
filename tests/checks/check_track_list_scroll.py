@@ -38,7 +38,7 @@ with TemporaryDirectory() as directory:
 
 	window.populate_album_tracks(album('long', 40))
 	QTest.qWait(50)
-	fitting = table.viewport().height() // table.rowHeight(0)
+	fitting = 1 + (table.viewport().height() - table.rowHeight(0)) // table.rowHeight(1)
 	bar.setValue(bar.maximum())
 	QTest.qWait(50)
 	assert table.isVisible() and bar.value() > 0, 'the long album must be scrolled down to start from'

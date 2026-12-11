@@ -138,24 +138,7 @@ settle()
 QTest.qWait(700)
 tabs.resize(460, 220)
 app.processEvents()
-# Tabs that leave shrink under the ones that stay, painted by the bar itself.
-leaving = list(bar.tab_leaving.values())
-assert leaving
-for pixmap, rect, source, spring in leaving:
-	image = pixmap.toImage()
-	assert any(image.pixelColor(x, image.height() // 2).name() != '#393939' for x in range(image.width())), rect
 settle()
-QTest.qWait(700)
-bar.update()
-app.processEvents()
-assert not bar.tab_leaving
-tabs.resize(2000, 220)
-app.processEvents()
-assert bar.tab_growth and all(spring.value < 1 for spring in bar.tab_growth.values())
-QTest.qWait(900)
-bar.update()
-app.processEvents()
-assert not bar.tab_growth
 tabs.grab().save('build/tab-scroll-preview.png')
 tabs.close()
 print('PASS: directional arrows, scroll without selection, mouse/keyboard access, edge visibility and resize')

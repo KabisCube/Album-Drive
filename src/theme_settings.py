@@ -2,11 +2,12 @@
 
 from music_folders import choose_music_directory, music_directory
 import json
+from shiboken6 import isValid
 from uuid import uuid4
 from PySide6.QtGui import QColor, QFontDatabase, QIcon, QIconEngine, QPainter, QPen, QPixmap, QResizeEvent
 from PySide6.QtMultimedia import QMediaDevices
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt, Signal, QTimer
-from PySide6.QtWidgets import QApplication, QDialog, QFormLayout, QHBoxLayout, QLabel, QLayout, QScrollArea, QSizePolicy, QStyle, QTabWidget, QVBoxLayout, QWidget
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSignalBlocker, QSize, Qt, Signal, QTimer
+from PySide6.QtWidgets import QApplication, QDialog, QFormLayout, QHBoxLayout, QLabel, QLayout, QScrollArea, QScrollBar, QSizePolicy, QStyle, QStyleOptionSlider, QTabWidget, QVBoxLayout, QWidget
 
 from themes import signed_setting_int, resolve_font, THEME_DEFAULT, CLEANING_DEFAULT, COLOR_SETTINGS, NUMERIC_DEFAULTS, ChunkyCheckBox, ChunkyTabBar, ColorSwatch, ThemedButton, ThemedComboBox, ThemeSlider
 from themes import ARTWORK_THEME_DEFAULT, ARTWORK_THEME_MODE_DEFAULT, UI_FONT_DEFAULT, MARKER_COLOR_DEFAULT
@@ -14,8 +15,8 @@ from settings_store import read_theme_files, write_theme_files
 from color_picker import ColorPickerDialog
 from color_rules import disabled_text_color
 from themes import CASE_SPEED_INSTANT, MERGED_NUMERIC_SETTINGS, MERGED_COLOR_SETTINGS, THEME_FADE_MAX_SECONDS
-from responsive import NARROW_WIDTH, ScreenFit, running_on_android, wrap_freely
-from themes import PRIMARY_COLOR_KEYS, CONTROL_HEADROOM, BUTTON_SHADOW, MAX_FONT_SIZE, FONT_SCALE_KEYS, button_scale, button_text_sizing, local_control_theme, migrate_button_size, migrate_font_settings
+from responsive import NARROW_WIDTH, ScreenFit, running_on_android
+from themes import PANEL_SHADE, PRIMARY_COLOR_KEYS, CONTROL_HEADROOM, has_dark_base, BUTTON_SHADOW, MAX_FONT_SIZE, FONT_SCALE_KEYS, button_scale, button_text_sizing, local_control_theme, migrate_button_size, migrate_font_settings
 from app_theme import simplify_color_settings
 from first_run import FIXED_THEMES, system_theme_choice
 from themes import DEFAULT_THEME_IDS
@@ -26,6 +27,7 @@ from app_updates import AppUpdater, can_install_updates
 import sqlite3
 from listening_stats import TRACKING_KEY, ListeningLog, stats_path, tracking_enabled
 from year_recap import RecapDialog, plain_label, total_text
+from window_frame import FRAME_BAND, SYSTEM_FRAME_DEFAULT, SYSTEM_FRAME_KEY, TITLE_CONTENT_OVERLAP, show_frame_through, use_app_frame, window_frames
 
 
 def custom_color_settings(settings):
@@ -144,6 +146,15 @@ NUMERIC_SETTINGS += tuple(('Text', label, key, NUMERIC_DEFAULTS[key],
 
 
 SECTION_GAP = 20
+TAB_COLUMN_PADDING = FRAME_BAND
+ACTION_FRAME_GAP = FRAME_BAND
+UNLIMITED_WIDTH = 16777215
+FILTERED_EVENTS = frozenset((QEvent.Move, QEvent.Resize, QEvent.FontChange, QEvent.MouseButtonRelease,
+							QEvent.MouseButtonPress, QEvent.EnabledChange))
+CONTROL_MAX_WIDTH = 300
+SLIDER_VALUE_WIDTH = 84
+SLIDER_VALUE_GAP = 0
+COMPACT_PAGE_MIN_WIDTH = 420  # narrower pages than this show the tab list and the page one at a time
 SETTING_INDENT = 16
 SETTING_LABEL_WIDTH = 320
 LABEL_COLUMN_GAP = 24
@@ -165,6 +176,8 @@ class SettingsPage(QWidget):
 
 	def paintEvent(self, event):
 		background = QColor(QApplication.instance().property('themeBackground') or '#393939')
+		if has_dark_base(self.window()):
+			background = background.darker(PANEL_SHADE)
 		painter = QPainter(self)
 		painter.fillRect(self.rect(), background)
 		painter.setRenderHint(QPainter.Antialiasing)
@@ -284,12 +297,13 @@ class NumericSlider(QWidget):
 		self.suffix = suffix
 		layout = QHBoxLayout(self)
 		layout.setContentsMargins(0, 0, 0, 0)
+		layout.setSpacing(SLIDER_VALUE_GAP)
 		self.slider = ThemeSlider()
 		self.slider.setRange(round(low * self.factor), round(high * self.factor))
 		self.slider.setSingleStep(max(1, round(step * self.factor)))
 		self.label = QLabel()
-		self.label.setFixedWidth(84)
-		self.label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+		self.label.setFixedWidth(SLIDER_VALUE_WIDTH)
+		self.label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
 		self.slider.valueChanged.connect(self.update_label)
 		layout.addWidget(self.slider, 1)
 		layout.addWidget(self.label)
@@ -412,9 +426,83 @@ class SettingsDismissClick(QObject):
 @local_control_theme
 def scrollbar_space(area):
 	"""Width a scroll area loses to its scrollbar; Android scrolls by touch and shows none."""
-	if running_on_android():
+	if running_on_android() or area.verticalScrollBarPolicy() == Qt.ScrollBarAlwaysOff:
 		return 0
 	return max(area.style().pixelMetric(QStyle.PM_ScrollBarExtent), area.verticalScrollBar().sizeHint().width())
+
+
+class ScrollStrip(QWidget):
+	"""A strip holding a scrollbar for a scroll area elsewhere, with the bar's track centered in the strip."""
+
+	def __init__(self, name, hide_when_unneeded=False, parent=None):
+		super().__init__(parent)
+		show_frame_through(self, 'scrollStrip')
+		self.hide_when_unneeded = hide_when_unneeded
+		self.active = True
+		self.area = None
+		self.bar = QScrollBar(Qt.Vertical, self)
+		self.bar.setAccessibleName(name)
+		self.bar.setProperty('scrollBarOnFrame', True)
+		self.bar.valueChanged.connect(self.scroll_area)
+		self.setFixedWidth(self.bar.sizeHint().width())
+
+	def follow(self, area):
+		if self.area is not None:
+			inner = self.area.verticalScrollBar()
+			inner.rangeChanged.disconnect(self.sync)
+			inner.valueChanged.disconnect(self.sync)
+			self.area.removeEventFilter(self)
+		self.area = area
+		inner = area.verticalScrollBar()
+		inner.rangeChanged.connect(self.sync)
+		inner.valueChanged.connect(self.sync)
+		area.installEventFilter(self)
+		self.sync()
+
+	def eventFilter(self, watched, event):
+		# A resize can settle the range without a change signal reaching the strip, so look again once it has.
+		if watched is self.area and event.type() in (QEvent.Resize, QEvent.Show, QEvent.LayoutRequest):
+			QTimer.singleShot(0, self, self.sync)
+		return False
+
+	def set_active(self, active):
+		self.active = active
+		self.sync()
+
+	def scroll_area(self, value):
+		if self.area is not None:
+			self.area.verticalScrollBar().setValue(value)
+
+	def sync(self, *args):
+		if self.area is None or not isValid(self.area):
+			return
+		inner = self.area.verticalScrollBar()
+		with QSignalBlocker(self.bar):
+			self.bar.setRange(inner.minimum(), inner.maximum())
+			self.bar.setPageStep(inner.pageStep())
+			self.bar.setSingleStep(inner.singleStep())
+			self.bar.setValue(inner.value())
+		needed = inner.maximum() > inner.minimum()
+		self.bar.setVisible(needed)
+		if self.hide_when_unneeded:
+			shown = needed and self.active
+			if shown == self.isHidden():
+				self.setVisible(shown)
+
+	def groove(self):
+		option = QStyleOptionSlider()
+		self.bar.initStyleOption(option)
+		return self.bar.style().subControlRect(QStyle.CC_ScrollBar, option, QStyle.SC_ScrollBarGroove, self.bar)
+
+	def bar_left(self):
+		return round(self.width() / 2 - self.groove().center().x())
+
+	def face_left(self):
+		return self.bar_left() + self.groove().left() + CONTROL_HEADROOM
+
+	def resizeEvent(self, event):
+		super().resizeEvent(event)
+		self.bar.setGeometry(self.bar_left(), 0, self.bar.sizeHint().width(), self.height())
 
 
 class StatsView(QWidget):
@@ -433,6 +521,7 @@ class ThemeSettingsDialog(QDialog):
 
 	def __init__(self, settings, parent=None, staged=False):
 		super().__init__(parent)
+		self.window_frame = use_app_frame(self)
 		steps = self.build(settings, parent)
 		# Staged dialogs are finished by the caller a few steps at a time, so phones never freeze for the whole build.
 		self.pending_build = steps if staged else None
@@ -480,11 +569,69 @@ class ThemeSettingsDialog(QDialog):
 		ScreenFit(self, 1040, 680)
 		outer = QVBoxLayout(self)
 		outer.setSizeConstraint(QLayout.SetNoConstraint)
+		# The pages switch through a column of tab buttons; on Android the column is a screen of its own.
 		self.tabs = QTabWidget()
 		self.tabs.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
 		self.tabs.setTabBar(ChunkyTabBar(self.tabs))
-		self.tabs.tabBar().setProperty('maximumTabWidth', 300)
-		outer.addWidget(self.tabs)
+		self.tabs.tabBar().hide()
+		self.tabs.setDocumentMode(True)
+		self.tab_column = QWidget()
+		column_layout = QHBoxLayout(self.tab_column)
+		column_layout.setContentsMargins(0, 0, 0, 0)
+		column_layout.setSpacing(0)
+		self.tab_scroll = QScrollArea()
+		self.tab_scroll.setObjectName('settingsTabScroll')
+		self.tab_scroll.setProperty('onWindowFrame', True)
+		self.tab_scroll.setWidgetResizable(True)
+		self.tab_scroll.setFrameShape(QScrollArea.NoFrame)
+		self.tab_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+		tab_list_widget = QWidget()
+		show_frame_through(tab_list_widget, 'settingsTabList')
+		show_frame_through(self.tab_scroll.viewport(), 'settingsTabViewport')
+		show_frame_through(self.tab_scroll, 'settingsTabScroll')
+		self.tab_list = QVBoxLayout(tab_list_widget)
+		self.tab_list.setContentsMargins(TAB_COLUMN_PADDING, 0, TAB_COLUMN_PADDING, 0)
+		self.tab_list.setSpacing(0)
+		self.tab_scroll.setWidget(tab_list_widget)
+		# Like the file browser's, the tab list's scrollbar rests in a strip on its left, shown once the tabs overflow.
+		self.tab_strip = None
+		if not running_on_android():
+			self.tab_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+			self.tab_strip = ScrollStrip('Scroll tabs', hide_when_unneeded=True)
+			self.tab_strip.follow(self.tab_scroll)
+			column_layout.addWidget(self.tab_strip)
+		column_layout.addWidget(self.tab_scroll, 1)
+		self.tab_buttons = []
+		self.reset_button = ThemedButton('Restore defaults')
+		self.reset_button.clicked.connect(self.restore_defaults)
+		self.tab_list.addWidget(self.reset_button)
+		self.tab_list.addStretch(1)
+		self.page_side = QVBoxLayout()
+		self.page_side.setSpacing(ACTION_FRAME_GAP)
+		self.page_row = QHBoxLayout()
+		self.page_row.addWidget(self.tabs)
+		self.page_side.addLayout(self.page_row, 1)
+		self.outer = outer
+		self.body = QHBoxLayout()
+		self.body.setSpacing(0)
+		self.body.addWidget(self.tab_column)
+		self.body.addLayout(self.page_side, 1)
+		outer.addLayout(self.body, 1)
+		self.compact = False
+		# Like the main window: the frame in the theme background around the pages' darker base.
+		self.setProperty('darkBase', True)
+		self.page_strip = None
+		if self.window_frame is not None:
+			# The tab column sits on the frame's left band, the pages fill the frame's opening, and their scrollbar
+			# rests on the right band like the album list's.
+			self.page_strip = ScrollStrip('Scroll settings', parent=self)
+			outer.setContentsMargins(0, TITLE_CONTENT_OVERLAP, 0, ACTION_FRAME_GAP)
+			self.page_row.setContentsMargins(0, 0, self.strip_room(), 0)
+			show_frame_through(self.tab_column, 'settingsTabColumn')
+			self.window_frame.merge_side(self.tab_column)
+			self.window_frame.merge_right(self.page_strip, self.page_strip.width())
+			self.tabs.installEventFilter(self)
+			self.tab_scroll.installEventFilter(self)
 		forms = {}
 		for name in ('General', 'Appearance', 'Colors', 'Text'):
 			page = SettingsPage()
@@ -525,6 +672,11 @@ class ThemeSettingsDialog(QDialog):
 		self.guide_button.setAccessibleName('Open first time setup')
 		self.guide_button.setToolTip('Run first time setup.')
 		self.guide_button.clicked.connect(self.open_quick_start)
+		self.save_theme_button = ThemedButton('Save')
+		self.save_theme_button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+		self.save_theme_button.setAccessibleName('Save current theme')
+		self.save_theme_button.clicked.connect(self.save_current_theme)
+		forms['Appearance'].addRow('Current theme', self.save_theme_button)
 		self.saved_theme_choice = ThemedComboBox()
 		self.saved_theme_choice.setAccessibleName('Saved color themes')
 		for preset in self.presets:
@@ -579,14 +731,15 @@ class ThemeSettingsDialog(QDialog):
 		self.colors = {}
 		self.numbers = {}
 		rounding_row = QHBoxLayout()
+		rounding_row.setSpacing(SLIDER_VALUE_GAP)
 		self.rounding_row = rounding_row
 		self.rounding_slider = ThemeSlider()
 		self.rounding_slider.setObjectName('corner_roundness')
 		self.rounding_slider.setAccessibleName('Corner roundness')
 		self.rounding_slider.setRange(0, 100)
 		rounding_value = QLabel()
-		rounding_value.setFixedWidth(84)
-		rounding_value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+		rounding_value.setFixedWidth(SLIDER_VALUE_WIDTH)
+		rounding_value.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
 		self.rounding_slider.valueChanged.connect(lambda value: rounding_value.setText(f'{value}%'))
 		self.rounding_slider.setValue(int(settings.value('corner_roundness', NUMERIC_DEFAULTS['corner_roundness'])))
 		rounding_value.setText(f'{self.rounding_slider.value()}%')
@@ -618,6 +771,7 @@ class ThemeSettingsDialog(QDialog):
 		for definition in NUMERIC_SETTINGS:
 			self.add_numeric(forms, definition)
 			yield
+		self.add_window_frame(forms)
 		self.colors.update({alias: self.colors[canonical] for alias, canonical in MERGED_COLOR_SETTINGS.items()})
 		self.sync_color_roles()
 		self.numbers.update({alias: self.numbers[canonical] for alias, canonical in MERGED_NUMERIC_SETTINGS.items()})
@@ -655,6 +809,7 @@ class ThemeSettingsDialog(QDialog):
 		self.color_preview_timer = QTimer(self)
 		self.color_preview_timer.setInterval(100)
 		self.color_preview_timer.timeout.connect(self.update_dynamic_swatches)
+		self.color_preview_timer.timeout.connect(self.update_save_theme_button)
 		self.color_preview_timer.start()
 		self.update_dependencies()
 		yield
@@ -662,30 +817,39 @@ class ThemeSettingsDialog(QDialog):
 		yield
 		self.saved_theme_choice.currentIndexChanged.connect(self.select_saved_theme)
 		self.saved_theme_choice.activated.connect(self.select_saved_theme)
-		reset = ThemedButton('Restore defaults')
 		accept = ThemedButton('OK')
 		accept.setProperty('themeRole', 'highlight')
-		reset.clicked.connect(self.restore_defaults)
 		accept.clicked.connect(self.accept)
 		accept.setDefault(True)
 		if running_on_android():
-			self.action_buttons = (reset, accept)
+			self.action_buttons = (accept,)
 		else:
 			cancel = ThemedButton('Cancel')
 			cancel.clicked.connect(self.reject)
-			self.action_buttons = (reset, cancel, accept)
+			self.action_buttons = (cancel, accept)
 		from overflow_controls import OverflowControls
 		self.action_row = OverflowControls(QLabel())
 		self.action_row.fill = True
+		self.action_row.count.setStyleSheet('background: transparent;')
+		# Android has its own Back; narrow windows elsewhere get this button to return to the tab list.
+		self.back_button = None
+		if not running_on_android():
+			self.back_button = ThemedButton('Back')
+			self.back_button.clicked.connect(lambda: self.show_page(False))
+			self.back_button.hide()
+			self.action_row.controls.addWidget(self.back_button)
+		self.action_row.controls.addStretch(1)
 		for button in self.action_buttons:
-			button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-			self.action_row.controls.addWidget(button, 1)
+			self.action_row.controls.addWidget(button)
 		self.layout_actions()
 		yield
-		outer.addWidget(self.action_row)
+		self.outer.addWidget(self.action_row)
+		if self.window_frame is not None:
+			self.window_frame.set_footer(self.action_row, ACTION_FRAME_GAP)
+		self.update_compact(force=True)
 		for control in self.findChildren(QWidget):
-			if isinstance(control, (ThemedButton, ThemedComboBox)):
-				control.setMaximumWidth(300)
+			if isinstance(control, (ThemedButton, ThemedComboBox)) and control not in self.column_buttons():
+				control.setMaximumWidth(CONTROL_MAX_WIDTH)
 		self.preview_timer = QTimer(self)
 		self.preview_timer.setSingleShot(True)
 		self.preview_timer.setInterval(60)
@@ -727,7 +891,9 @@ class ThemeSettingsDialog(QDialog):
 	def organize_settings(self, forms):
 		"""Group related rows with quiet headings and space between sections. Yields between rows."""
 		groups = {
-			'General': ('Music library', 'Display', 'Playback', 'Updates') if 'ui_scale' in self.numbers else ('Music library', 'Playback', 'Updates'),
+			'General': tuple(section for section, shown in (
+				('Music library', True), ('Display', 'ui_scale' in self.numbers), ('Window', self.system_frame is not None),
+				('Playback', True), ('Updates', True)) if shown),
 			'Style': ('Theme', 'Interface', 'Buttons', 'Settings window'),
 			'Audio': ('Output device', 'Button sounds', 'CD case sounds'),
 			'File browser': ('Folders', 'Album Drive logo'),
@@ -740,18 +906,21 @@ class ThemeSettingsDialog(QDialog):
 			self.guide_button: ('General', 'Music library'),
 			self.library_button: ('General', 'Music library'), self.library_label: ('General', 'Music library'),
 			self.continuous_playback: ('General', 'Playback'),
-			self.update_row: ('General', 'Updates'),
+			self.update_button: ('General', 'Updates'),
 			self.listening_tracking: ('Stats', 'Tracking'), self.clear_stats_button: ('Stats', 'Tracking'),
 			self.stats_period: ('Stats', 'Listening'), self.recap_button: ('Stats', 'Listening'),
 			self.stats_view: ('Stats', 'Listening'),
 			self.artwork_theme: ('Style', 'Theme'), self.artwork_theme_mode: ('Style', 'Theme'),
-			self.saved_theme_choice: ('Style', 'Theme'),
+			self.save_theme_button: ('Style', 'Theme'), self.saved_theme_choice: ('Style', 'Theme'),
 			self.cleaning: ('Album list', 'Select animation'),
 			self.ui_font_choice: ('Style', 'Interface'),
 			self.audio_output_choice: ('Audio', 'Output device'),
 		}
 		if 'ui_scale' in self.numbers:
-			special[self.scale_restart_row] = ('General', 'Display')
+			special[self.scale_restart_button] = ('General', 'Display')
+		if self.system_frame is not None:
+			special[self.system_frame] = ('General', 'Window')
+			special[self.frame_restart_button] = ('General', 'Window')
 		elements = {
 			'ui_scale': ('General', 'Display'),
 			'theme_fade_seconds': ('Style', 'Theme'),
@@ -789,7 +958,7 @@ class ThemeSettingsDialog(QDialog):
 			'theme_button_fill': 'Background color', 'theme_button_text_color': 'Content color',
 		}
 		control_labels = {
-			self.library_button: 'Root folder', self.continuous_playback: 'Continuous',
+			self.library_button: 'Root folder', self.continuous_playback: 'Continuous', self.system_frame: 'System border',
 			self.saved_theme_choice: 'Saved themes', self.artwork_theme_mode: 'Brightness',
 			self.ui_font_choice: 'Font', self.audio_output_choice: 'Device',
 			self.listening_tracking: 'Track listening', self.stats_period: 'Period',
@@ -822,7 +991,7 @@ class ThemeSettingsDialog(QDialog):
 					label.setText(control_labels.get(field, short_labels.get(key, label.text())))
 					label.setProperty('settingsOptionTitle', True)
 					label.installEventFilter(self)
-					if isinstance(field, QWidget):
+					if isinstance(field, QWidget) and not label.property('settingsNote'):
 						self.option_labels[field] = label
 						label.setEnabled(field.isEnabled())
 						field.installEventFilter(self)
@@ -845,6 +1014,7 @@ class ThemeSettingsDialog(QDialog):
 			self.tabs.addTab(scroll, category)
 			yield
 		self.tabs.setUsesScrollButtons(False)
+		self.fill_tab_column()
 		for category, sections in groups.items():
 			form = forms[category]
 			for index, section in enumerate(sections):
@@ -869,6 +1039,8 @@ class ThemeSettingsDialog(QDialog):
 						return -3, 0
 					if field is self.artwork_theme_mode:
 						return -2, 0
+					if field is self.save_theme_button:
+						return -1, -1
 					if field is self.saved_theme_choice:
 						return -1, 0
 					if field is self.guide_button:
@@ -920,6 +1092,9 @@ class ThemeSettingsDialog(QDialog):
 									(TRACKING_KEY, self.listening_tracking, True),
 									('i_like_cleaning', self.cleaning, CLEANING_DEFAULT)):
 			self.reset_specs[field] = (key, default, field.isChecked, field.setChecked, field.toggled)
+		if self.system_frame is not None:
+			self.reset_specs[self.system_frame] = (SYSTEM_FRAME_KEY, SYSTEM_FRAME_DEFAULT, self.system_frame.isChecked,
+												self.system_frame.setChecked, self.system_frame.toggled)
 		for key, field, default, setter in (
 				('ui_font', self.ui_font_choice, UI_FONT_DEFAULT, self.select_ui_font),
 				('audio_output_device', self.audio_output_choice, '', None),
@@ -971,6 +1146,10 @@ class ThemeSettingsDialog(QDialog):
 
 	def eventFilter(self, watched, event):
 		kind = event.type()
+		if kind not in FILTERED_EVENTS:
+			return super().eventFilter(watched, event)
+		if watched in (self.tabs, self.tab_scroll) and kind in (QEvent.Move, QEvent.Resize):
+			self.place_page_strip()
 		if kind == QEvent.FontChange and watched.property('settingsOptionTitle') and hasattr(self, 'page_layout_timer'):
 			self.page_layout_timer.start(0)
 		if isinstance(watched, QLabel) and kind == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
@@ -1031,11 +1210,19 @@ class ThemeSettingsDialog(QDialog):
 		self.settings.setValue('settings_view_state', json.dumps(state))
 
 	def closeEvent(self, event):
-		# Android reports an unhandled Back as a close, and Back cancels there.
+		# Android reports an unhandled Back as a close. Back leaves an open page for the tab list, and cancels there.
+		if running_on_android() and self.showing_compact_page():
+			self.show_page(False)
+			event.ignore()
+			return
 		self.reject() if running_on_android() else self.accept()
 		event.accept()
 
 	def keyPressEvent(self, event):
+		if event.key() in (Qt.Key_Back, Qt.Key_Escape) and self.showing_compact_page():
+			self.show_page(False)
+			event.accept()
+			return
 		if event.key() in (Qt.Key_Escape, Qt.Key_Back):
 			self.reject() if running_on_android() and event.key() == Qt.Key_Back else self.accept()
 			event.accept()
@@ -1141,19 +1328,147 @@ class ThemeSettingsDialog(QDialog):
 				spacer.setFixedHeight(SECTION_GAP + max(0, spacing))
 			form.parentWidget().update()
 
+	def place_page_strip(self):
+		if self.page_strip is None:
+			return
+		# Beside the pages, or beside the tab list when that shows on its own.
+		beside = self.tabs if not self.tabs.isHidden() else self.tab_scroll
+		top = beside.mapTo(self, QPoint()).y()
+		self.page_strip.setGeometry(self.width() - self.page_strip.width(), top, self.page_strip.width(), beside.height())
+		self.page_strip.raise_()
+		self.window_frame.raise_grips()
+
+	def follow_current_page(self, *args):
+		list_alone = self.compact and self.tabs.isHidden()
+		if self.tab_strip is not None:
+			self.tab_strip.set_active(not list_alone or self.page_strip is None)
+		if self.page_strip is None:
+			return
+		self.page_strip.hide_when_unneeded = list_alone
+		if not list_alone:
+			self.page_strip.show()
+		area = self.tab_scroll if list_alone else self.tabs.currentWidget()
+		if area is not None and area is not self.page_strip.area:
+			self.page_strip.follow(area)
+		self.page_strip.sync()
+		self.fit_tab_scroll()
+		self.place_page_strip()
+
+	def strip_room(self):
+		return self.page_strip.width() - FRAME_BAND
+
+	def column_buttons(self):
+		return self.tab_buttons + [self.reset_button]
+
+	def fit_tab_scroll(self):
+		if running_on_android():
+			return
+		list_alone = self.compact and self.tabs.isHidden()
+		for button in self.column_buttons():
+			button.setMaximumWidth(UNLIMITED_WIDTH if list_alone else CONTROL_MAX_WIDTH)
+		width = self.tab_scroll.widget().sizeHint().width()
+		if list_alone:
+			self.tab_scroll.setMinimumWidth(width)
+			self.tab_scroll.setMaximumWidth(UNLIMITED_WIDTH)
+		else:
+			self.tab_scroll.setFixedWidth(width)
+		if self.page_strip is None:
+			return
+		bar = self.tab_scroll.verticalScrollBar()
+		overflowing = bar.maximum() > bar.minimum()
+		if not list_alone:
+			room = self.strip_room()
+		elif overflowing:
+			room = self.page_strip.width() - self.page_strip.face_left()
+		else:
+			room = 0
+		if self.page_row.contentsMargins().right() != room:
+			self.page_row.setContentsMargins(0, 0, room, 0)
+
+	def fill_tab_column(self):
+		if self.page_strip is not None:
+			for index in range(self.tabs.count()):
+				self.tabs.widget(index).setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+			self.tabs.currentChanged.connect(self.follow_current_page)
+			self.follow_current_page()
+		self.tab_scroll.verticalScrollBar().rangeChanged.connect(self.fit_tab_scroll)
+		for index in range(self.tabs.count()):
+			button = ThemedButton(self.tabs.tabText(index))
+			button.clicked.connect(lambda checked=False, index=index: self.open_tab(index))
+			self.tab_list.insertWidget(index, button)
+			self.tab_buttons.append(button)
+		self.tabs.currentChanged.connect(self.mark_current_tab)
+		self.mark_current_tab()
+
+	def mark_current_tab(self, *args):
+		for index, button in enumerate(self.tab_buttons):
+			# A tab list on its own screen is a menu, so no tab there stands out as open.
+			current = index == self.tabs.currentIndex() and not self.compact
+			if (button.property('themeRole') == 'highlight') != current:
+				button.setProperty('themeRole', 'highlight' if current else None)
+				button.style().unpolish(button)
+				button.style().polish(button)
+				button.update()
+
+	def open_tab(self, index):
+		self.tabs.setCurrentIndex(index)
+		self.show_page(True)
+
+	def show_page(self, shown):
+		"""When compact, show either the tab list or the open page; otherwise both show side by side."""
+		page = shown or not self.compact
+		self.tab_column.setVisible(not self.compact or not shown)
+		self.tabs.setVisible(page)
+		self.follow_current_page()
+		if self.back_button is not None:
+			self.back_button.setVisible(self.compact and shown)
+		# The list alone fills the window, so the frame closes over the room the page would take.
+		self.body.setStretch(0, 0 if page else 1)
+		self.body.setStretch(1, 1 if page else 0)
+
+	def showing_compact_page(self):
+		return self.compact and not self.tabs.isHidden() and self.tab_column.isHidden()
+
+	def update_compact(self, force=False):
+		if not hasattr(self, 'action_row'):
+			return
+		# Measured with the tab list's scrollbar strip, which shows whenever the tabs overflow.
+		column = self.tab_scroll.minimumWidth() + (self.tab_strip.minimumWidth() if self.tab_strip is not None else 0)
+		room = self.width() - FRAME_BAND - column - (self.page_strip.width() if self.page_strip else 0)
+		compact = running_on_android() or room < COMPACT_PAGE_MIN_WIDTH
+		if compact == self.compact and not force:
+			return
+		self.compact = compact
+		# Compact, the buttons run below whichever screen shows; otherwise they sit below the pages.
+		(self.page_side if compact else self.outer).removeWidget(self.action_row)
+		(self.outer if compact else self.page_side).addWidget(self.action_row)
+		self.mark_current_tab()
+		self.show_page(not compact)
+
 	def layout_actions(self):
 		narrow = self.width() < NARROW_WIDTH
-		self.action_buttons[0].setText('Reset defaults' if narrow else 'Restore defaults')
+		self.reset_button.setText('Reset defaults' if narrow else 'Restore defaults')
+		# Buttons keep their own height, so a cramped page never squeezes them and shrinks every button's text.
+		for button in self.findChildren(ThemedButton):
+			if button not in self.action_buttons:
+				button.setFixedHeight(button.sizeHint().height())
+		self.fit_tab_scroll()
 		if self.available_update is None:
 			self.update_button.setText('Check now' if narrow else 'Check for updates')
+		action_width = max(button.sizeHint().width() for button in self.action_buttons)
+		shown = [button for button in self.action_row.items() if button not in self.action_buttons]
+		needed = sum(button.sizeHint().width() for button in shown) + action_width * len(self.action_buttons)
+		needed += self.action_row.controls.spacing() * (len(shown) + len(self.action_buttons) - 1)
 		for button in self.action_buttons:
 			button.setFixedHeight(button.sizeHint().height())
+			button.setMinimumWidth(action_width if needed <= self.action_row.width() else 0)
 		self.action_row.timer.start(0)
-		self.tabs.setMinimumHeight(self.tabs.tabBar().sizeHint().height() + 32)
 
 	def event(self, event):
 		if event.type() in (QEvent.LayoutRequest, QEvent.Resize) and hasattr(self, 'action_buttons'):
 			self.layout_actions()
+		if event.type() == QEvent.Resize:
+			self.update_compact()
 		if event.type() == QEvent.Resize and hasattr(self, 'page_layout_timer'):
 			self.page_layout_timer.start(0)
 		return super().event(event)
@@ -1164,7 +1479,7 @@ class ThemeSettingsDialog(QDialog):
 			for row in range(form.rowCount()):
 				item = form.itemAt(row, QFormLayout.LabelRole)
 				label = item.widget() if item is not None else None
-				if label is None:
+				if label is None or label.property('settingsNote'):
 					continue
 				label.ensurePolished()
 				frame = label.width() - label.contentsRect().width() + 2 * label.margin() + max(0, label.indent())
@@ -1181,7 +1496,8 @@ class ThemeSettingsDialog(QDialog):
 				if label is None or field is None:
 					continue
 				widget = field.widget()
-				needed = widget.minimumSizeHint().width() if widget is not None else field.minimumSize().width()
+				needed = (min(widget.minimumSizeHint().width(), widget.maximumWidth()) if widget is not None
+						else field.minimumSize().width())
 				widest = max(widest, column + gap + needed)
 		return widest + 2 * 16
 
@@ -1220,7 +1536,8 @@ class ThemeSettingsDialog(QDialog):
 			label.setMinimumHeight(max(0, label.heightForWidth(label_width)) if narrow else 0)
 		self.narrow_combo_room = max(0, label_width - 64) if narrow else None
 		for combo in self.findChildren(ThemedComboBox):
-			combo.setProperty('fitButtonTextLocally', narrow or combo is self.ui_font_choice)
+			# Font and saved theme names can be long, so those fit their own text instead of shrinking every button's.
+			combo.setProperty('fitButtonTextLocally', narrow or combo in (self.ui_font_choice, self.saved_theme_choice))
 			combo.setSizePolicy(QSizePolicy.Ignored if narrow else QSizePolicy.Preferred, QSizePolicy.Fixed)
 			if not combo.property('fitsNarrowText'):
 				combo.setProperty('fitsNarrowText', True)
@@ -1229,7 +1546,7 @@ class ThemeSettingsDialog(QDialog):
 		for heading in self.findChildren(SettingsSectionLabel):
 			heading.setWordWrap(narrow)
 			heading.setMinimumWidth(label_width if narrow else 0)
-			heading.setMaximumWidth(label_width if narrow else 16777215)
+			heading.setMaximumWidth(label_width if narrow else UNLIMITED_WIDTH)
 			heading.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
 			heading.setMinimumHeight(max(0, heading.heightForWidth(label_width)) if narrow else 0)
 		self.library_label.setMinimumWidth(label_width if narrow else 0)
@@ -1239,12 +1556,15 @@ class ThemeSettingsDialog(QDialog):
 		self.library_label.setToolTip(self.library_folder)
 		self.library_label.setMinimumHeight(max(0, self.library_label.heightForWidth(label_width)) if narrow else 0)
 		current = self.tabs.currentWidget()
+		# Behind the tab list, even the current page is laid out by hand, so its saved place has room to return to.
+		shown = current if not self.tabs.isHidden() else None
+		page_rect = current.geometry() if shown is not None else QRect(0, 0, self.contentsRect().width() - self.outer.contentsMargins().left() - self.outer.contentsMargins().right(), self.tab_column.height())
 		for index in range(self.tabs.count()):
 			area = self.tabs.widget(index)
 			area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 			area.ensurePolished()
-			if area is not current:
-				area.setGeometry(current.geometry())
+			if area is not shown:
+				area.setGeometry(page_rect)
 				QApplication.sendEvent(area, QResizeEvent(area.size(), area.size()))
 			page = area.widget()
 			page.ensurePolished()
@@ -1260,7 +1580,7 @@ class ThemeSettingsDialog(QDialog):
 				widget.ensurePolished()
 				if widget.layout() is not None:
 					widget.layout().setGeometry(widget.rect())
-			if area is not current:
+			if area is not shown:
 				extent = scrollbar_space(area)
 				available = area.contentsRect().size()
 				viewport_height = available.height()
@@ -1283,7 +1603,7 @@ class ThemeSettingsDialog(QDialog):
 
 	def fit_narrow_combo(self, combo):
 		room = getattr(self, 'narrow_combo_room', None)
-		combo.setMinimumWidth(0 if room is None else min(max(160, combo.current_text_width()), room))
+		combo.setMinimumWidth(0 if room is None else min(max(160, combo.current_text_width()), room, combo.maximumWidth()))
 
 	def add_numeric(self, forms, definition):
 		category, label, key, default, low, high, suffix, step = definition
@@ -1324,20 +1644,11 @@ class ThemeSettingsDialog(QDialog):
 		self.numbers['ui_scale'] = control
 		forms['General'].addRow(label, control)
 		# Qt only scales while starting, so a new choice waits for a restart; offer one right here.
-		self.scale_restart_row = QWidget()
-		self.scale_restart_row.setObjectName('scaleRestartRow')
-		self.scale_restart_row.setProperty('settingsRow', True)  # Lets the section panel show through.
-		row = QHBoxLayout(self.scale_restart_row)
-		row.setContentsMargins(0, 0, 0, 0)
 		self.scale_restart_note = QLabel()
-		self.scale_restart_note.setWordWrap(True)
-		wrap_freely(self.scale_restart_note)  # In narrow windows the note wraps beside the button instead of widening the page.
-		row.addWidget(self.scale_restart_note, 1)
+		self.scale_restart_note.setProperty('settingsNote', True)
 		self.scale_restart_button = ThemedButton('Restart now')
-		self.scale_restart_button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
 		self.scale_restart_button.clicked.connect(self.restart_for_scale)
-		row.addWidget(self.scale_restart_button)
-		forms['General'].addRow(self.scale_restart_row)
+		forms['General'].addRow(self.scale_restart_note, self.scale_restart_button)
 		self.restart_requested = False
 		control.slider.valueChanged.connect(self.update_scale_restart)
 		self.update_scale_restart()
@@ -1350,25 +1661,40 @@ class ThemeSettingsDialog(QDialog):
 										else 'Scale changes apply after a restart.')
 		self.scale_restart_button.setEnabled(pending)
 
+	def add_window_frame(self, forms):
+		self.system_frame = None
+		if not window_frames().supported:
+			return
+		self.system_frame = ChunkyCheckBox('Use system window border')
+		self.system_frame.setChecked(self.settings.value(SYSTEM_FRAME_KEY, SYSTEM_FRAME_DEFAULT, type=bool))
+		self.system_frame.setToolTip("Use your system's title bar and border instead of Album Drive's own.")
+		forms['General'].addRow(self.system_frame)
+		self.frame_restart_note = QLabel()
+		self.frame_restart_note.setProperty('settingsNote', True)
+		self.frame_restart_button = ThemedButton('Restart now')
+		self.frame_restart_button.clicked.connect(self.restart_for_scale)
+		forms['General'].addRow(self.frame_restart_note, self.frame_restart_button)
+		self.restart_requested = False
+		self.system_frame.toggled.connect(self.update_frame_restart)
+		self.update_frame_restart()
+
+	def update_frame_restart(self, *_):
+		pending = self.system_frame.isChecked() != window_frames().system_frame
+		self.frame_restart_note.setText('Album Drive restarts to switch the window border.' if pending
+										else 'Window border changes apply after a restart.')
+		self.frame_restart_button.setEnabled(pending)
+
 	def restart_for_scale(self):
 		# OK saves every setting first; the window restarts once this dialog has closed.
 		self.restart_requested = True
 		self.accept()
 
 	def add_update_check(self, forms):
-		self.update_row = QWidget()
-		self.update_row.setProperty('settingsRow', True)
-		row = QHBoxLayout(self.update_row)
-		row.setContentsMargins(0, 0, 0, 0)
 		self.update_note = QLabel(f'Version {APP_VERSION}')
-		self.update_note.setWordWrap(True)
-		wrap_freely(self.update_note)
-		row.addWidget(self.update_note, 1)
+		self.update_note.setProperty('settingsNote', True)
 		self.update_button = ThemedButton('Check for updates')
-		self.update_button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
 		self.update_button.clicked.connect(self.check_for_updates)
-		row.addWidget(self.update_button)
-		forms['General'].addRow(self.update_row)
+		forms['General'].addRow(self.update_note, self.update_button)
 		self.available_update = None
 		self.updater = AppUpdater(self)
 		self.updater.found.connect(self.show_update)
@@ -1595,6 +1921,32 @@ class ThemeSettingsDialog(QDialog):
 		self.update_reset_buttons()
 		self.queue_preview()
 
+	def current_theme_saved(self):
+		app = QApplication.instance()
+		current = {key: QColor(str(app.property(prop) or default)).name() for _, _, key, prop, default in COLOR_SETTINGS}
+		return any(all(QColor(str(preset['colors'].get(key, ''))).name() == color for key, color in current.items())
+				for preset in self.presets)
+
+	def update_save_theme_button(self):
+		saved = self.current_theme_saved()
+		self.save_theme_button.setText('Theme saved' if saved else 'Save')
+		self.save_theme_button.setEnabled(not saved)
+
+	def save_current_theme(self):
+		parent = self.parentWidget()
+		name = parent.theme_name_suggestion() if hasattr(parent, 'theme_name_suggestion') else 'Custom colors'
+		preset = capture_color_theme(self.presets, name)
+		presets = self.presets + [preset]
+		try:
+			write_theme_files(self.settings, presets)
+		except OSError:
+			return
+		self.presets.append(preset)
+		self.persisted_presets = json.dumps(self.presets, sort_keys=True)
+		with QSignalBlocker(self.saved_theme_choice):
+			self.saved_theme_choice.addItem(preset['name'], preset['id'])
+		self.update_save_theme_button()
+
 	def update_dynamic_swatches(self):
 		app = QApplication.instance()
 		dynamic = self.artwork_theme.isChecked() and app.property('artworkTheme')
@@ -1799,6 +2151,8 @@ QLabel#settingsSection {{ font-size: {font_size('settings_heading_font_size')}px
 		self.cleaning.setChecked(CLEANING_DEFAULT)
 		self.continuous_playback.setChecked(True)
 		self.listening_tracking.setChecked(True)
+		if self.system_frame is not None:
+			self.system_frame.setChecked(SYSTEM_FRAME_DEFAULT)
 		self.audio_output_choice.setCurrentIndex(0)
 		self.artwork_theme.setChecked(ARTWORK_THEME_DEFAULT)
 		self.artwork_theme_mode.setCurrentIndex(self.artwork_theme_mode.findData(ARTWORK_THEME_MODE_DEFAULT))
@@ -1835,6 +2189,8 @@ QLabel#settingsSection {{ font-size: {font_size('settings_heading_font_size')}px
 		self.settings.setValue('artwork_theme_enabled', self.artwork_theme.isChecked())
 		self.settings.setValue('audio_output_device', self.audio_output_choice.currentData())
 		self.settings.setValue('continuous_playback', self.continuous_playback.isChecked())
+		if self.system_frame is not None:
+			self.settings.setValue(SYSTEM_FRAME_KEY, self.system_frame.isChecked())
 		self.settings.setValue(TRACKING_KEY, self.listening_tracking.isChecked())
 		self.settings.setValue('artwork_theme_mode', self.artwork_theme_mode.currentData())
 		if persist_themes:

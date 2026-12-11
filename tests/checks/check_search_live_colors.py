@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory() as directory:
 	window.theme_renderer.update_colors()
 	pump(.2)
 	tree = window.tree
-	expected = QColor('#2e576a').darker(110).name()
+	expected = QColor('#2e576a').name()
 	before = tree.palette().color(QPalette.Window).name(), tree.viewport().palette().color(QPalette.Base).name()
 	tree.search_bar.set_expanded(True, animate=False)
 	pump(.3)

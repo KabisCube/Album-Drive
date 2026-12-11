@@ -23,6 +23,7 @@ from test_library import make_wave
 from themes import accent_assets, button_paint_rect, control_face
 from theme_settings import ThemeSettingsDialog
 from waiting import wait_until
+from window_surfaces import base_color, gap_color
 
 
 app = QApplication([])
@@ -98,14 +99,13 @@ with tempfile.TemporaryDirectory() as directory:
 			assert window.tree.geometry() == browser_geometry, (window.tree.geometry(), browser_geometry)
 			for x, y in ((1, tree_image.height() // 2), (tree_image.width() - 2, tree_image.height() // 2),
 						(tree_image.width() // 2, 1), (tree_image.width() // 2, tree_image.height() - 2)):
-				assert tree_image.pixelColor(x, y).getRgb() == expected_midpoint.darker(110).getRgb()
+				assert tree_image.pixelColor(x, y).getRgb() == expected_midpoint.getRgb()
 			for handle in window.findChildren(QSplitterHandle):
 				if handle.isVisible() and handle.splitter() is not window.browser_splitter:
 					grip = handle.grab().toImage()
 					assert all(grip.pixelColor(x, y) == expected_midpoint
 							for x in range(grip.width()) for y in range(grip.height())), (handle.parentWidget().objectName(), handle.size(), {grip.pixelColor(x, y).name() for x in range(grip.width()) for y in range(grip.height())}, expected_midpoint.name())
-			image = window.centralWidget().grab().toImage()
-			assert image.pixelColor(image.width() - 2, 2) == expected_midpoint
+			assert gap_color(window) == base_color(expected_midpoint)
 			assert app.property('brandTextColor') == app.property('themeHighlight')
 			face = control_face(button_paint_rect(window.play), widget=window.play)
 			play_image = window.play.grab().toImage()
@@ -153,12 +153,11 @@ with tempfile.TemporaryDirectory() as directory:
 			wait_until(lambda: not window.scanners)
 			window.show_album(window.albums[0])
 			assert app.property('themeBackground') == background.name()
-			assert window.album_table.property('paperBackgroundColor') == (
+			assert window.album_table.property('paperBackgroundColor') == base_color(
 				'#e7c977' if other == 'Gold' else '#162b47')
 			window.show_albums()
 			# Sample an unoccupied app surface after the completed fade.
-			image = window.centralWidget().grab().toImage()
-			assert image.pixelColor(image.width() - 2, 2) == background
+			assert gap_color(window) == base_color(background)
 			assert settings.value('theme_background_color') == '#54585b'
 			assert not settings.contains('theme_button_fill')
 			window.apply_settings()

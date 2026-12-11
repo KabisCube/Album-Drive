@@ -49,10 +49,12 @@ with tempfile.TemporaryDirectory() as directory:
 			QTest.qWait(30)
 			assert bar.value() == scroll
 	dialog.resize(480, 320)
-	dialog.tabs.setCurrentIndex(1)
+	dialog.open_tab(1)
 	QTest.qWait(30)
 	area = dialog.tabs.currentWidget()
-	horizontal, vertical = area.horizontalScrollBar(), area.verticalScrollBar()
+	# With the app's frame, the page scrolls through the bar on the frame's right band.
+	horizontal = area.horizontalScrollBar()
+	vertical = dialog.page_strip.bar if dialog.page_strip is not None else area.verticalScrollBar()
 	assert not horizontal.isVisible() and vertical.isVisible()
 	dialog.reject()
 	window.close()

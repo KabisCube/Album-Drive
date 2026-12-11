@@ -15,7 +15,7 @@ from pathlib import Path
 from app_paths import ASSETS_DIR
 from font_support import configure_font_rendering, font_families, load_handwriting_fonts, load_round_fallbacks
 
-from PySide6.QtCore import QDir, QMargins, QEvent, QEasingCurve, QElapsedTimer, QFile, QIODevice, QLoggingCategory, QPoint, QPointF, QVariantAnimation, QRectF, QSignalBlocker, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QDir, QMargins, QEvent, QEasingCurve, QElapsedTimer, QFile, QIODevice, QLoggingCategory, QPoint, QPointF, QVariantAnimation, QRectF, QSignalBlocker, QSize, Qt, QThread, QTimer, QUrl, Signal, Slot
 
 # Route FFmpeg output through Qt's severity-aware logger instead of native dumps.
 os.environ['QT_FFMPEG_DEBUG'] = '1'
@@ -38,12 +38,12 @@ from file_paths import filesystem_path
 from status_bar import FadingStatusBar
 from metadata_editor import MetadataEditor
 from album_grid import AlbumGrid
-from open_case import CASE_FLIGHT_MS, AlbumPresentation, CaseFlight, CaseLayer, PLAYING_ROLE, case_duration
+from open_case import CASE_FLIGHT_MS, AlbumPresentation, CaseFlight, CaseLayer, PLAYING_ROLE, PORTRAIT_SIDE_ROOM, case_duration
 from overflow_controls import OverflowControls
-from adaptive_workspace import AdaptiveWorkspace, ResponsiveTransport
+from adaptive_workspace import PANE_GAP, AdaptiveWorkspace, ResponsiveTransport
 from music_folders import choose_music_directory, music_directory
 from themes import signed_setting_int, resolve_font, THEME_DEFAULT, ALBUM_SORT_DEFAULT, VOLUME_DEFAULT, BUILDING_GRAY, GRASS_GREEN, TIMELINE_COLOR, CLEANING_DEFAULT, COLOR_SETTINGS, NUMERIC_DEFAULTS, ChunkyBrand, ThemedButton as QPushButton, ThemedComboBox, ThemeSlider, accent_knob, chunky_style, corner_radius, draw_centered_text, round_stylesheet, text_style
-from theme_settings import ThemeSettingsDialog, capture_color_theme, custom_color_settings, saved_color_themes
+from theme_settings import ThemeSettingsDialog, custom_color_settings, saved_color_themes
 from theme_transition import ThemeTransition, strip_theme_colors
 from live_scrollbars import install_live_scrollbars
 from wheel_steps import WheelSteps
@@ -52,11 +52,11 @@ from raised_tooltip import install_raised_tooltips
 from scroll_shadows import paint_scroll_background
 from case_loader import CaseLoader, prepare_case
 from case_loader import fitted as fitted_size
-from case_shell import case_depth, case_frame_color, case_shadow_depth, paint_cd_case, paint_shell, fitted_case_rect
-from themes import PANEL_SHADE, WELL_SHADE, WELL_WALL_SHADE, RaisedLabel, control_offset, control_shadow, paint_raised_surface, paint_underline, raised_surface_face, surface_depth
+from case_shell import case_depth, case_frame_color, case_shadow_depth, paint_case_base, paint_cd_case, paint_shell, fitted_case_rect
+from themes import WELL_SHADE, WELL_WALL_SHADE, control_offset, button_paint_rect, control_face, control_shadow, paint_raised_surface, paint_underline, raised_surface_face, surface_depth, ui_depth
 from case_geometry import CASE_WIDTH, CASE_HEIGHT, CASE_PIXMAP_SIZE, sleeve_rect
 from color_rules import timeline_colors
-from settings_store import create_app_settings, library_cache_path, write_theme_files
+from settings_store import create_app_settings, library_cache_path
 from themes import DEFAULT_THEME_IDS, THEME_FADE_MAX_SECONDS, ARTWORK_THEME_DEFAULT, ARTWORK_THEME_MODE_DEFAULT, UI_FONT_DEFAULT, CONTROL_HEADROOM, BUTTON_SHADOW, ThemedMenu, ThemeSaveIcon, button_scale, migrate_button_size
 from app_theme import artwork_theme_colors, simplify_theme_colors
 from button_sounds import prepare_button_sounds, play_button_sound
@@ -72,15 +72,17 @@ from linux_media import LinuxMedia
 from first_run import FirstRunDialog, apply_system_theme, needs_first_run
 from session_palette import load_session_palette, save_session_palette
 from windows_taskbar import WindowsTaskbar
+from windows_title_bar import WindowsTitleBars
+from window_frame import FRAME_BAND, SYSTEM_FRAME_DEFAULT, SYSTEM_FRAME_KEY, TITLE_BAR_HEIGHT, TITLE_BUTTON_FACE_GAP, TITLE_CONTENT_OVERLAP, TITLE_PANEL_PADDING, show_frame_through, use_app_frame, window_frames
 from optical_discs import DiscEjector, DiscMonitor, DiscReader, audio_album, cached_audio_valid
-from folder_search import WIGGLE_WIDTH, FolderSearch, FolderSearchBar, wiggle_path
+from folder_search import search_icon_size, WIGGLE_WIDTH, FolderSearch, FolderSearchBar, wiggle_path
 from listening_stats import RECAP_SHOWN_KEY, PlayTracker, pending_recap
 from year_recap import RecapDialog
 
 
 BASE_STYLE = """
 QWidget { background: #16191e; color: #e9edf3; font-size: 13px; }
-QMainWindow { background: #16191e; }
+QMainWindow { background: #1c2128; }
 QLabel#brand { font-size: 24px; font-weight: 700; color: #bddc9c; }
 QLabel#heading { font-size: 26px; font-weight: 700; }
 QLabel#muted { color: #94a0ae; }
@@ -491,9 +493,12 @@ class NowPlayingCover(QWidget):
 
 	def paintEvent(self, event):
 		target = self.image_rect()
-		if self._pixmap.isNull() or target.isEmpty() or self.flight_hidden or self.opened_elsewhere:
+		if self._pixmap.isNull() or target.isEmpty():
 			return
 		painter = QPainter(self)
+		if self.flight_hidden or self.opened_elsewhere:
+			paint_case_base(painter, target)
+			return
 		painter.setRenderHint(QPainter.SmoothPixmapTransform)
 		if self.baked:
 			self.paint_baked(painter, target)
@@ -536,9 +541,12 @@ class BrowserColumn(QSplitter):
 	"""The file browser and now playing share one raised panel in the browser's shade."""
 
 	def paintEvent(self, event):
+		if self.property('onWindowFrame'):
+			self.fit_face(QRectF(self.rect()))
+			return
 		painter = QPainter(self)
 		painter.setRenderHint(QPainter.Antialiasing)
-		color = QColor(QApplication.instance().property('themeBackground') or BUILDING_GRAY).darker(PANEL_SHADE)
+		color = QColor(QApplication.instance().property('themeBackground') or BUILDING_GRAY)
 		face = paint_raised_surface(painter, self, QRectF(self.rect()), color)
 		painter.end()
 		self.fit_face(face)
@@ -549,6 +557,59 @@ class BrowserColumn(QSplitter):
 						round(self.height() - face.bottom()))
 		if margins != self.contentsMargins():
 			self.setContentsMargins(margins)
+
+
+class HeaderPanel(QWidget):
+	"""A raised panel in the browser's shade behind the album header's controls, floating over the albums.
+	The controls keep empty room above their base to rise into; the panel's top edge cuts into it, leaving
+	the base centered on the face."""
+	heightChanged = Signal()
+
+	def __init__(self, header, parent):
+		super().__init__(parent)
+		self.header = header
+		header.setParent(self)
+		header.installEventFilter(self)
+
+	def base_height(self):
+		return self.header.minimumHeight() - HEADER_ROOM_ABOVE_BASE - BUTTON_SHADOW
+
+	def sizeHint(self):
+		return QSize(self.header.sizeHint().width(), self.base_height() + 2 * HEADER_PANEL_PADDING + ceil(surface_depth()))
+
+	def minimumSizeHint(self):
+		return QSize(0, self.sizeHint().height())
+
+	def eventFilter(self, watched, event):
+		if event.type() == QEvent.Resize:
+			self.heightChanged.emit()
+		return super().eventFilter(watched, event)
+
+	def event(self, event):
+		if event.type() == QEvent.LayoutRequest:
+			self.heightChanged.emit()
+			self.place_header()
+		return super().event(event)
+
+	def resizeEvent(self, event):
+		super().resizeEvent(event)
+		self.place_header()
+
+	def place_header(self):
+		face = raised_surface_face(self, QRectF(self.rect()), surface_depth())[0]
+		left = round(face.left()) + HEADER_PANEL_SIDE_PADDING
+		top = round(face.top()) + HEADER_PANEL_PADDING - HEADER_ROOM_ABOVE_BASE
+		self.header.setGeometry(left, top, round(face.right()) - HEADER_PANEL_SIDE_PADDING - left, self.header.minimumHeight())
+
+	def paintEvent(self, event):
+		if self.height() != self.sizeHint().height():
+			self.heightChanged.emit()
+		painter = QPainter(self)
+		painter.setRenderHint(QPainter.Antialiasing)
+		color = QColor(QApplication.instance().property('themeBackground') or BUILDING_GRAY)
+		paint_raised_surface(painter, self, QRectF(self.rect()), color)
+		painter.end()
+		self.place_header()
 
 
 class NowPlayingPanel(QWidget):
@@ -782,7 +843,7 @@ class ArtworkHeading(QLabel):
 
 	def paint_grips(self, painter, rect):
 		"""Two rows of three dots each side of the text, in the colour of the raised panel's sides."""
-		panel = QColor(QApplication.instance().property('themeBackground') or BUILDING_GRAY).darker(PANEL_SHADE)
+		panel = QColor(QApplication.instance().property('themeBackground') or BUILDING_GRAY)
 		ink = QPainterPath()
 		ink.addText(0, 0, self.font(), self.text())
 		capital = self.fontMetrics().capHeight()
@@ -945,12 +1006,18 @@ class AlbumScaleIcon(QWidget):
 	def paintEvent(self, event):
 		painter = QPainter(self)
 		painter.setRenderHint(QPainter.Antialiasing)
-		color = QColor(QApplication.instance().property('textColor') or '#ffffff')
+		app = QApplication.instance()
+		color = QColor(app.property('themeBackgroundAccent') or app.property('textColor') or '#ffffff')
 		painter.setPen(QPen(color, 1.5))
-		painter.setBrush(Qt.NoBrush)
 		for rect in (QRectF(1, 12, 12.5, 11), QRectF(16, 6, 19.3, 17)):
-			painter.drawRoundedRect(rect, 1.5, 1.5)
 			spine = rect.left() + rect.width() * .2
+			painter.setBrush(Qt.NoBrush)
+			painter.drawRoundedRect(rect, 1.5, 1.5)
+			painter.save()
+			painter.setClipRect(QRectF(rect.left() - 1, rect.top() - 1, spine - rect.left() + 1, rect.height() + 2))
+			painter.setBrush(color)
+			painter.drawRoundedRect(rect, 1.5, 1.5)
+			painter.restore()
 			painter.drawLine(QPointF(spine, rect.top()), QPointF(spine, rect.bottom()))
 
 
@@ -997,7 +1064,17 @@ class FolderNameDelegate(QStyledItemDelegate):
 
 
 BROWSER_PADDING = 16
+ANDROID_SETTINGS_BUTTON_WIDTH = 44
 BROWSER_SEARCH_GAP = 8
+BROWSER_MIN_HEIGHT = 70
+NARROW_WINDOW_WIDTH = 540
+ALBUM_PAGE_SIDE = 16
+ALBUM_ROOM_SHRINK_WIDTH = 950
+MIN_ALBUM_SIDE_ROOM = 4
+FOLDER_SCROLLBAR_MIN_HEIGHT = 120
+HEADER_PANEL_SIDE_PADDING = 12
+HEADER_PANEL_PADDING = CONTROL_HEADROOM
+HEADER_ROOM_ABOVE_BASE = BUTTON_SHADOW + CONTROL_HEADROOM
 # How far the scrollbar's empty right edge may reach under the folder rows.
 BROWSER_SCROLLBAR_TUCK = 11
 
@@ -1016,7 +1093,8 @@ class FolderBrowser(QTreeView):
 		self.verticalScrollBar().sliderPressed.connect(self.scroll_animation.stop)
 		self.verticalScrollBar().actionTriggered.connect(self.scroll_animation.stop)
 		self.padding_style = None
-		self.well_offset = QPoint()
+		self.well_offset = (0, 0, 0)
+		self.top_padding = BROWSER_PADDING
 		self.search_bar = FolderSearchBar(self, transport_icon)
 		self.search = FolderSearch(self)
 		self.search_bar.queryChanged.connect(self.search.set_query)
@@ -1052,37 +1130,45 @@ class FolderBrowser(QTreeView):
 				self.side_bar.setPageStep(1_000_000)
 			self.side_bar.setSingleStep(inner.singleStep())
 			self.side_bar.setValue(inner.value())
-		# Always shown, so the list keeps its place; with nothing to scroll the handle fills the whole track.
-		visible = True
-		if visible == self.side_bar.isHidden():
-			self.side_bar.setVisible(visible)
-			self.update_padding()
 		self.place_overlays()
 
 	def side_bar_width(self):
-		return self.side_bar.sizeHint().width() - CONTROL_HEADROOM - BROWSER_SCROLLBAR_TUCK if self.side_bar is not None and not self.side_bar.isHidden() else 0
+		return self.side_bar.sizeHint().width() - CONTROL_HEADROOM - BROWSER_SCROLLBAR_TUCK if self.side_bar is not None else 0
+
+	def set_top_padding(self, padding):
+		if padding != self.top_padding:
+			self.top_padding = padding
+			self.update_padding()
 
 	def search_reserve(self):
 		return self.search_bar.face_height() + BROWSER_SEARCH_GAP
 
 	def current_well_offset(self):
-		offset = control_offset(self, QRectF(self.rect()), surface_depth())
-		return QPoint(round(offset.x()), round(offset.y()))
+		"""How far the floor's left and right edges and its top shift in perspective. Each side edge is seen from
+		where it sits, so a list spanning the middle of the window shows both side walls."""
+		depth = surface_depth()
+		left = control_offset(self, QRectF(0, 0, 0, self.height()), depth)
+		right = control_offset(self, QRectF(self.width(), 0, 0, self.height()), depth)
+		return round(left.x()), round(right.x()), round(left.y())
 
 	def well_rect(self):
 		"""The folder list's opening in the panel face; its floor stays at zero thickness, offset into the opening."""
-		dx, dy = self.well_offset.x(), self.well_offset.y()
-		return QRectF(self.viewport().geometry()).adjusted(-max(dx, 0), -dy, max(-dx, 0), 0)
+		left_dx, right_dx, dy = self.well_offset
+		return QRectF(self.viewport().geometry()).adjusted(-max(left_dx, 0), -dy, max(-right_dx, 0), 0)
+
+	def floor_rect(self, well):
+		left_dx, right_dx, dy = self.well_offset
+		return well.adjusted(left_dx, dy, right_dx, dy)
 
 	def update_padding(self):
 		self.well_offset = self.current_well_offset()
-		dx, dy = self.well_offset.x(), self.well_offset.y()
+		left_dx, right_dx, dy = self.well_offset
 		left = BROWSER_PADDING + self.side_bar_width()
 		# The closed search button rests in the scrollbar's strip; without that strip it would cover the first folder.
 		opened = self.search_bar.progress if self.side_bar_width() else 1.0
-		top = BROWSER_PADDING + round(self.search_reserve() * opened)
-		style = (f'QTreeView#fileBrowser {{ padding: {top + dy}px {BROWSER_PADDING + max(-dx, 0)}px 14px '
-				f'{left + max(dx, 0)}px; }}')
+		top = self.top_padding + round(self.search_reserve() * opened)
+		style = (f'QTreeView#fileBrowser {{ padding: {top + dy}px {BROWSER_PADDING + max(-right_dx, 0)}px 14px '
+				f'{left + max(left_dx, 0)}px; }}')
 		if style != self.padding_style:
 			self.padding_style = style
 			# A new stylesheet hands widgets back the palette they had before it, which on Android is the
@@ -1100,9 +1186,9 @@ class FolderBrowser(QTreeView):
 		if not hasattr(self, 'search_bar'):
 			return
 		height = self.search_bar.preferred_height()
-		top = BROWSER_PADDING - BUTTON_SHADOW - CONTROL_HEADROOM
+		top = self.top_padding - BUTTON_SHADOW - CONTROL_HEADROOM
 		bar_left = BROWSER_PADDING - CONTROL_HEADROOM
-		strip = self.side_bar is not None and not self.side_bar.isHidden()
+		strip = self.side_bar is not None
 		viewport = self.well_rect().toRect()
 		if strip:
 			# The closed button's face centers over the scrollbar; both faces are centered at zero thickness,
@@ -1118,14 +1204,22 @@ class FolderBrowser(QTreeView):
 			self.side_bar.initStyleOption(option)
 			groove = QRectF(self.side_bar.style().subControlRect(QStyle.CC_ScrollBar, option, QStyle.SC_ScrollBarGroove, self.side_bar))
 			left = round(viewport.left() / 2 - groove.center().x())
-			# The closed search button sits in the same strip, so the scrollbar starts below it.
-			below_search = top + round(self.search_bar.face_rect().bottom()) + BUTTON_SHADOW + BROWSER_SEARCH_GAP
+			# The closed search button sits in the same strip, so the scrollbar starts below where its face rests at
+			# zero thickness; a thicker face only rises.
+			below_search = self.top_padding + self.search_bar.face_height() + BUTTON_SHADOW + BROWSER_SEARCH_GAP
 			bar_top = max(viewport.top(), below_search)
 			# The handle face stops above the widget by the groove margin and a headroom; run the widget that far past the list.
 			below_face = round(self.side_bar.height() - groove.bottom()) + CONTROL_HEADROOM
 			bar_height = max(1, viewport.bottom() + 1 + below_face - bar_top)
 			self.side_bar.setGeometry(left, bar_top, width, bar_height)
 			self.side_bar.setMask(QRegion(0, 0, max(1, viewport.left() - left), bar_height))
+			# Room for a usable scrollbar is asked of the column; where even that isn't there, a stub would only be cut off.
+			usable = max(BROWSER_MIN_HEIGHT, below_search + FOLDER_SCROLLBAR_MIN_HEIGHT + self.height() - viewport.bottom())
+			if self.minimumHeight() != usable:
+				self.setMinimumHeight(usable)
+			roomy = bar_height >= FOLDER_SCROLLBAR_MIN_HEIGHT
+			if roomy == self.side_bar.isHidden():
+				self.side_bar.setVisible(roomy)
 
 	def resizeEvent(self, event):
 		super().resizeEvent(event)
@@ -1145,7 +1239,7 @@ class FolderBrowser(QTreeView):
 			painter = QPainter(self)
 			painter.setRenderHint(QPainter.Antialiasing)
 			painter.setPen(Qt.NoPen)
-			panel = QColor(QApplication.instance().property('themeBackground') or BUILDING_GRAY).darker(PANEL_SHADE)
+			panel = QColor(QApplication.instance().property('themeBackground') or BUILDING_GRAY)
 			painter.setBrush(panel.darker(WELL_WALL_SHADE))
 			radius = corner_radius(8, well.width(), well.height())
 			painter.drawRoundedRect(well, radius, radius)
@@ -1158,7 +1252,7 @@ class FolderBrowser(QTreeView):
 		painter.setRenderHint(QPainter.Antialiasing)
 		painter.setPen(Qt.NoPen)
 		well = self.well_rect().translated(-QPointF(self.viewport().pos()))
-		floor = well.translated(QPointF(self.well_offset))
+		floor = self.floor_rect(well)
 		radius = corner_radius(8, well.width(), well.height())
 		rim = QPainterPath()
 		rim.addRoundedRect(well, radius, radius)
@@ -1520,7 +1614,7 @@ class DiscDrivePanel(QWidget):
 		painter = QPainter(self)
 		painter.setRenderHint(QPainter.Antialiasing)
 		paint_raised_surface(painter, self, QRectF(self.rect()),
-							QColor(QApplication.instance().property('themeBackground') or BUILDING_GRAY).darker(PANEL_SHADE))
+							QColor(QApplication.instance().property('themeBackground') or BUILDING_GRAY))
 
 
 class ThemePreparer(QThread):
@@ -1588,9 +1682,15 @@ PLAYBACK_STALL_MS = 1500
 RECAP_CHECK_MS = 60_000
 FILE_MANAGER_LABEL = 'Open in Windows Explorer' if sys.platform == 'win32' else 'Open in file manager'
 ALBUM_BACKDROP_OPACITY = .2
+ALBUM_SIZE_SLIDER_WIDTH = 140 + 2 * CONTROL_HEADROOM
+GEOMETRY_EVENTS = frozenset((QEvent.Move, QEvent.Resize, QEvent.Show, QEvent.Hide))
+BROWSING_EVENTS = frozenset((QEvent.Wheel, QEvent.MouseButtonPress, QEvent.KeyPress))
 NOW_PLAYING_LANDING_SHARE = .9
 FOLDER_RESTORE_LIMIT_MS = 2000
 FOLDER_RESTORE_STEADY_TICKS = 3
+WINDOW_MARGIN = 16
+TRANSPORT_FRAME_GAP = 6
+LIBRARY_GAP = 16
 
 
 class PlayerWindow(QMainWindow):
@@ -1600,11 +1700,15 @@ class PlayerWindow(QMainWindow):
 		self.setWindowTitle(APP_NAME)
 		self.resize(1400, 900)
 		self.compact_mode = False
+		self.header_top_gap = 0
 		self.is_android = running_on_android()
 		self.live_theme = False
 		self.theme_renderer = None
 		self.setMinimumSize(320, 320 if self.is_android else 600)
 		self.settings = settings if settings is not None else create_app_settings()
+		self.title_bars = WindowsTitleBars(self)
+		window_frames().set_system_frame(self.settings.value(SYSTEM_FRAME_KEY, SYSTEM_FRAME_DEFAULT, type=bool))
+		self.window_frame = use_app_frame(self)
 		migrate_font_settings(self.settings)
 		self.first_run_needed = needs_first_run(self.settings)
 		if self.first_run_needed:
@@ -1711,8 +1815,9 @@ class PlayerWindow(QMainWindow):
 		root = QWidget()
 		self.setCentralWidget(root)
 		outer = QVBoxLayout(root)
+		self.outer_layout = outer
 		outer.setSizeConstraint(QLayout.SetNoConstraint)
-		outer.setContentsMargins(16, 16, 16, 0 if self.is_android else 4)
+		outer.setContentsMargins(WINDOW_MARGIN, WINDOW_MARGIN, WINDOW_MARGIN, 0 if self.is_android else 4)
 		splitter = AdaptiveWorkspace()
 		self.workspace = splitter
 		splitter.sidebar_width = self.settings.value('sidebar_width', splitter.sidebar_width, type=int)
@@ -1725,6 +1830,7 @@ class PlayerWindow(QMainWindow):
 		brand = ChunkyBrand(APP_NAME)
 		self.brand = brand
 		brand.setObjectName('brand')
+		brand.setStyleSheet('background: transparent;')  # The window frame draws it on top of itself.
 		side.addWidget(brand)
 		self.disc_panel = DiscDrivePanel()
 		self.disc_list = self.disc_panel.list
@@ -1764,10 +1870,11 @@ class PlayerWindow(QMainWindow):
 			self.tree.hideColumn(column)
 		self.tree.selectionModel().currentChanged.connect(self.folder_selected)
 		self.tree.clicked.connect(self.open_compact_folder)
-		self.tree.setMinimumHeight(70)
+		self.tree.setMinimumHeight(BROWSER_MIN_HEIGHT)
 		browser_column = BrowserColumn(Qt.Vertical)
 		self.browser_splitter = browser_column
 		browser_column.setHandleWidth(0)
+		show_frame_through(browser_column, 'browserColumn')
 		browser_column.addWidget(self.tree)
 		browser_column.setCollapsible(0, False)
 		now_playing = NowPlayingPanel()
@@ -1826,7 +1933,6 @@ class PlayerWindow(QMainWindow):
 		self.library_area = library_area
 		library_layout = QVBoxLayout(library_area)
 		self.library_layout = library_layout
-		library_layout.setContentsMargins(16, 0, 0, 0)
 		splitter.addWidget(library_area)
 		self.library_pages = QStackedWidget()
 		library = QWidget()
@@ -1847,6 +1953,7 @@ class PlayerWindow(QMainWindow):
 		self.album_scale_control.setStyleSheet('background: transparent;')
 		self.album_scale_control.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
 		scale_layout = QHBoxLayout(self.album_scale_control)
+		self.album_scale_layout = scale_layout
 		scale_layout.setContentsMargins(0, CONTROL_HEADROOM, 0, 0)
 		scale_layout.setSpacing(2)
 		self.album_scale_icon = AlbumScaleIcon()
@@ -1854,7 +1961,8 @@ class PlayerWindow(QMainWindow):
 		self.album_size = ThemeSlider()
 		self.album_size.setAccessibleName('Album size')
 		self.album_size.setRange(50, 150)
-		self.album_size.setFixedWidth(140 + 2 * CONTROL_HEADROOM)
+		self.album_size.setFixedWidth(ALBUM_SIZE_SLIDER_WIDTH)
+		self.album_size.setProperty('preferredWidth', ALBUM_SIZE_SLIDER_WIDTH)
 		self.album_size.setValue(int(self.settings.value('album_scale', NUMERIC_DEFAULTS['album_scale'])))
 		self.album_size.valueChanged.connect(self.change_album_size)
 		scale_layout.addWidget(self.album_size)
@@ -1868,22 +1976,15 @@ class PlayerWindow(QMainWindow):
 		self.sort_albums.setCurrentIndex(max(0, self.sort_albums.findData(str(self.settings.value('album_sort', ALBUM_SORT_DEFAULT)))))
 		self.sort_albums.currentIndexChanged.connect(self.change_album_sort)
 		header.addWidget(self.sort_albums)
-		self.save_theme_button = QPushButton()
-		self.save_theme_button.setObjectName('saveTheme')
-		self.save_theme_button.clicked.connect(self.save_current_theme)
-		header.addWidget(self.save_theme_button)
-		self.theme_toast = RaisedLabel(self)
-		self.theme_toast.setObjectName('themeSavedToast')
-		self.theme_toast.setTextFormat(Qt.PlainText)
-		self.theme_toast.setWordWrap(True)
-		self.theme_toast.setAttribute(Qt.WA_TransparentForMouseEvents)
-		self.theme_toast.hide()
-		self.theme_toast_timer = QTimer(self)
-		self.theme_toast_timer.setSingleShot(True)
-		self.theme_toast_timer.timeout.connect(self.theme_toast.hide)
 		self.settings_button = QPushButton()
 		self.settings_button.clicked.connect(self.edit_theme_settings)
-		header.addWidget(self.settings_button)
+		if self.is_android:
+			header.addWidget(self.settings_button)
+		else:
+			# On a computer it rests on the sidebar, right above the file browser's search button.
+			self.settings_button.setParent(sidebar)
+			self.settings_button.setProperty('centerFlatFace', True)
+		self.settings_home = sidebar
 		self.tidy_button = QPushButton('Tidy up')
 		self.tidy_button.clicked.connect(lambda: self.grid.tidy_up())
 		header.addWidget(self.tidy_button)
@@ -1893,11 +1994,13 @@ class PlayerWindow(QMainWindow):
 			self.sort_albums.setProperty('fitButtonTextLocally', True)
 			self.album_header.flexible = self.sort_albums
 			self.pinch_scale = NUMERIC_DEFAULTS['album_scale']
+		else:
+			self.album_header.flexible = self.album_size
 		self.album_header_opacities = []
 		# The fixed-size slider moves during resize; an opacity-effect source
 		# cache can retain an old clipped area until the next hover repaint.
 		# Its own painter handles dimming instead.
-		fading_controls = [self.count_label, self.album_scale_icon, self.sort_albums, self.save_theme_button, self.tidy_button]
+		fading_controls = [self.count_label, self.album_scale_icon, self.sort_albums, self.tidy_button]
 		if self.is_android:
 			fading_controls.append(self.settings_button)
 		for control in fading_controls:
@@ -1910,8 +2013,24 @@ class PlayerWindow(QMainWindow):
 			# The open case slides over this header to leave more room for tracks.
 			self.album_header.setParent(library_area)
 		else:
-			library_layout.addWidget(self.album_header)
+			self.count_label.setStyleSheet('background: transparent;')
+			self.count_label.setContentsMargins(0, CONTROL_HEADROOM, 0, 0)
+			self.header_panel = None
+			if self.window_frame is not None:
+				# With the app's own frame, the header's controls sit in the title bar, which thickens to hold them.
+				self.album_header.setStyleSheet('background: transparent;')
+				self.window_frame.set_title_content(self.album_header)
+				# The header's faces keep the same gap as the window buttons beside them.
+				header.set_overlap(2 * CONTROL_HEADROOM + header.spacing() - TITLE_BUTTON_FACE_GAP)
+				self.window_frame.titleHeightChanged.connect(self.fit_title_area)
+				self.window_frame.title_bar.wrapChanged.connect(self.place_album_scale_icon)
+				self.album_header.installEventFilter(self)
+				self.album_header.arranged.connect(self.place_album_scale_icon)
+			else:
+				self.header_panel = HeaderPanel(self.album_header, library_area)
+				self.header_panel.heightChanged.connect(self.place_album_header)
 		library_layout.addWidget(self.library_pages, 1)
+		self.arrange_title_area()
 		self.grid = AlbumGrid()
 		self.grid.setContextMenuPolicy(Qt.CustomContextMenu)
 		self.grid.customContextMenuRequested.connect(self.show_album_metadata_menu)
@@ -1928,6 +2047,23 @@ class PlayerWindow(QMainWindow):
 				widget.installEventFilter(self)
 		self.grid.setObjectName('albumGrid')
 		self.grid.setStyleSheet('QListWidget#albumGrid { background: transparent; }')
+		show_frame_through(self.grid.verticalScrollBar().parentWidget(), 'albumGridScrollBarContainer')
+		self.album_scroll_bar = None
+		if self.window_frame is not None:
+			# Like the file browser's, the album scrollbar is its own widget, so it can rest centered on the frame's band.
+			bar = QScrollBar(Qt.Vertical, self)
+			bar.setAccessibleName('Scroll albums')
+			bar.setProperty('scrollBarOnFrame', True)
+			self.grid.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+			inner = self.grid.verticalScrollBar()
+			inner.rangeChanged.connect(self.sync_album_scroll_bar)
+			inner.valueChanged.connect(bar.setValue)
+			bar.valueChanged.connect(inner.setValue)
+			bar.sliderPressed.connect(self.cancel_browsing_restore)
+			self.grid.add_outside_scroll_bar(bar)
+			self.album_scroll_bar = bar
+			self.grid.installEventFilter(self)
+			self.sync_album_scroll_bar()
 		self.cover.lighting_source = self.grid.viewport()
 		self.grid.orderChanged.connect(self.save_custom_order)
 		self.case_icon_cache = OrderedDict()
@@ -1990,7 +2126,7 @@ class PlayerWindow(QMainWindow):
 		self.library_pages.layout().setStackingMode(QStackedLayout.StackAll)
 		self.album_page.hide()
 		album_layout = QVBoxLayout(self.album_page)
-		album_layout.setContentsMargins(16, 0, 0, 0)
+		album_layout.setContentsMargins(ALBUM_PAGE_SIDE, 0, 0, 0)
 		self.album_presentation = AlbumPresentation()
 		self.album_presentation.dismissed.connect(self.close_album)
 		self.case_flights = {}
@@ -2065,6 +2201,17 @@ class PlayerWindow(QMainWindow):
 			self.transport.compact_volume = True
 		self.workspace.mode_animation.valueChanged.connect(self.transport.set_mix)
 		outer.addWidget(self.transport)
+		# The containers let the window's own darker base, and the frame on it, show through.
+		for widget, name in ((root, 'windowContent'), (splitter, 'workspace'), (sidebar, 'sidebar'),
+							(library_area, 'libraryArea'), (self.library_pages, 'libraryPages'),
+							(self.transport, 'transport')):
+			show_frame_through(widget, name)
+		if self.window_frame is not None:
+			# The albums reach down to the frame, the sidebar keeps its side gap above it, and the media row sits
+			# centered in the frame below.
+			outer.setSpacing(TRANSPORT_FRAME_GAP)
+			self.window_frame.set_footer(self.transport, TRANSPORT_FRAME_GAP)
+			self.arrange_title_area()
 		self.back_button = QPushButton('Back')
 		self.back_button.setAccessibleName('Back to file browser')
 		self.back_button.setProperty('centerFlatFace', True)
@@ -2136,7 +2283,7 @@ class PlayerWindow(QMainWindow):
 		if colors:
 			colors = dict(colors)
 			if colors.get('themeBackground') and (artwork_active or (artwork_active is None and 'brandLineColor' not in colors)):
-				colors['brandLineColor'] = QColor(colors['themeBackground']).darker(110).name()
+				colors['brandLineColor'] = QColor(colors['themeBackground']).name()
 			for prop, color in colors.items():
 				QApplication.instance().setProperty(prop, color)
 			accent = colors['themeAccent']
@@ -2225,6 +2372,8 @@ class PlayerWindow(QMainWindow):
 		for prop in ('secondaryTextColor', 'headingTextColor', 'selectedTextColor',
 					'timelineTextColor', 'paperTextColor'):
 			app.setProperty(prop, app.property('textColor'))
+		self.title_bars.set_colors(app.property('themeBackground'), app.property('textColor'))
+		window_frames().refresh()
 		if (update_tracklist and getattr(self, 'album_presentation', None) is not None
 				and self.album_presentation.uses_global_text):
 			self.album_presentation.update_theme()
@@ -2249,15 +2398,15 @@ QToolTip { border-radius: 4px; }
 '''
 		style = round_stylesheet(style, rounding)
 		# Cap radii to the available width so extra rounding never becomes square.
-		panel = QColor(background).darker(110).name()
+		panel = QColor(background).name()
 		style += f'''
 QTreeView#fileBrowser QScrollBar:vertical {{ background: {panel}; border-radius: {12 * rounding / 100:g}px; }}
 QTreeView#fileBrowser QScrollBar:horizontal {{ background: {panel}; border-radius: {12 * rounding / 100:g}px; }}
 QTreeView#fileBrowser QScrollBar::sub-page, QTreeView#fileBrowser QScrollBar::add-page {{ border-radius: {4 * rounding / 100:g}px; }}
-QWidget#fileBrowserScrollBarContainer, QTreeView#fileBrowser::corner {{ background: {panel}; }}
+QWidget#fileBrowserScrollBarContainer, QTreeView#fileBrowser::corner {{ background: transparent; }}
 QTreeView#fileBrowser::item:selected, QTreeView#fileBrowser::item:hover {{ background: transparent; }}
 QTreeView#fileBrowser::branch {{ background: transparent; }}
-QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
+QTreeView#fileBrowser {{ outline: none; background: transparent; }}
 '''
 		if self.is_android:
 			style = strip_theme_colors(style)
@@ -2473,7 +2622,7 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 				color = QColor(*(round(a + (b - a) * amount) for a, b in
 								zip(first.getRgb()[:3], second.getRgb()[:3])))
 				app.setProperty(prop, color.name())
-			app.setProperty('brandLineColor', QColor(app.property('themeBackground')).darker(110).name())
+			app.setProperty('brandLineColor', QColor(app.property('themeBackground')).name())
 			if amount >= 1:
 				app.setProperty('artworkTheme', bool(artwork_colors))
 			self.refresh_theme_colors()
@@ -2754,7 +2903,6 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 			(self.next, 'next', 'Next'),
 			(self.album_button, 'album', 'Open playing album'),
 			(self.settings_button, 'settings', 'Settings'),
-			(self.save_theme_button, 'save-theme', 'Save current theme'),
 		):
 			button.setText('')
 			app = QApplication.instance()
@@ -2763,52 +2911,19 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 			disabled = color
 			button.setIcon(transport_icon(name, color, disabled))
 			size = round(QApplication.instance().property('buttonIconSize') or 20)
-			button.setIconSize(QSize(round(size * 1.5), size) if name == 'save-theme' else QSize(size, size))
+			button.setIconSize(QSize(size, size))
 			button.setAccessibleName(label)
 			button.setToolTip('' if button in (self.play, self.previous, self.next, self.album_button) else label)
+		self.place_settings_button()
 
-	def save_current_theme(self):
-		self.discard_prepared_settings()
+	def theme_name_suggestion(self):
 		album = self.queue[self.queue_index][1] if 0 <= self.queue_index < len(self.queue) else self.viewed_album
 		if album is None and self.grid.currentItem() is not None:
 			album = self.albums[self.grid.currentItem().data(Qt.UserRole)]
-		presets = saved_color_themes(self.settings)
-		dialog = getattr(self, 'settings_dialog', None)
-		if dialog is not None:
-			presets = dialog.presets[:]
-		preset = capture_color_theme(presets, album.title if album is not None else 'Custom colors')
-		presets.append(preset)
-		try:
-			write_theme_files(self.settings, presets)
-		except OSError as error:
-			self.statusBar().showMessage(str(error))
-			return
-		if dialog is not None:
-			dialog.presets.append(preset)
-			with QSignalBlocker(dialog.saved_theme_choice):
-				dialog.saved_theme_choice.addItem(preset['name'], preset['id'])
-		color = QApplication.instance().property('textColor') or '#ffffff'
-		self.theme_toast.setStyleSheet(f'QLabel#themeSavedToast {{ background: transparent; color: {color}; padding: 0; }}')
-		self.theme_toast.setText(f'Theme Saved as "{preset["name"]}"')
-		self.theme_toast.fit_face()
-		margins = self.theme_toast.contentsMargins()
-		width = self.theme_toast.fontMetrics().horizontalAdvance(self.theme_toast.text()) + margins.left() + margins.right() + 4
-		self.theme_toast.setFixedWidth(min(self.width() - 32, width))
-		self.theme_toast.adjustSize()
-		self.position_theme_toast()
-		self.theme_toast.show()
-		self.theme_toast.raise_()
-		self.theme_toast_timer.start(3000)
-
-	def position_theme_toast(self):
-		anchor = self.save_theme_button.mapTo(self, self.save_theme_button.rect().bottomRight())
-		self.theme_toast.move(max(16, min(anchor.x() - self.theme_toast.width(), self.width() - self.theme_toast.width() - 16)),
-							min(anchor.y() + 6, self.height() - self.theme_toast.height() - 16))
+		return album.title if album is not None else 'Custom colors'
 
 	def resizeEvent(self, event):
 		super().resizeEvent(event)
-		if hasattr(self, 'theme_toast') and self.theme_toast.isVisible():
-			self.position_theme_toast()
 		if hasattr(self, 'album_presentation'):
 			self.album_presentation.arrange()
 		if hasattr(self, 'back_action'):
@@ -2819,13 +2934,69 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 		available = self.browser_splitter.contentsRect().height() - self.browser_splitter.handleWidth()
 		self.browser_splitter.setSizes([max(0, available - height), height])
 
+	@Slot()
+	def fit_title_area(self):
+		# A Qt slot rather than a plain method, so the frame's connection back to the window never keeps it alive.
+		self.arrange_title_area()
+
+	def arrange_title_area(self):
+		"""Beside the sidebar, the logo rises next to the title bar and only the album side stays below it."""
+		framed = self.window_frame is not None
+		beside_logo = framed and not self.compact_mode
+		side = WINDOW_MARGIN - FRAME_BAND if framed else WINDOW_MARGIN
+		top = 0 if beside_logo else TITLE_CONTENT_OVERLAP if framed else WINDOW_MARGIN
+		bottom = TRANSPORT_FRAME_GAP if framed else self.outer_layout.contentsMargins().bottom()
+		# The sidebar keeps its place against the frame in both layouts; only the albums need the side room.
+		left = 0 if framed else side
+		self.outer_layout.setContentsMargins(left, top, side, bottom)
+		# The albums reach up to the frame, so they show above the header panel floating over them.
+		below_title = self.window_frame.title_bar_height() - FRAME_BAND - top if beside_logo else 0
+		self.header_top_gap = side if beside_logo else 0
+		library_gap = side - PANE_GAP if framed else LIBRARY_GAP
+		compact_gap = side if framed else 0
+		self.library_layout.setContentsMargins(compact_gap if self.compact_mode else library_gap, below_title, 0, 0)
+		if framed:
+			# Below the title bar the logo is as far under the window buttons as it is under the frame's top beside them.
+			self.sidebar_layout.setContentsMargins(0, 0 if beside_logo else FRAME_BAND - TITLE_PANEL_PADDING, 0, side)
+		if self.window_frame is not None:
+			self.window_frame.merge_widget(self.brand if beside_logo else None)
+			self.window_frame.merge_side(self.browser_splitter)
+			# The logo is drawn flat on the frame in every layout, only beside the title bar does it move the window.
+			self.brand.setProperty('onWindowFrame', True)
+			self.brand.updateGeometry()
+			self.brand.update()
+			self.window_frame.title_bar.title.setVisible(False)
+		self.fit_browser_to_logo()
+		self.place_settings_button()
+		self.place_album_scroll_bar()
+		self.place_album_header()
+		self.align_header_to_window_buttons()
+
+	def fit_browser_to_logo(self):
+		"""On the frame, the folder list starts as far below the lettering as the lettering is below the top."""
+		if self.window_frame is None:
+			return
+		brand = self.brand
+		lettering_top, lettering_bottom, shadow_bottom = brand.lettering_span()
+		brand_top = brand.mapTo(self, QPoint()).y()
+		top_edge = 0 if not self.compact_mode else self.window_frame.title_bar_height() - TITLE_PANEL_PADDING
+		gap = brand_top + lettering_top - top_edge
+		brand_height = ceil(shadow_bottom)
+		brand.frame_gap = brand_height - ceil(brand.background_rect().height())
+		brand.updateGeometry()
+		tree = self.tree
+		tree_offset = tree.mapTo(self, QPoint()).y() - (brand_top + brand.height())
+		padding = round(lettering_bottom + gap - brand_height - tree_offset)
+		# The search button's face rises out of the list by the thickness, and needs that much room above it.
+		tree.set_top_padding(max(ceil(ui_depth()), padding))
+
 	def update_responsive_layout(self, animate=True):
 		frame = self.frameGeometry()
-		compact = frame.width() * 3 <= frame.height() * 2
+		compact = frame.width() < NARROW_WINDOW_WIDTH
 		if compact != self.compact_mode:
 			self.compact_mode = compact
 			self.now_playing.set_resizable(compact or self.is_android)
-			self.library_layout.setContentsMargins(0 if compact else 16, 0, 0, 0)
+			self.arrange_title_area()
 			self.place_album_header()
 			if compact and self.viewed_album is not None:
 				self.workspace.set_page('library', animate=False)
@@ -2838,8 +3009,154 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 		self.transport.set_mix(self.workspace.mode_mix)
 		self.update_compact_navigation()
 
+	def place_album_scale_icon(self):
+		if self.window_frame is None:
+			return
+		bar = self.window_frame.title_bar
+		icon = self.album_scale_icon
+		if bar.wrapped:
+			if icon.parentWidget() is not bar:
+				icon.setParent(bar)
+				self.album_header.set_aside = [icon]
+			button = next(iter(bar.buttons.values()))
+			face_middle = button.y() + button.face_rect()[0].center().y()
+			slider_left = self.album_size.mapTo(bar, QPoint()).x() + CONTROL_HEADROOM
+			icon.move(slider_left, round(face_middle - icon.height() / 2))
+			icon.setVisible(self.album_header.isVisible())
+		elif icon.parentWidget() is bar:
+			self.album_header.set_aside = []
+			self.album_scale_layout.insertWidget(0, icon)
+			icon.show()
+
+	def align_header_to_window_buttons(self):
+		if self.window_frame is None or self.album_header.parentWidget() is not self.window_frame.title_bar:
+			return
+		face = control_face(button_paint_rect(self.sort_albums), widget=self.sort_albums)
+		self.window_frame.align_title_content(self.sort_albums.mapTo(self.album_header, face.topLeft().toPoint()).y())
+
+	def place_settings_button(self):
+		if self.is_android or not hasattr(self, 'settings_button'):
+			return
+		search = self.tree.search_bar
+		button = self.settings_button
+		# Under the title bar the sidebar can't reach the frame's corner, so the button sits on the window there.
+		on_title_bar = self.compact_mode and self.window_frame is not None
+		home = self if on_title_bar else self.settings_home
+		if button.parentWidget() is not home:
+			button.setParent(home)
+		button.setVisible(not on_title_bar or self.workspace.page == 'browser')
+		button.setFixedSize(search.collapsed_width(), search.preferred_height())
+		icon = search_icon_size(search.face_height())
+		button.setIconSize(QSize(icon, icon))
+		# In line with the search button below it, and centered on the logo beside it.
+		face_center = (BUTTON_SHADOW + CONTROL_HEADROOM + button_paint_rect(button).bottom()) / 2
+		if self.compact_mode and self.window_frame is not None:
+			# In the frame's top left corner, where it sits beside the logo in the wide layout.
+			logo_center = button.parentWidget().mapFrom(self, QPoint(0, round(FRAME_BAND + self.brand.background_rect().center().y()))).y()
+		else:
+			logo_center = self.brand.mapTo(button.parentWidget(), self.brand.background_rect().center().toPoint()).y()
+		button.move(button.parentWidget().mapFrom(self, search.mapTo(self, QPoint())).x(), round(logo_center - face_center))
+		button.raise_()
+		self.center_logo_on_browser()
+
+	def center_logo_on_browser(self):
+		brand = self.brand
+		list_area = self.tree.viewport()
+		center = brand.mapFrom(self, list_area.mapTo(self, QPoint(list_area.width() // 2, 0))).x()
+		button = self.settings_button
+		if button.isVisible():
+			button_right = brand.mapFrom(self, button.mapTo(self, QPoint(button_paint_rect(button).right(), 0))).x()
+			center = max(center, ceil(button_right + brand.lettering_bounds().width() / 2))
+		if brand.lettering_center != center:
+			brand.lettering_center = center
+			brand.update()
+
+	def sync_album_scroll_bar(self, *args):
+		bar = getattr(self, 'album_scroll_bar', None)
+		if bar is None:
+			return
+		inner = self.grid.verticalScrollBar()
+		with QSignalBlocker(bar):
+			bar.setRange(inner.minimum(), inner.maximum())
+			bar.setPageStep(inner.pageStep())
+			bar.setSingleStep(inner.singleStep())
+			bar.setValue(inner.value())
+		bar.setVisible(self.grid.isVisible() and inner.maximum() > inner.minimum())
+		self.place_album_scroll_bar()
+
+	def place_album_scroll_bar(self):
+		"""The album scrollbar rests on the frame's right band, as wide as the file browser's strip and centered in it."""
+		bar = getattr(self, 'album_scroll_bar', None)
+		if bar is None or not self.isAncestorOf(self.grid):
+			return
+		# The file browser's strip in landscape, from the window edge to its folder list. Measured inside the sidebar,
+		# since it slides away in portrait, and without portrait's wider outer margin, so both layouts match.
+		sidebar = self.brand.parentWidget()
+		strip = self.contentsMargins().left() + self.tree.mapTo(sidebar, QPoint(round(self.tree.well_rect().left()), 0)).x()
+		self.window_frame.merge_right(bar, strip)
+		# Measured from where the album side rests, since it slides in portrait.
+		resting_gap = self.contentsMargins().right() + self.outer_layout.contentsMargins().right()
+		grid_gap = self.library_area.width() - self.grid.mapTo(self.library_area, QPoint(self.grid.width(), 0)).x()
+		# The albums end at the opening's edge, so none slide under the band.
+		self.grid.setViewportMargins(0, 0, max(0, strip - resting_gap - grid_gap), 0)
+		option = QStyleOptionSlider()
+		bar.initStyleOption(option)
+		groove = bar.style().subControlRect(QStyle.CC_ScrollBar, option, QStyle.SC_ScrollBarGroove, bar)
+		# It moves with the album side and starts below the floating header panel.
+		library_right = self.library_area.mapTo(self, QPoint(self.library_area.width(), 0)).x()
+		left = library_right + resting_gap - round(strip / 2 + groove.center().x())
+		viewport = self.grid.viewport()
+		top = viewport.mapTo(self, QPoint(0, self.grid.top_inset)).y()
+		bottom = viewport.mapTo(self, QPoint(0, viewport.height())).y()
+		bar.setGeometry(left, top, bar.sizeHint().width(), max(1, bottom - top))
+		bar.raise_()
+		self.window_frame.raise_grips()
+
+	def shrink_album_side_room(self, album_margins, frame_room):
+		"""Below a width, the room beside an opened album shrinks as fast as the window narrows, down to a sliver.
+		The album's own side room goes first, then the page's margin."""
+		presentation = self.album_presentation
+		front = presentation.front
+		body = front.body_rect()
+		face_inset = max(0, floor(min(body.left(), front.width() - body.right())))
+		full_room = frame_room + ALBUM_PAGE_SIDE + PORTRAIT_SIDE_ROOM + face_inset
+		squeeze = max(0, ALBUM_ROOM_SHRINK_WIDTH - self.width())
+		room = max(MIN_ALBUM_SIDE_ROOM, full_room - squeeze)
+		# What the page and the album give up; past both, the case reaches over its own margins.
+		adjustable = room - frame_room - face_inset
+		page_room = max(0, min(ALBUM_PAGE_SIDE, adjustable))
+		# The case can use its own margins, but never so much that it is cut by the page's edge.
+		presentation_room = max(-face_inset, min(PORTRAIT_SIDE_ROOM, adjustable - page_room))
+		album_margins.setLeft(page_room)
+		if presentation.side_room != presentation_room:
+			presentation.side_room = presentation_room
+			presentation.arrange_later()
+
 	def place_album_header(self):
+		if not hasattr(self, 'album_page'):
+			return
 		if not self.is_android:
+			panel = self.header_panel
+			covered = self.header_top_gap
+			if panel is not None:
+				# Without the app's own frame, the header floats over the albums on a raised panel.
+				margins = self.library_layout.contentsMargins()
+				height = panel.sizeHint().height()
+				panel.setGeometry(margins.left(), margins.top(), max(0, self.library_area.width() - margins.left()), height)
+				panel.raise_()
+				covered += height
+			self.grid.set_top_inset(covered)
+			album_margins = self.album_page.layout().contentsMargins()
+			album_margins.setTop(covered)
+			if self.window_frame is not None:
+				# An opened album keeps the same room to the opening's edges on both sides, clear of the scrollbar.
+				opening_left, opening_right = self.window_frame.backdrop.opening_sides()
+				page_left = self.album_page.mapTo(self, QPoint()).x()
+				page_right = page_left + self.album_page.width()
+				self.shrink_album_side_room(album_margins, page_left - opening_left)
+				left_room = page_left + album_margins.left() - opening_left
+				album_margins.setRight(max(0, page_right - opening_right + left_room))
+			self.album_page.layout().setContentsMargins(album_margins)
 			return
 		height = self.album_header.minimumHeight()
 		left = self.library_layout.contentsMargins().left()
@@ -2911,8 +3228,15 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 
 	def update_compact_navigation(self):
 		library = self.compact_mode and self.workspace.page == 'library'
-		from scale_ghost import hide_with_shrink, show_with_grow
-		(show_with_grow if library and not self.is_android else hide_with_shrink)(self.back_button)
+		from thickness_growth import show_with_grow
+		self.place_settings_button()
+		if library and not self.is_android:
+			show_with_grow(self.back_button)
+		else:
+			self.back_button.hide()
+		if not self.is_android:
+			header = self.header_panel or self.album_header
+			header.setVisible(not self.compact_mode or self.workspace.page == 'library')
 		self.update_album_shortcut()
 		self.transport.arrange()
 		searching = self.search_open()
@@ -2963,8 +3287,10 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 
 	def eventFilter(self, watched, event):
 		kind = event.type()
-		if kind == QEvent.Resize and watched is self.library_area:
-			self.place_album_header()
+		if kind in GEOMETRY_EVENTS:
+			self.follow_geometry(watched, kind)
+		elif kind not in BROWSING_EVENTS:
+			return super().eventFilter(watched, event)
 		if (kind == QEvent.KeyPress and isinstance(watched, QWidget) and watched.window() is self
 				and not isinstance(watched, QLineEdit)):
 			key = event.key()
@@ -2978,6 +3304,24 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 		if kind in (QEvent.Wheel, QEvent.MouseButtonPress, QEvent.KeyPress):
 			self.cancel_browsing_restore()
 		return super().eventFilter(watched, event)
+
+	def follow_geometry(self, watched, kind):
+		resized_or_moved = kind in (QEvent.Move, QEvent.Resize)
+		if watched is getattr(self, 'album_header', None):
+			self.place_album_scale_icon()
+		if kind == QEvent.Resize and watched in (self.library_area, getattr(self, 'album_page', None)):
+			self.place_album_header()
+		if not resized_or_moved and watched is getattr(self, 'album_scroll_bar', None):
+			self.place_album_header()
+		if watched is getattr(self, 'grid', None):
+			self.sync_album_scroll_bar()
+		if kind == QEvent.Move and watched is self.library_area:
+			self.place_album_scroll_bar()
+			self.place_album_header()
+		if resized_or_moved and watched in (self.tree.search_bar, self.tree, self.browser_splitter, self.brand):
+			self.fit_browser_to_logo()
+			self.place_settings_button()
+			self.place_album_scroll_bar()
 
 	def update_button_sizes(self):
 		scale = button_scale()
@@ -2997,12 +3341,20 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 			if button is self.next:
 				skip_face = face
 		self.seek.set_groove_height(skip_face)
-		for button, width in ((self.save_theme_button, 64), (self.settings_button, 44)):
-			button.setFixedWidth(round(width * scale) + 2 * CONTROL_HEADROOM)
-		self.album_scale_control.setMinimumWidth(self.album_scale_control.minimumSizeHint().width())
-		self.sort_albums.setFixedHeight(self.sort_albums.sizeHint().height())
+		if self.is_android:
+			self.settings_button.setFixedWidth(round(ANDROID_SETTINGS_BUTTON_WIDTH * scale) + 2 * CONTROL_HEADROOM)
+		self.fit_browser_to_logo()
+		self.place_settings_button()
+		self.place_album_scroll_bar()
+		if self.is_android:
+			self.sort_albums.setFixedHeight(self.sort_albums.sizeHint().height())
+		else:
+			# The header's raised buttons get the same face height as the skip buttons.
+			header_height = skip_face + 2 * BUTTON_SHADOW + CONTROL_HEADROOM
+			self.sort_albums.setFixedHeight(header_height)
 		self.album_header.refresh()
 		self.place_album_header()
+		self.align_header_to_window_buttons()
 		self.transport.arrange()
 		self.album_presentation.arrange()
 
@@ -3908,7 +4260,7 @@ QTreeView#fileBrowser {{ outline: none; background: {panel}; }}
 
 	def update_album_header_controls(self):
 		enabled = self.viewed_album is None
-		controls = [self.album_scale_control, self.sort_albums, self.save_theme_button, self.tidy_button]
+		controls = [self.album_scale_control, self.sort_albums, self.tidy_button]
 		if self.is_android:
 			controls.append(self.settings_button)
 		for control in controls:

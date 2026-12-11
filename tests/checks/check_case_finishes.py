@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPixmap, QTransform
 from PySide6.QtWidgets import QApplication
 from case_finish import finish_for_album, paint_case_finish, reflection_gradient, sleeve_rect
 from main import cd_case_pixmap, load_app_font
-from themes import ChunkyBrand
+from themes import NUMERIC_DEFAULTS, ChunkyBrand
 from case_geometry import CASE_WIDTH, CASE_HEIGHT
 from pathlib import Path
 from main import NowPlayingCover
@@ -96,6 +96,7 @@ font.setPixelSize(30)
 brand.setFont(font)
 brand.resize(480, 140)
 brand.setStyleSheet('background: #101010;')
+bases = []
 for thickness in (0, 100, 200, 300):
 	app.setProperty('uiThickness', thickness)
 	image = brand.grab().toImage()
@@ -108,8 +109,12 @@ for thickness in (0, 100, 200, 300):
 			elif color == '#332211':
 				backdrop.append(y)
 	assert ink and backdrop
-	assert abs((min(ink) + max(ink)) / 2 - (min(backdrop) + max(backdrop)) / 2) <= 1
+	# The lettering's base stays put at every thickness; at the default it is centered on the panel.
+	bases.append(max(ink))
+	if thickness == NUMERIC_DEFAULTS['ui_thickness']:
+		assert abs((min(ink) + max(ink)) / 2 - (min(backdrop) + max(backdrop)) / 2) <= 1
 	assert min(ink) >= min(backdrop) and max(ink) <= max(backdrop)
+assert max(bases) - min(bases) <= 1, bases
 brand.close()
 
 # A contact sheet using identical sleeves makes the gentle variations visible.

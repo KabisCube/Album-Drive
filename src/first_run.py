@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 from themes import CONTROL_HEADROOM, ChunkyCheckBox, ThemedButton, paint_control, shadow_color, NUMERIC_DEFAULTS
 from button_sounds import play_button_sound, prepare_button_sounds
 from responsive import ScreenFit, wrap_freely, wrappable_path
+from window_frame import use_app_frame
 
 
 def needs_first_run(settings):
@@ -208,6 +209,7 @@ class StepPage(QWidget):
 class FirstRunDialog(QDialog):
 	def __init__(self, settings, parent=None):
 		super().__init__(parent)
+		use_app_frame(self)
 		self.settings = settings
 		self.setWindowTitle('First time setup — Album Drive')
 		self.setModal(True)

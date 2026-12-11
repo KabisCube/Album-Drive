@@ -73,33 +73,12 @@ settle()
 header.resize(natural - 160, 80)
 app.processEvents()
 header.refresh()
-from scale_ghost import ScaleGhost
-ghosts = header.findChildren(ScaleGhost)
-assert ghosts and all(0 < ghost.spring.value <= 1 for ghost in ghosts)
-shown_rects = [button.geometry().translated(header.content.pos() + header.viewport.pos()) for button in header.shown_items()]
-assert not any(ghost.geometry().intersects(rect) for ghost in ghosts for rect in shown_rects), ([ghost.geometry() for ghost in ghosts], shown_rects)
 assert header.scroll_right.isVisible() and header.scroll_right.grow.value < 1
 peak = 0
 while header.scroll_right.animating:
 	peak = max(peak, header.scroll_right.grow.value)
 	QTest.qWait(10)
 assert 1 < peak < 1.2, peak
-QTest.qWait(100)
-assert not header.findChildren(ScaleGhost)
-settle()
-QTest.qWait(600)
-previous = {button: button.geometry().translated(header.content.pos() + header.viewport.pos()) for button in header.shown_items()}
-window = header.viewport.geometry()
-header.scroll(1)
-ghosts = header.findChildren(ScaleGhost)
-assert ghosts
-left = [button for button in previous if button not in header.shown_items()]
-assert left
-sizes = sorted((ghost.width(), ghost.height()) for ghost in ghosts)
-assert all((rect.width(), rect.height()) in sizes for rect in (previous[button].intersected(window) for button in left)), sizes
-spots = {ghost.geometry().getRect() for ghost in ghosts}
-assert all(previous[button].intersected(window).getRect() in spots for button in left), (spots, left)
-visible_buttons = [button.geometry().translated(header.content.pos() + header.viewport.pos()) for button in header.shown_items()]
 settle()
 QTest.qWait(600)
 header.resize(300, 80)

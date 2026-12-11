@@ -62,7 +62,7 @@ with TemporaryDirectory() as directory:
 	dialog.accept()
 	dialog = opened(settings, window)
 	assert dialog.tabs.tabText(dialog.tabs.currentIndex()) == 'Style'
-	assert positions(dialog) == expected
+	assert positions(dialog) == expected, (positions(dialog), expected)
 	dialog.tabs.setCurrentIndex(2)
 	QTest.qWait(20)
 	expected = positions(dialog)

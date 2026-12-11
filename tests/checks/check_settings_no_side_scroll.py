@@ -32,7 +32,7 @@ for master in (16, 25):
 	for width in range(560, 1100, 40):
 		dialog.resize(width, 640)
 		for index in range(dialog.tabs.count()):
-			dialog.tabs.setCurrentIndex(index)
+			dialog.open_tab(index)
 			QTest.qWait(30)
 			area = dialog.tabs.currentWidget()
 			assert not area.horizontalScrollBar().isVisible(), (master, width, dialog.tabs.tabText(index))
@@ -40,7 +40,7 @@ for master in (16, 25):
 		wrapped = next(iter(dialog.forms.values())).rowWrapPolicy() == QFormLayout.WrapAllRows
 		if wrapped and width >= 640:
 			stacked_widths.append((master, width))
-dialog.resize(1040, 680)
+dialog.resize(1340, 680)
 QTest.qWait(50)
 assert next(iter(dialog.forms.values())).rowWrapPolicy() == QFormLayout.DontWrapRows
 dialog.reject()

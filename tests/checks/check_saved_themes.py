@@ -19,6 +19,7 @@ from theme_settings import ThemeSettingsDialog, custom_color_settings, saved_col
 from themes import BUILDING_GRAY, COLOR_SETTINGS
 from test_library import make_wave
 from waiting import wait_until
+from window_surfaces import base_color, gap_color, paper_color
 
 
 def finish_colors(window):
@@ -86,8 +87,7 @@ with tempfile.TemporaryDirectory() as directory:
 	assert app.property('customColorTheme')
 	for _, _, key, prop, _ in COLOR_SETTINGS:
 		assert app.property(prop) == snapshot[key], prop
-	image = window.centralWidget().grab().toImage()
-	assert image.pixelColor(image.width() - 2, 2).name() == snapshot['theme_background_color']
+	assert gap_color(window) == base_color(snapshot['theme_background_color'])
 	window.apply_settings()
 	assert app.property('themeBackground') == snapshot['theme_background_color']
 
@@ -108,13 +108,12 @@ with tempfile.TemporaryDirectory() as directory:
 	finish_colors(window)
 	for _, _, key, prop, _ in COLOR_SETTINGS:
 		assert app.property(prop) == snapshot[key]
-	image = window.centralWidget().grab().toImage()
-	assert image.pixelColor(image.width() - 2, 2).name() == snapshot['theme_background_color']
+	assert gap_color(window) == base_color(snapshot['theme_background_color'])
 	window.play_index(0, autoplay=False)
 	assert window.theme_fade is None
 	assert app.property('themeBackground') == snapshot['theme_background_color']
 	window.show_album(gold)
-	assert window.album_table.property('paperBackgroundColor') == window.album_paper_colors(gold.artwork)['paperBackgroundColor']
+	assert window.album_table.property('paperBackgroundColor') == paper_color(window.album_paper_colors(gold.artwork))
 	window.show_albums()
 	manual.saved_theme_choice.setCurrentIndex(manual.saved_theme_choice.findData(preset_id))
 	manual.apply()

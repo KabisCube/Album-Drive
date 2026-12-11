@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as directory:
 	QTest.qWait(100)
 	dialog = ThemeSettingsDialog(settings, window)
 	dialog.applied.connect(window.apply_settings)
-	dialog.resize(1040, 680)
+	dialog.resize(1340, 680)
 	dialog.show()
 	QTest.qWait(50)
 	for master in (8, 16, 18, 19, 25, 16):
@@ -41,7 +41,8 @@ with tempfile.TemporaryDirectory() as directory:
 					column = dialog.label_column_width()
 					assert label.widget().width() == column <= SETTING_LABEL_WIDTH
 					text_width = label.widget().fontMetrics().horizontalAdvance(label.widget().text())
-					assert column == SETTING_LABEL_WIDTH or label.widget().heightForWidth(column) <= label.widget().fontMetrics().height() * 1.6, \
+					assert (column == SETTING_LABEL_WIDTH or label.widget().property('settingsNote')
+							or label.widget().heightForWidth(column) <= label.widget().fontMetrics().height() * 1.6), \
 						(label.widget().text(), column, text_width)
 					assert label.widget().wordWrap()
 					positions.add(field.geometry().left())

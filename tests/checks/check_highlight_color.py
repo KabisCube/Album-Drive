@@ -38,8 +38,7 @@ with TemporaryDirectory() as directory:
 		dialog = ThemeSettingsDialog(settings, window)
 		dialog.show()
 		app.processEvents()
-		# OK grows in when the dialog opens and stays hidden behind an opacity veil until it settles.
-		wait_until(lambda: dialog.action_buttons[-1].graphicsEffect() is None)
+		wait_until(lambda: dialog.action_buttons[-1].property('thicknessGrowth') is None)
 		highlight = app.property('themeHighlight')
 		assert highlight != app.property('themeAccent')
 		assert app.property('brandTextColor') == highlight
@@ -49,7 +48,7 @@ with TemporaryDirectory() as directory:
 		window.play.setEnabled(True)
 		assert face_color(window.play) == highlight, (theme, 'play', face_color(window.play), highlight)
 		assert face_color(dialog.action_buttons[-1]) == highlight, (theme, 'OK', face_color(dialog.action_buttons[-1]), highlight)
-		assert face_color(dialog.action_buttons[1]) != highlight
+		assert face_color(dialog.action_buttons[0]) != highlight
 		assert color_contrast(QColor(highlight), button_text_color(highlight, highlighted=True)) >= 1.25
 		image = window.grab()
 		if theme == 'chunky':

@@ -36,6 +36,7 @@ with tempfile.TemporaryDirectory() as directory:
 	wait_until(lambda: not window.scanners)
 	window.edit_theme_settings()
 	dialog = window.settings_dialog
+	dialog.resize(1340, 700)
 	QTest.qWait(50)
 	opening_text_size = button_text_sizing().pixel_size
 	assert not hasattr(dialog, 'apply_button')

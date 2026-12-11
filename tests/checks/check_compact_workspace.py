@@ -11,7 +11,7 @@ from waiting import wait_until
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from adaptive_workspace import TRANSPORT_TRIM_BOTTOM, TRANSPORT_TRIM_TOP
-from main import PlayerWindow
+from main import PlayerWindow, NARROW_WINDOW_WIDTH
 from test_library import make_wave
 
 
@@ -59,10 +59,10 @@ with TemporaryDirectory() as directory:
 		frame = window.frameGeometry()
 		extra_width = frame.width() - window.width()
 		extra_height = frame.height() - window.height()
-		window.resize(641 - extra_width, 960 - extra_height)
+		window.resize(NARROW_WINDOW_WIDTH - extra_width, 960 - extra_height)
 		settle(window)
 		assert not window.compact_mode
-		window.resize(640 - extra_width, 960 - extra_height)
+		window.resize(NARROW_WINDOW_WIDTH - 1 - extra_width, 960 - extra_height)
 		app.processEvents()
 		animation = window.workspace.mode_animation
 		assert window.compact_mode
@@ -73,12 +73,12 @@ with TemporaryDirectory() as directory:
 		assert 0 < window.workspace.mode_mix < 1
 		assert window.workspace.panes[0].geometry() != start
 		mixture = window.workspace.mode_mix
-		window.resize(641 - extra_width, 960 - extra_height)
+		window.resize(NARROW_WINDOW_WIDTH - extra_width, 960 - extra_height)
 		app.processEvents()
 		animation.pause()
 		animation.setCurrentTime(0)
 		assert window.workspace.mode_mix == mixture
-		window.resize(640 - extra_width, 960 - extra_height)
+		window.resize(NARROW_WINDOW_WIDTH - 1 - extra_width, 960 - extra_height)
 		app.processEvents()
 		settle(window)
 		assert window.workspace.page == 'browser'
@@ -186,4 +186,4 @@ with TemporaryDirectory() as directory:
 			scanner.requestInterruption()
 			scanner.wait()
 		app.processEvents()
-print('PASS: 2:3 breakpoint, animated panes, resizable browser, navigation, Android Back, narrow transport and playback preservation')
+print('PASS: narrow width breakpoint, animated panes, resizable browser, navigation, Android Back, narrow transport and playback preservation')

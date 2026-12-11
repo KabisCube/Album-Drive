@@ -110,7 +110,10 @@ class ThemeTransition(QObject):
 		palette.setColor(QPalette.Disabled, QPalette.Text, QColor(app.property('disabledTextColor')))
 		palette.setColor(QPalette.Disabled, QPalette.ButtonText, QColor(app.property('disabledTextColor')))
 		palette.setColor(QPalette.Disabled, QPalette.WindowText, disabled_text_color(text))
-		self.window.setPalette(palette)
+		# The window shows its darker base around the panels; its widgets get their own palettes below.
+		base = QPalette(palette)
+		base.setColor(QPalette.Window, background.darker(PANEL_SHADE))
+		self.window.setPalette(base)
 		media = getattr(self.window, 'android_media', None)
 		if media is not None:
 			media.set_system_bars(background.name())
@@ -121,8 +124,8 @@ class ThemeTransition(QObject):
 				continue
 			special = QPalette(palette)
 			if widget is self.window.tree or self.window.tree.isAncestorOf(widget):
-				special.setColor(QPalette.Base, background.darker(PANEL_SHADE))
-				special.setColor(QPalette.Window, background.darker(PANEL_SHADE))
+				special.setColor(QPalette.Base, background)
+				special.setColor(QPalette.Window, background)
 			elif isinstance(widget, QLabel) and widget.objectName() in ('heading', 'muted', 'nowPlayingTitle'):
 				prop = 'headingTextColor' if widget.objectName() == 'heading' else 'secondaryTextColor'
 				special.setColor(QPalette.WindowText, QColor(app.property(prop)))
@@ -150,6 +153,10 @@ class ThemeTransition(QObject):
 		if event.type() == QEvent.Paint and widget in self.surfaces:
 			painter = QPainter(widget)
 			if widget is self.window.tree:
+				# On the app's frame, the frame itself is the browser's panel, and the browser reaches over its shadow.
+				if self.window.browser_splitter.property('onWindowFrame'):
+					painter.end()
+					return False
 				painter.setRenderHint(QPainter.Antialiasing)
 				painter.setPen(Qt.NoPen)
 				painter.setBrush(widget.palette().window())

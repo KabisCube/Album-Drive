@@ -41,8 +41,7 @@ with TemporaryDirectory() as directory:
 		wait_until(lambda: len(window.albums) == 2 and not window.scanners)
 		assert not hasattr(window, 'refresh_button')
 		album = window.albums[0]
-		header_controls = (window.album_size, window.sort_albums, window.save_theme_button,
-						window.tidy_button)
+		header_controls = (window.album_size, window.sort_albums, window.tidy_button)
 		option = QStyleOptionSlider()
 		window.album_size.initStyleOption(option)
 		handle = window.album_size.style().subControlRect(QStyle.CC_Slider, option, QStyle.SC_SliderHandle, window.album_size)

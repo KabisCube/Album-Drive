@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QLayout, QLineEdit,
 							QSizePolicy, QVBoxLayout)
 from responsive import SHORT_HEIGHT, ScreenFit, running_on_android, wrap_freely
 from themes import ThemedButton
+from window_frame import use_app_frame
 
 
 class MusicFolderDialog(QDialog):
@@ -15,6 +16,7 @@ class MusicFolderDialog(QDialog):
 
 	def __init__(self, parent, title, directory, file_suffixes=()):
 		super().__init__(parent)
+		use_app_frame(self)
 		self.file_suffixes = {suffix.lower() for suffix in file_suffixes}
 		self.selected_file = None
 		self.setWindowTitle(title)
