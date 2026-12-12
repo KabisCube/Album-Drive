@@ -1,0 +1,2 @@
+# Extra build folders next to build/ (the repository's .gitignore only covers build/)
+build-*/
