@@ -406,8 +406,14 @@ void mergeId3v1(const OpenFile &opened, TagLib::ID3v2::Tag *tag)
 OpenFile openFile(const QString &path, bool forWriting)
 {
 	OpenFile opened;
-	const QByteArray fileName = QFile::encodeName(path);
-	opened.stream = std::make_unique<TagLib::FileStream>(fileName.constData(), !forWriting);
+	// Windows file names are UTF-16; an 8-bit name goes through the ANSI code page and loses other scripts.
+#ifdef Q_OS_WIN
+	const TagLib::FileName fileName(reinterpret_cast<const wchar_t *>(path.utf16()));
+#else
+	const QByteArray encodedName = QFile::encodeName(path);
+	const TagLib::FileName fileName(encodedName.constData());
+#endif
+	opened.stream = std::make_unique<TagLib::FileStream>(fileName, !forWriting);
 	if (!opened.stream->isOpen()) {
 		opened.reference = std::make_unique<TagLib::FileRef>();
 		return opened;

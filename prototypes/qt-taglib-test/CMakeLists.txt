@@ -6,10 +6,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Qt Core for JSON and text, Qt Gui for decoding cover images (the size and the "is it readable" check).
 find_package(Qt6 REQUIRED COMPONENTS Core Gui)
-if(ANDROID)
-	# The static TagLib built for Android links ZLIB::ZLIB but its CMake config does not look zlib up itself.
-	find_package(ZLIB REQUIRED)
-endif()
+# A static TagLib (Android, Windows) links ZLIB::ZLIB but its CMake config does not look zlib up itself.
+find_package(ZLIB)
 find_package(TagLib 2 REQUIRED)
 
 qt_add_executable(tag_tool

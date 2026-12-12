@@ -16,7 +16,10 @@ cmake -S "$test_folder" -B "$build_folder" -G Ninja -DCMAKE_BUILD_TYPE=Release >
 cmake --build "$build_folder" >/dev/null || { echo "FAIL  build"; exit 1; }
 
 # Wayland compositors apply their own fractional scale; XWayland with scaling off gives a 1:1 frame
-# that lines up with the reference picture pixel for pixel.
-QT_QPA_PLATFORM=xcb QT_ENABLE_HIGHDPI_SCALING=0 "$build_folder/case_test" "$output_folder" "$output_folder" \
+# that lines up with the reference picture pixel for pixel. Windows needs only the scaling off.
+if [ "$(uname -s)" = Linux ]; then
+	export QT_QPA_PLATFORM=xcb
+fi
+QT_ENABLE_HIGHDPI_SCALING=0 "$build_folder/case_test" "$output_folder" "$output_folder" \
 	|| { echo "FAIL  Qt Quick render"; exit 1; }
 "$test_folder/compare_modes.sh" "$output_folder" "$python"

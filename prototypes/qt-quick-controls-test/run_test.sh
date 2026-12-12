@@ -22,7 +22,11 @@ run_scene() {
 	mkdir -p "$folder"
 	"$python" "$test_folder/reference/make_reference.py" "$folder" "$@" >/dev/null || { echo "FAIL  reference picture"; return 1; }
 	# Wayland compositors apply their own fractional scale; XWayland with scaling off gives a 1:1 frame.
-	QT_QPA_PLATFORM=xcb QT_ENABLE_HIGHDPI_SCALING=0 "$build_folder/controls_test" "$folder" "$folder" \
+	# Windows needs only the scaling off.
+	if [ "$(uname -s)" = Linux ]; then
+		export QT_QPA_PLATFORM=xcb
+	fi
+	QT_ENABLE_HIGHDPI_SCALING=0 "$build_folder/controls_test" "$folder" "$folder" \
 		|| { echo "FAIL  Qt Quick render"; return 1; }
 	for frame in "$folder"/quick-*.png; do
 		local mode
