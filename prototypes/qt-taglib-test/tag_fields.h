@@ -31,8 +31,10 @@ TagReport readTags(const QString &path);
 
 // metadata.write_metadata for one file: sets every given field like set_field (an empty value deletes it),
 // then, when artwork is given, replaces the front cover like replace_artwork (empty bytes remove covers).
+// dropped, when given, receives what the save left out (see PropertyReport::droppedOnSave).
 // Returns an empty string on success, otherwise the reason.
-QString writeTags(const QString &path, const QMap<QString, QString> &fields, const QByteArray *artwork);
+QString writeTags(const QString &path, const QMap<QString, QString> &fields, const QByteArray *artwork,
+	QStringList *dropped = nullptr);
 
 // The "All tags" tab, as the rewrite would do it: TagLib's generic PropertyMap (NAME -> values) of the tag the app
 // reads for the file's family (ID3v2 for MP3, WAV and AIFF; the Xiph comment; MP4; ASF), never the file-level union,
@@ -41,11 +43,13 @@ struct PropertyReport {
 	bool opened = false;
 	QMap<QString, QStringList> properties;
 	QStringList unsupported;
+	// What a save would leave out of the file, as "ID: value", so the user can be told exactly what is lost.
+	QStringList droppedOnSave;
 };
 PropertyReport readProperties(const QString &path);
 
 // Applies the editor's changes on top of the current map: a key with values replaces that key, a key with an empty
 // list removes it, keys not named are passed back unchanged. Then removes the named unsupported items and saves.
-// rejected receives what setProperties could not store. Returns an empty string on success, otherwise the reason.
+// rejected receives what setProperties could not store, dropped what the save left out. Returns an empty string on success, otherwise the reason.
 QString writeProperties(const QString &path, const QMap<QString, QStringList> &changes, const QStringList &removeUnsupported,
-	QStringList *rejected);
+	QStringList *rejected, QStringList *dropped);

@@ -5,7 +5,7 @@
 //   tag_tool write <file> <request.json>  write like the editor: {"fields": {id: text}, "artwork": null | "" | "<image path>"}
 //   tag_tool scan <folder> [rounds]       read every music file below the folder like a library scan, and time it;
 //                                         with rounds, read them all that many times (timing without copying files)
-//   tag_tool props <file>                 print the "All tags" view: TagLib properties of the app's tag, and unsupported items
+//   tag_tool props <file>                 print the "All tags" view: TagLib properties of the app's tag, and unsupported items, and what a save would drop
 //   tag_tool setprops <file> <request.json>  save it: {"set": {name: [values]}, "remove_unsupported": [name]}
 //   tag_tool check <inputs> <work folder>  the batch run identically on the desktop and the phone (see checkCommand)
 // On Android options come from the launching intent's "testOptions" extra (adb shell am start ... --es testOptions "...").
@@ -94,8 +94,9 @@ int writeCommand(const QString &path, const QString &requestPath)
 		}
 		artwork = image.readAll();
 	}
-	const QString error = writeTags(path, fields, changeArtwork ? &artwork : nullptr);
-	printJson({{QStringLiteral("error"), error}});
+	QStringList dropped;
+	const QString error = writeTags(path, fields, changeArtwork ? &artwork : nullptr, &dropped);
+	printJson({{QStringLiteral("error"), error}, {QStringLiteral("dropped"), QJsonArray::fromStringList(dropped)}});
 	return error.isEmpty() ? 0 : 1;
 }
 
@@ -107,7 +108,8 @@ int propsCommand(const QString &path)
 	for (auto property = report.properties.cbegin(); property != report.properties.cend(); ++property)
 		properties.insert(property.key(), QJsonArray::fromStringList(property.value()));
 	printJson({{QStringLiteral("opened"), report.opened}, {QStringLiteral("properties"), properties},
-		{QStringLiteral("unsupported"), QJsonArray::fromStringList(report.unsupported)}});
+		{QStringLiteral("unsupported"), QJsonArray::fromStringList(report.unsupported)},
+		{QStringLiteral("dropped_on_save"), QJsonArray::fromStringList(report.droppedOnSave)}});
 	return report.opened ? 0 : 1;
 }
 
@@ -133,8 +135,10 @@ int setPropsCommand(const QString &path, const QString &requestPath)
 	for (const QJsonValue &value : request.value(QStringLiteral("remove_unsupported")).toArray())
 		removeUnsupported.append(value.toString());
 	QStringList rejected;
-	const QString error = writeProperties(path, changes, removeUnsupported, &rejected);
-	printJson({{QStringLiteral("error"), error}, {QStringLiteral("rejected"), QJsonArray::fromStringList(rejected)}});
+	QStringList dropped;
+	const QString error = writeProperties(path, changes, removeUnsupported, &rejected, &dropped);
+	printJson({{QStringLiteral("error"), error}, {QStringLiteral("rejected"), QJsonArray::fromStringList(rejected)},
+		{QStringLiteral("dropped"), QJsonArray::fromStringList(dropped)}});
 	return error.isEmpty() ? 0 : 1;
 }
 

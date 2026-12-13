@@ -22,7 +22,9 @@
 #include <taglib/mp4file.h>
 #include <taglib/mpegfile.h>
 #include <taglib/opusfile.h>
+#include <taglib/privateframe.h>
 #include <taglib/textidentificationframe.h>
+#include <taglib/unknownframe.h>
 #include <taglib/unsynchronizedlyricsframe.h>
 #include <taglib/vorbisfile.h>
 #include <taglib/wavfile.h>
@@ -220,11 +222,94 @@ TagLib::StringList encodedStrings(const TagLib::ByteVector &bytes, unsigned char
 	return strings;
 }
 
+// An ID3v2.2 frame TagLib cannot convert to ID3v2.4 keeps its 3-letter ID, and any save discards it, since ID3v2.4 only
+// has 4-letter IDs. When its bytes are text (an encoding byte, then strings), it becomes a custom text field (TXXX)
+// named after the old ID, so its value survives. Returns null for frames whose bytes are not text.
+TagLib::ID3v2::Frame *customTextFrame(const TagLib::ByteVector &frameId, const TagLib::ByteVector &fields)
+{
+	constexpr unsigned char kLastTextEncoding = 3;
+	constexpr unsigned int kEncodingBytes = 1;
+	if (fields.isEmpty() || static_cast<unsigned char>(fields[0]) > kLastTextEncoding)
+		return nullptr;
+	TagLib::StringList values = encodedStrings(fields.mid(kEncodingBytes), static_cast<unsigned char>(fields[0]));
+	while (!values.isEmpty() && values.back().isEmpty())
+		values.erase(std::prev(values.end()));
+	auto *custom = new TagLib::ID3v2::UserTextIdentificationFrame(TagLib::String::UTF8);
+	custom->setDescription(TagLib::String(frameId, TagLib::String::Latin1));
+	custom->setText(values);
+	// TagLib's tag reader keeps only frames whose size is above zero, and a new frame gets its size when rendered.
+	custom->render();
+	return custom;
+}
+
+// ID3v2.2's private frame (PRV: an owner, a null, then data) has the same layout as ID3v2.4's PRIV, which TagLib
+// does not convert to. Returns null when the owner has no null after it.
+TagLib::ID3v2::Frame *privateFrame(const TagLib::ByteVector &fields)
+{
+	const int ownerEnd = fields.find('\0');
+	if (ownerEnd < 0)
+		return nullptr;
+	constexpr int kOwnerTerminatorBytes = 1;
+	auto *frame = new TagLib::ID3v2::PrivateFrame();
+	frame->setOwner(TagLib::String(fields.mid(0, ownerEnd), TagLib::String::Latin1));
+	frame->setData(fields.mid(ownerEnd + kOwnerTerminatorBytes));
+	frame->render();
+	return frame;
+}
+
+TagLib::String recordingDate(const TagLib::ID3v2::Tag *tag)
+{
+	const TagLib::ID3v2::FrameList &dates = tag->frameList("TDRC");
+	return dates.isEmpty() ? TagLib::String() : dates.front()->toString();
+}
+
 // mutagen (the old app) writes a multi-line comment as several null-separated strings in one COMM frame.
 // TagLib keeps only the first, and would write only that back on the next save. This factory lets TagLib
 // build the frame, then reads the frame's own bytes and puts every string into the text, one per line.
 class AppFrameFactory : public TagLib::ID3v2::FrameFactory {
+public:
+	// TagLib merges ID3v2.3's day (TDAT) and time (TIME) into the recording date (TDRC) when they are valid, and a
+	// save discards every frame it could not convert. Merged frames are removed here, and the other discarded text
+	// frames become custom fields. Discarded binary frames stay, and are reported as dropped (framesDroppedOnSave).
+	void rebuildAggregateFrames(TagLib::ID3v2::Tag *tag) const override
+	{
+		const TagLib::String dateBefore = recordingDate(tag);
+		FrameFactory::rebuildAggregateFrames(tag);
+		const TagLib::String dateAfter = recordingDate(tag);
+		const bool dayMerged = dateBefore.find("-") < 0 && dateAfter.find("-") >= 0;
+		const bool timeMerged = dateBefore.find("T") < 0 && dateAfter.find("T") >= 0;
+		const TagLib::ID3v2::FrameList &tagFrames = tag->frameList();
+		const std::vector<TagLib::ID3v2::Frame *> frames(tagFrames.begin(), tagFrames.end());
+		for (TagLib::ID3v2::Frame *frame : frames) {
+			const TagLib::ByteVector frameId = frame->header()->frameID();
+			if (!frame->header()->tagAlterPreservation() || !frameId.startsWith("T"))
+				continue;
+			if ((frameId == "TDAT" && dayMerged) || (frameId == "TIME" && timeMerged)) {
+				tag->removeFrame(frame);
+				continue;
+			}
+			const auto *unknown = dynamic_cast<const TagLib::ID3v2::UnknownFrame *>(frame);
+			TagLib::ID3v2::Frame *custom = unknown ? customTextFrame(frameId, unknown->data()) : nullptr;
+			if (!custom)
+				continue;
+			tag->removeFrame(frame);
+			tag->addFrame(custom);
+		}
+	}
+
 protected:
+	// ID3v2.2's day (TDA) and time (TIM) get their ID3v2.3 IDs, so TagLib merges them into the recording date the
+	// same way. They stay marked as discarded, like TagLib's own TDAT and TIME.
+	bool updateFrame(TagLib::ID3v2::Frame::Header *header) const override
+	{
+		constexpr unsigned int kId3v22 = 2;
+		if (header->version() == kId3v22 && (header->frameID() == "TDA" || header->frameID() == "TIM")) {
+			header->setFrameID(header->frameID() == "TDA" ? "TDAT" : "TIME");
+			return false;
+		}
+		return FrameFactory::updateFrame(header);
+	}
+
 	TagLib::ID3v2::Frame *createFrame(const TagLib::ByteVector &data, TagLib::ID3v2::Frame::Header *header,
 		const TagLib::ID3v2::Header *tagHeader) const override
 	{
@@ -238,6 +323,16 @@ protected:
 		// Compressed or encrypted frames keep TagLib's own reading.
 		if (!frameHeader || !frameFieldBytes(data, frameHeader, &fields))
 			return frame;
+		constexpr unsigned int kId3v22FrameIdBytes = 3;
+		if (frameHeader->frameID().size() == kId3v22FrameIdBytes) {
+			TagLib::ID3v2::Frame *converted = frameHeader->frameID() == "PRV" ? privateFrame(fields)
+				: customTextFrame(frameHeader->frameID(), fields);
+			if (converted) {
+				delete frame;
+				return converted;
+			}
+			return frame;
+		}
 		const auto encoding = static_cast<unsigned char>(fields[0]);
 		if (auto *comment = dynamic_cast<TagLib::ID3v2::CommentsFrame *>(frame)) {
 			constexpr unsigned int kEncodingAndLanguageBytes = 4;
@@ -1056,6 +1151,27 @@ void replaceArtwork(const OpenFile &opened, const CoverImage &cover)
 	}
 }
 
+// What an ID3v2.4 save leaves out, as "ID: value" (or the byte count when the frame has no text): frames still
+// having an ID3v2.2 ID, which ID3v2.4 cannot hold, and frames marked to be discarded when the tag changes (TagLib
+// marks the ones it cannot convert, such as EQUA and RVAD). Empty frames are left out too, but hold nothing.
+QStringList framesDroppedOnSave(const OpenFile &opened)
+{
+	QStringList dropped;
+	const TagLib::ID3v2::Tag *tag = opened.id3(false);
+	if (!tag)
+		return dropped;
+	constexpr unsigned int kId3v24FrameIdBytes = 4;
+	for (const TagLib::ID3v2::Frame *frame : tag->frameList()) {
+		const TagLib::ID3v2::Frame::Header *header = frame->header();
+		if (header->frameID().size() == kId3v24FrameIdBytes && !header->tagAlterPreservation())
+			continue;
+		const QString text = fromTag(frame->toString());
+		dropped.append(QStringLiteral("%1: %2").arg(QString::fromLatin1(header->frameID().data(), header->frameID().size()),
+			text.isEmpty() ? QStringLiteral("%1 bytes").arg(header->frameSize()) : text));
+	}
+	return dropped;
+}
+
 // Saves only the tags mutagen would write: ID3v2.4 for MP3, WAV and AIFF, without adding ID3v1 (TagLib's
 // plain MPEG save() copies the tag into ID3v1) and without touching a WAV's RIFF INFO chunk.
 bool saveFile(const OpenFile &opened)
@@ -1108,7 +1224,7 @@ TagReport readTags(const QString &path)
 	return report;
 }
 
-QString writeTags(const QString &path, const QMap<QString, QString> &fields, const QByteArray *artwork)
+QString writeTags(const QString &path, const QMap<QString, QString> &fields, const QByteArray *artwork, QStringList *dropped)
 {
 	const OpenFile opened = openFile(path, true);
 	if (!opened.reference->file())
@@ -1149,6 +1265,8 @@ QString writeTags(const QString &path, const QMap<QString, QString> &fields, con
 		}
 		replaceArtwork(opened, cover);
 	}
+	if (dropped)
+		*dropped = framesDroppedOnSave(opened);
 	return saveFile(opened) ? QString() : QStringLiteral("TagLib could not save the file");
 }
 
@@ -1287,6 +1405,7 @@ PropertyReport readProperties(const QString &path)
 	report.opened = tag != nullptr;
 	if (!tag)
 		return report;
+	report.droppedOnSave = framesDroppedOnSave(opened);
 	if (opened.asf)
 		return asfProperties(opened.asf->tag());
 	const TagLib::PropertyMap map = tag->properties();
@@ -1297,7 +1416,7 @@ PropertyReport readProperties(const QString &path)
 }
 
 QString writeProperties(const QString &path, const QMap<QString, QStringList> &changes, const QStringList &removeUnsupported,
-	QStringList *rejected)
+	QStringList *rejected, QStringList *dropped)
 {
 	const OpenFile opened = openFile(path, true);
 	if (!opened.reference->file())
@@ -1328,5 +1447,6 @@ QString writeProperties(const QString &path, const QMap<QString, QStringList> &c
 	for (const QString &item : removeUnsupported)
 		unsupported.append(toTag(item));
 	tag->removeUnsupportedProperties(unsupported);
+	*dropped = framesDroppedOnSave(opened);
 	return saveFile(opened) ? QString() : QStringLiteral("TagLib could not save the file");
 }

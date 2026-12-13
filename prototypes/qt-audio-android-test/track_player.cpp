@@ -3,6 +3,7 @@
 #include "media_session.h"
 #include "test_log.h"
 
+#include <algorithm>
 #include <QFileInfo>
 #include <QMetaEnum>
 #include <QtMultimedia/private/qplatformmediaintegration_p.h>
@@ -39,6 +40,7 @@ TrackPlayer::TrackPlayer(const QStringList &tracks, const QUrl &clickSound, Test
 		emit changed();
 	});
 	connect(&m_player, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
+		m_log->line(QStringLiteral("media status: %1 at %2 ms of %3 ms").arg(enumName(status)).arg(m_player.position()).arg(m_player.duration()));
 		if (status == QMediaPlayer::EndOfMedia && m_formatIndex < 0)
 			next();
 	});
@@ -101,6 +103,20 @@ void TrackPlayer::togglePlay()
 	if (m_current < 0)
 		load(0);
 	playing() ? m_player.pause() : m_player.play();
+}
+
+void TrackPlayer::seekToShare(double share)
+{
+	const qint64 target = qint64(m_player.duration() * share);
+	m_log->line(QStringLiteral("seek to %1 ms").arg(target));
+	m_player.setPosition(target);
+}
+
+void TrackPlayer::seekBeforeEnd(qint64 milliseconds)
+{
+	const qint64 target = std::max<qint64>(0, m_player.duration() - milliseconds);
+	m_log->line(QStringLiteral("seek to %1 ms").arg(target));
+	m_player.setPosition(target);
 }
 
 void TrackPlayer::next()

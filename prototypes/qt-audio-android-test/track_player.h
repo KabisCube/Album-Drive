@@ -37,6 +37,8 @@ public:
 	QString backend() const;
 
 	Q_INVOKABLE void togglePlay();
+	Q_INVOKABLE void seekToShare(double share);
+	Q_INVOKABLE void seekBeforeEnd(qint64 milliseconds);
 	Q_INVOKABLE void next();
 	Q_INVOKABLE void previous();
 

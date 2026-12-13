@@ -1,0 +1,20 @@
+--- a/taglib/mpeg/id3v2/id3v2tag.cpp	2026-12-13 07:35:51.761306400 +0100
++++ b/taglib/mpeg/id3v2/id3v2tag.cpp	2026-12-13 07:35:51.771310600 +0100
+@@ -858,9 +858,15 @@
+   // parse frames
+ 
+   // Make sure that there is at least enough room in the remaining frame data for
+-  // a frame header.
++  // a frame header. (Album Drive patch: use the frame header size of this tag's version, 6 bytes in
++  // ID3v2.2, not the 10-byte tag header size, which skipped a small last frame with no padding after it.)
+ 
+-  while(frameDataPosition < frameDataLength - TagLib::ID3v2::Header::size()) {
++  constexpr unsigned int id3v22FrameHeaderSize = 6;
++  constexpr unsigned int laterFrameHeaderSize = 10;
++  const unsigned int frameHeaderSize =
++    d->header.majorVersion() <= 2 ? id3v22FrameHeaderSize : laterFrameHeaderSize;
++
++  while(frameDataPosition + frameHeaderSize <= frameDataLength) {
+ 
+     // If the next data is position is 0, assume that we've hit the padding
+     // portion of the frame data.
