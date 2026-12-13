@@ -1,0 +1,95 @@
+import QtQuick
+import QtQuick.Shapes
+
+// One track in the booklet's list (TrackNumberDelegate and TrackTitleDelegate): its number with its ink a line gap
+// from the left, on whole device pixels, then its title, elided. Selected: a ring around the number. Playing: a play
+// triangle in place of the number. No background either way.
+Item {
+	id: row
+	required property string number
+	required property string title
+	required property int numberWidth
+	required property int lineGap
+	required property int fontSize
+	required property color color
+	required property bool selected
+	required property bool playing
+	signal clicked()
+	signal doubleClicked()
+
+	// The number's ink (QFontMetricsF.tightBoundingRect), placed as TrackNumberDelegate.paint places it: its left a
+	// line gap in, its middle on the row's, its pen origin rounded to device pixels. The number always fits its
+	// column (the column is fitted to the widest number), so it is never shrunk.
+	readonly property var ink: controls.textInk(row.number, Theme.fontFamily, row.fontSize)
+	readonly property real pixelRatio: Screen.devicePixelRatio
+	readonly property real originX: Math.round((row.lineGap - row.ink.x) * row.pixelRatio) / row.pixelRatio
+	readonly property real originY: Math.round((row.height / 2 - (row.ink.y + row.ink.height / 2)) * row.pixelRatio)
+		/ row.pixelRatio
+	readonly property real inkCenterX: row.originX + row.ink.x + row.ink.width / 2
+	readonly property real inkCenterY: row.originY + row.ink.y + row.ink.height / 2
+
+	// The selection ring: a 3 px pen, as big as the row's content allows and clear of the column's sides (the
+	// column's right is its last pixel, as QRect.right is).
+	readonly property real ringPen: 3
+	readonly property real ringMargin: 2
+	readonly property real rowContentMinimum: 44
+	readonly property real rowTextPadding: 12
+	readonly property real ringRadius: Math.min(Math.max(row.rowContentMinimum, row.ink.fontHeight + row.rowTextPadding) / 2 - row.ringPen,
+		row.height / 2 - row.ringPen, row.inkCenterX - row.ringMargin, row.numberWidth - 1 - row.inkCenterX - row.ringMargin)
+
+	Text {
+		visible: !row.playing
+		x: row.originX
+		y: row.originY - baselineOffset
+		text: row.number
+		color: row.color
+		font.family: Theme.fontFamily
+		font.pixelSize: row.fontSize
+	}
+	// drawEllipse with a 3 px pen: the pen straddles the radius.
+	Rectangle {
+		visible: row.selected
+		width: 2 * row.ringRadius + row.ringPen
+		height: width
+		radius: width / 2
+		x: row.inkCenterX - width / 2
+		y: row.inkCenterY - height / 2
+		color: "transparent"
+		border.width: row.ringPen
+		border.color: row.color
+		antialiasing: true
+	}
+	Shape {
+		visible: row.playing
+		preferredRendererType: Shape.CurveRenderer
+		ShapePath {
+			strokeWidth: 1.5
+			strokeColor: row.color
+			fillColor: row.color
+			joinStyle: ShapePath.RoundJoin
+			capStyle: ShapePath.RoundCap
+			startX: row.inkCenterX - 3; startY: row.inkCenterY - 5
+			PathLine { x: row.inkCenterX + 5; y: row.inkCenterY }
+			PathLine { x: row.inkCenterX - 3; y: row.inkCenterY + 5 }
+			PathLine { x: row.inkCenterX - 3; y: row.inkCenterY - 5 }
+		}
+	}
+	// TrackTitleDelegate: the rest of the row less half a line gap on the right, left-aligned, centred down.
+	Text {
+		x: row.numberWidth
+		width: Math.max(0, row.width - row.numberWidth - Math.round(row.lineGap / 2))
+		height: row.height
+		verticalAlignment: Text.AlignVCenter
+		elide: Text.ElideRight
+		text: row.title
+		color: row.color
+		font.family: Theme.fontFamily
+		font.pixelSize: row.fontSize
+	}
+
+	MouseArea {
+		anchors.fill: parent
+		onClicked: row.clicked()
+		onDoubleClicked: row.doubleClicked()
+	}
+}

@@ -1,0 +1,77 @@
+cmake_minimum_required(VERSION 3.21)
+project(AlbumDrive VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Quick Concurrent Multimedia)
+qt_standard_project_setup(REQUIRES 6.5)
+# Qt's recommended setting for QML files in sub-folders (https://doc.qt.io/qt-6/qt-cmake-policy-qtp0004.html).
+qt_policy(SET QTP0004 NEW)
+# A static TagLib (Android, Windows) links ZLIB::ZLIB but its CMake config does not look zlib up itself.
+find_package(ZLIB)
+# Every platform's TagLib must be built with the patches in prototypes/qt-taglib-test/taglib-patches.
+find_package(TagLib 2 REQUIRED)
+
+# Everything but the window, so the check programs in tests/ can use it too.
+add_library(album_drive_core STATIC
+	src/case/artwork_image.cpp src/case/artwork_image.h
+	src/case/case_factory.cpp src/case/case_factory.h
+	src/case/case_finish.cpp src/case/case_finish.h
+	src/case/case_images.cpp src/case/case_images.h
+	src/case/case_geometry.cpp src/case/case_geometry.h
+	src/case/open_album_layout.cpp src/case/open_album_layout.h
+	src/case/python_random.cpp src/case/python_random.h
+	src/case/tray_color.cpp src/case/tray_color.h
+	src/controls/control_shapes.cpp src/controls/control_shapes.h
+	src/controls/raised_shapes.cpp src/controls/raised_shapes.h
+	src/controls/slider_math.cpp src/controls/slider_math.h
+	src/library/album_list_model.cpp src/library/album_list_model.h
+	src/library/folder_browser.cpp src/library/folder_browser.h
+	src/library/library_scan.cpp src/library/library_scan.h
+	src/tags/tag_fields.cpp src/tags/tag_fields.h
+	src/theme/artwork_theme.cpp src/theme/artwork_theme.h
+	src/theme/color_rules.cpp src/theme/color_rules.h
+	src/theme/theme_fade.cpp src/theme/theme_fade.h
+)
+target_include_directories(album_drive_core PUBLIC src)
+target_link_libraries(album_drive_core PUBLIC Qt6::Core Qt6::Gui Qt6::Quick Qt6::Concurrent TagLib::tag)
+# The ports of Python arithmetic (case finish, tray and theme colours) must round after every multiply and add, as
+# Python does; a compiler may otherwise fuse a * b + c into one rounding (Clang does by default, and ARM phones have
+# the instruction).
+target_compile_options(album_drive_core PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off>)
+
+add_executable(case_finish_dump tests/case_finish_dump.cpp)
+target_link_libraries(case_finish_dump PRIVATE album_drive_core)
+
+add_executable(tray_color_dump tests/tray_color_dump.cpp)
+target_link_libraries(tray_color_dump PRIVATE album_drive_core)
+
+add_executable(color_rules_dump tests/color_rules_dump.cpp)
+target_link_libraries(color_rules_dump PRIVATE album_drive_core)
+add_executable(slider_math_dump tests/slider_math_dump.cpp)
+target_link_libraries(slider_math_dump PRIVATE album_drive_core)
+
+add_executable(open_album_layout_dump tests/open_album_layout_dump.cpp)
+target_link_libraries(open_album_layout_dump PRIVATE album_drive_core)
+
+add_executable(theme_colors_dump tests/theme_colors_dump.cpp)
+target_link_libraries(theme_colors_dump PRIVATE album_drive_core)
+
+add_executable(library_scan_dump tests/library_scan_dump.cpp)
+target_link_libraries(library_scan_dump PRIVATE album_drive_core)
+
+qt_add_executable(album-drive src/main.cpp src/playback/playback.cpp src/playback/playback.h)
+target_link_libraries(album-drive PRIVATE album_drive_core Qt6::Quick Qt6::Multimedia)
+set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+qt_add_qml_module(album-drive
+	URI AlbumDrive
+	VERSION 1.0
+	QML_FILES
+		qml/Main.qml qml/Theme.qml qml/AlbumCase.qml qml/AlbumGrid.qml qml/AlbumView.qml qml/CaseStage.qml
+		qml/FolderTree.qml qml/NowPlaying.qml qml/TransportBar.qml qml/Drive.qml
+		qml/CaseItem.qml qml/CaseTexture.qml qml/FilledPath.qml qml/RaisedButton.qml qml/RaisedKnob.qml qml/Booklet.qml qml/TimelineSlider.qml qml/VolumeSlider.qml
+		qml/TrackTable.qml qml/TrackRow.qml qml/TrackScrollBar.qml qml/EdgeFade.qml qml/CaseShadow.qml
+)
+qt_add_resources(album-drive fonts PREFIX /fonts BASE ../assets/fonts FILES ../assets/fonts/AlbumRound-Bold.ttf)
