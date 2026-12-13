@@ -1,0 +1,59 @@
+--- a/taglib/asf/asffile.cpp	2026-08-30 13:08:14.482808600 +0200
++++ b/taglib/asf/asffile.cpp	2026-12-12 17:20:42.233703631 +0100
+@@ -70,6 +70,14 @@
+ 
+   List<BaseObject *> objects;
+ 
++  // Album Drive patch: attributes collected per object while the header is read, then added to the tag in a fixed
++  // order (Extended Content Description, Metadata, Metadata Library), whatever order the objects have in the file.
++  // save() puts a name's first value in the Extended Content Description and the rest in the Metadata Library, which
++  // many files place earlier, so adding them in file order reversed values of one name. mutagen reads in this order.
++  List<std::pair<String, ASF::Attribute>> extendedContentDescriptionAttributes;
++  List<std::pair<String, ASF::Attribute>> metadataAttributes;
++  List<std::pair<String, ASF::Attribute>> metadataLibraryAttributes;
++
+   ContentDescriptionObject *contentDescriptionObject { nullptr };
+   ExtendedContentDescriptionObject *extendedContentDescriptionObject { nullptr };
+   HeaderExtensionObject *headerExtensionObject { nullptr };
+@@ -331,7 +339,7 @@
+ 
+     ASF::Attribute attribute;
+     if(String name = attribute.parse(*file); !name.isEmpty()) {
+-      file->d->tag->addAttribute(name, attribute);
++      file->d->extendedContentDescriptionAttributes.append({name, attribute});
+     }
+ 
+     if(file->tell() > end) {
+@@ -371,7 +379,7 @@
+ 
+     ASF::Attribute attribute;
+     if(String name = attribute.parse(*file, 1); !name.isEmpty()) {
+-      file->d->tag->addAttribute(name, attribute);
++      file->d->metadataAttributes.append({name, attribute});
+     }
+ 
+     if(file->tell() > end) {
+@@ -411,7 +419,7 @@
+ 
+     ASF::Attribute attribute;
+     if(String name = attribute.parse(*file, 2); !name.isEmpty()) {
+-      file->d->tag->addAttribute(name, attribute);
++      file->d->metadataLibraryAttributes.append({name, attribute});
+     }
+ 
+     if(file->tell() > end) {
+@@ -779,6 +787,14 @@
+     d->objects.append(obj);
+   }
+ 
++  for(const auto *attributes : {&d->extendedContentDescriptionAttributes, &d->metadataAttributes, &d->metadataLibraryAttributes}) {
++    for(const auto &[name, attribute] : *attributes)
++      d->tag->addAttribute(name, attribute);
++  }
++  d->extendedContentDescriptionAttributes.clear();
++  d->metadataAttributes.clear();
++  d->metadataLibraryAttributes.clear();
++
+   if(!filePropertiesObject || !streamPropertiesObject) {
+     debug("ASF::File::read(): Missing mandatory header objects.");
+     setValid(false);

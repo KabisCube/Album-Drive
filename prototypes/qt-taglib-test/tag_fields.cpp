@@ -13,6 +13,7 @@
 #include <taglib/fileref.h>
 #include <taglib/flacfile.h>
 #include <taglib/flacpicture.h>
+#include <taglib/id3v1genres.h>
 #include <taglib/id3v2framefactory.h>
 #include <taglib/id3v2tag.h>
 #include <taglib/tbytevectorlist.h>
@@ -138,45 +139,18 @@ TagLib::StringList toTagList(const QStringList &lines)
 
 // ---- The file and its tag ----
 
-// mutagen's ID3v1 genre names (mutagen.id3.TCON.GENRES, generated from mutagen 1.48.1). TagLib's own list has the
-// same 192 entries but names 11 of them differently (for example 133: "Afro-Punk" against "Worldbeat"), so
-// genres stored as numbers would otherwise show differently from the app.
-const char *const kMutagenGenres[] = {
-	u8"Blues", u8"Classic Rock", u8"Country", u8"Dance", u8"Disco", u8"Funk", u8"Grunge", u8"Hip-Hop", u8"Jazz",
-	u8"Metal", u8"New Age", u8"Oldies", u8"Other", u8"Pop", u8"R&B", u8"Rap", u8"Reggae", u8"Rock", u8"Techno",
-	u8"Industrial", u8"Alternative", u8"Ska", u8"Death Metal", u8"Pranks", u8"Soundtrack", u8"Euro-Techno", u8"Ambient",
-	u8"Trip-Hop", u8"Vocal", u8"Jazz+Funk", u8"Fusion", u8"Trance", u8"Classical", u8"Instrumental", u8"Acid", u8"House",
-	u8"Game", u8"Sound Clip", u8"Gospel", u8"Noise", u8"Alt. Rock", u8"Bass", u8"Soul", u8"Punk", u8"Space",
-	u8"Meditative", u8"Instrumental Pop", u8"Instrumental Rock", u8"Ethnic", u8"Gothic", u8"Darkwave",
-	u8"Techno-Industrial", u8"Electronic", u8"Pop-Folk", u8"Eurodance", u8"Dream", u8"Southern Rock", u8"Comedy",
-	u8"Cult", u8"Gangsta Rap", u8"Top 40", u8"Christian Rap", u8"Pop/Funk", u8"Jungle", u8"Native American", u8"Cabaret",
-	u8"New Wave", u8"Psychedelic", u8"Rave", u8"Showtunes", u8"Trailer", u8"Lo-Fi", u8"Tribal", u8"Acid Punk",
-	u8"Acid Jazz", u8"Polka", u8"Retro", u8"Musical", u8"Rock & Roll", u8"Hard Rock", u8"Folk", u8"Folk-Rock",
-	u8"National Folk", u8"Swing", u8"Fast-Fusion", u8"Bebop", u8"Latin", u8"Revival", u8"Celtic", u8"Bluegrass",
-	u8"Avantgarde", u8"Gothic Rock", u8"Progressive Rock", u8"Psychedelic Rock", u8"Symphonic Rock", u8"Slow Rock",
-	u8"Big Band", u8"Chorus", u8"Easy Listening", u8"Acoustic", u8"Humour", u8"Speech", u8"Chanson", u8"Opera",
-	u8"Chamber Music", u8"Sonata", u8"Symphony", u8"Booty Bass", u8"Primus", u8"Porn Groove", u8"Satire", u8"Slow Jam",
-	u8"Club", u8"Tango", u8"Samba", u8"Folklore", u8"Ballad", u8"Power Ballad", u8"Rhythmic Soul", u8"Freestyle",
-	u8"Duet", u8"Punk Rock", u8"Drum Solo", u8"A Cappella", u8"Euro-House", u8"Dance Hall", u8"Goa", u8"Drum & Bass",
-	u8"Club-House", u8"Hardcore", u8"Terror", u8"Indie", u8"BritPop", u8"Afro-Punk", u8"Polsk Punk", u8"Beat",
-	u8"Christian Gangsta Rap", u8"Heavy Metal", u8"Black Metal", u8"Crossover", u8"Contemporary Christian",
-	u8"Christian Rock", u8"Merengue", u8"Salsa", u8"Thrash Metal", u8"Anime", u8"JPop", u8"Synthpop", u8"Abstract",
-	u8"Art Rock", u8"Baroque", u8"Bhangra", u8"Big Beat", u8"Breakbeat", u8"Chillout", u8"Downtempo", u8"Dub", u8"EBM",
-	u8"Eclectic", u8"Electro", u8"Electroclash", u8"Emo", u8"Experimental", u8"Garage", u8"Global", u8"IDM", u8"Illbient",
-	u8"Industro-Goth", u8"Jam Band", u8"Krautrock", u8"Leftfield", u8"Lounge", u8"Math Rock", u8"New Romantic",
-	u8"Nu-Breakz", u8"Post-Punk", u8"Post-Rock", u8"Psytrance", u8"Shoegaze", u8"Space Rock", u8"Trop Rock",
-	u8"World Music", u8"Neoclassical", u8"Audiobook", u8"Audio Theatre", u8"Neue Deutsche Welle", u8"Podcast",
-	u8"Indie Rock", u8"G-Funk", u8"Dubstep", u8"Garage Rock", u8"Psybient",
-};
 constexpr int kId3v1GenreCodes = 256; // a one-byte genre number; 255 means none
 constexpr int kNoId3v1Genre = 255;
 
-// mutagen's TCON.genres, which mutagen applies on loading (update_to_v24): numbers and "(n)" prefixes become
-// names, RX and CR become Remix and Cover, an unknown number becomes "Unknown".
-TagLib::StringList mutagenGenres(const TagLib::StringList &values)
+// Genres as the app shows them, following mutagen's TCON.genres (update_to_v24): numbers and "(n)" prefixes
+// become names, RX and CR become Remix and Cover. The names are TagLib's ID3v1 list (decided 2026-12-12; it
+// names 11 of the 192 entries differently from mutagen, for example 133: "Afro-Punk" against "Worldbeat"). A
+// number with no name is kept as the number, where mutagen would show and save "Unknown", so no data is lost.
+TagLib::StringList appGenres(const TagLib::StringList &values)
 {
 	const auto genreName = [](int index) {
-		return index < int(std::size(kMutagenGenres)) ? TagLib::String(kMutagenGenres[index], TagLib::String::UTF8) : TagLib::String("Unknown");
+		const TagLib::String name = TagLib::ID3v1::genre(index);
+		return name.isEmpty() ? TagLib::String::number(index) : name;
 	};
 	static const QRegularExpression allDigits(QStringLiteral("^[0-9]+$"));
 	static const QRegularExpression genrePattern(QStringLiteral("^((?:\\((?:[0-9]+|RX|CR)\\))*)(.+)?"));
@@ -195,14 +169,14 @@ TagLib::StringList mutagenGenres(const TagLib::StringList &values)
 			const QString codes = match.captured(1);
 			if (!codes.isEmpty()) {
 				for (const QString &code : codes.mid(1, codes.size() - 2).split(QStringLiteral(")("))) {
-					if (allDigits.match(code).hasMatch() && code.toInt() < int(std::size(kMutagenGenres)))
+					if (allDigits.match(code).hasMatch() && code.toInt() < kId3v1GenreCodes)
 						found.append(genreName(code.toInt()));
 					else if (code == QLatin1String("CR"))
 						found.append("Cover");
 					else if (code == QLatin1String("RX"))
 						found.append("Remix");
 					else
-						found.append("Unknown");
+						found.append(toTag(code));
 				}
 			}
 			QString name = match.captured(2);
@@ -279,7 +253,7 @@ protected:
 			// The genre as mutagen shows it, from the raw text (TagLib rewrites genres with its own name list).
 			constexpr unsigned int kEncodingBytes = 1;
 			if (auto *genre = dynamic_cast<TagLib::ID3v2::TextIdentificationFrame *>(frame))
-				genre->setText(mutagenGenres(encodedStrings(fields.mid(kEncodingBytes), encoding)));
+				genre->setText(appGenres(encodedStrings(fields.mid(kEncodingBytes), encoding)));
 		}
 		return frame;
 	}
@@ -398,7 +372,7 @@ void mergeId3v1(const OpenFile &opened, TagLib::ID3v2::Tag *tag)
 	const int genre = static_cast<unsigned char>(v1[genreOffset]);
 	if (genre != kNoId3v1Genre && tag->frameList("TCON").isEmpty()) {
 		auto *frame = new TagLib::ID3v2::TextIdentificationFrame("TCON", TagLib::String::Latin1);
-		frame->setText(mutagenGenres(TagLib::StringList(TagLib::String::number(genre))));
+		frame->setText(appGenres(TagLib::StringList(TagLib::String::number(genre))));
 		tag->addFrame(frame);
 	}
 }
