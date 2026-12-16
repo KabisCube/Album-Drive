@@ -18,11 +18,34 @@ Item {
 	// album_grid: the reflow animation's length.
 	readonly property int reflowMs: 260
 
-	readonly property real cellWidth: Theme.gridCaseWidth + Theme.cellHorizontalGap
-	readonly property real cellHeight: Theme.gridCaseWidth * Theme.caseAspect + Theme.cellVerticalGap
+	// The album size slider's percentage (album_scale; set by the holder) and the spacing settings' defaults
+	// (NUMERIC_DEFAULTS album_horizontal_spacing and album_vertical_spacing). AlbumGrid.update_grid_size: the case is
+	// GRID_CASE_WIDTH at that percentage, shrunk to fit a narrow view, and the cell is the case and its room.
+	property int albumScale: 102
+	readonly property int horizontalSpacing: 5
+	readonly property int verticalSpacing: 5
+	readonly property var cellSize: openLayout.gridCell(albumGrid.albumScale, albumGrid.viewWidth,
+		albumGrid.horizontalSpacing, albumGrid.verticalSpacing)
+	readonly property real cellWidth: albumGrid.cellSize.cellWidth
+	readonly property real cellHeight: albumGrid.cellSize.cellHeight
+	readonly property real caseWidth: albumGrid.cellSize.iconWidth
+	readonly property real caseHeight: albumGrid.cellSize.iconHeight
 	// AlbumGrid.center_items: as many columns as fit, but no more than there are albums, and every row centred on its
 	// own, a short last row included.
-	readonly property int columns: Math.max(1, Math.min(albums.count, Math.floor(albumGrid.width / albumGrid.cellWidth)))
+	// setViewportMargins' right margin: the albums stop short of the scroll bar on the frame's widened band.
+	property real viewRightMargin: 0
+	readonly property real viewWidth: albumGrid.width - albumGrid.viewRightMargin
+	readonly property int columns: Math.max(1, Math.min(albums.count, Math.floor(albumGrid.viewWidth / albumGrid.cellWidth)))
+	// AlbumGrid.center_items: the rows start top_inset down (the header's gap; set by the holder) and the content
+	// ends this much below the last row.
+	property real topInset: 0
+	readonly property real bottomRoom: 4
+	// The view's scroll range, for the scroll bar outside it.
+	readonly property real scrollTop: grid.originY - grid.topMargin
+	readonly property int scrollMaximum: Math.max(0, Math.round(grid.topMargin + grid.contentHeight + grid.bottomMargin
+		- grid.height))
+	readonly property int scrollValue: Math.round(grid.contentY - albumGrid.scrollTop)
+	function scrollTo(value) { grid.contentY = albumGrid.scrollTop + value }
 
 	// The cell showing an album, or null; cells register themselves as they are made and dropped.
 	property var cells: ({})
@@ -32,14 +55,16 @@ Item {
 	}
 
 	Rectangle {
-		anchors.fill: parent
+		width: albumGrid.viewWidth
+		height: albumGrid.height
 		color: Theme.panel
 	}
 
 	// The grid area clips the cases, not the view, so a case moving to a new column during a reflow can start outside
 	// the view's new bounds.
 	Item {
-		anchors.fill: parent
+		width: albumGrid.viewWidth
+		height: albumGrid.height
 		clip: true
 
 	GridView {
@@ -47,13 +72,15 @@ Item {
 		// Centred: the columns start half the spare width in. The view runs on to the panel's right edge rather than
 		// stopping at the last column, because a width of exactly columns * cellWidth can come out a rounding error
 		// short (1.9999999999999998 cells at 955 wide), and GridView would then lay out one column fewer.
-		x: (albumGrid.width - albumGrid.columns * albumGrid.cellWidth) / 2
+		x: (albumGrid.viewWidth - albumGrid.columns * albumGrid.cellWidth) / 2
 		y: 0
-		width: albumGrid.width - x
+		width: albumGrid.viewWidth - x
 		height: albumGrid.height
 		model: albums
 		cellWidth: albumGrid.cellWidth
 		cellHeight: albumGrid.cellHeight
+		topMargin: albumGrid.topInset
+		bottomMargin: albumGrid.bottomRoom
 		// Cases a little outside the view are made ahead (the grid tests' setting), so covers load before they show.
 		cacheBuffer: 1500
 		boundsBehavior: Flickable.StopAtBounds
@@ -67,8 +94,8 @@ Item {
 			width: grid.cellWidth
 			height: grid.cellHeight
 
-			readonly property real caseWidth: Theme.gridCaseWidth
-			readonly property real caseHeight: Theme.gridCaseWidth * Theme.caseAspect
+			readonly property real caseWidth: albumGrid.caseWidth
+			readonly property real caseHeight: albumGrid.caseHeight
 			// The last row, when short, is moved right by half the columns it lacks, so it is centred too.
 			readonly property int rowFirst: cell.index - cell.index % albumGrid.columns
 			readonly property int rowCount: Math.min(albumGrid.columns, albums.count - cell.rowFirst)
@@ -95,10 +122,7 @@ Item {
 				cell.lastTargetY = cell.targetY
 				albumGrid.cells[cell.key] = cell
 				if (!albumGrid.stage.isAway(cell.key))
-					cell.adoptCase(albumGrid.stage.makeCase({
-						key: cell.key, trayColor: cell.trayColor, artworkUrl: cell.artworkUrl,
-						caseColors: Qt.binding(() => albumGrid.caseColors)
-					}))
+					cell.adoptCase(albumGrid.stage.gridCase({key: cell.key, trayColor: cell.trayColor, artworkUrl: cell.artworkUrl}))
 			}
 			function retarget() {
 				if (isNaN(cell.lastTargetX))
@@ -160,7 +184,7 @@ Item {
 				if (albumGrid.cells[cell.key] === cell)
 					delete albumGrid.cells[cell.key]
 				if (cell.albumCase !== null)
-					cell.albumCase.destroy()
+					albumGrid.stage.parkCase(cell.albumCase)
 			}
 
 			Item {

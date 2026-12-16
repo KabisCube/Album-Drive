@@ -16,6 +16,8 @@ Item {
 	required property color surface
 	required property color accent
 	required property color railAccent
+	// False for a bar on the window frame, which leaves the frame showing behind it (scrollBarOnFrame).
+	property bool fillsSurface: true
 	signal moved(int value)
 
 	// themes.CONTROL_HEADROOM, GROOVE_SHADE; live_scrollbars: the rail is this wide.
@@ -30,16 +32,26 @@ Item {
 	readonly property var handle: openLayout.scrollKnob(bar.groove.height, bar.value, bar.maximum, bar.pageStep)
 	readonly property rect knobRect: Qt.rect(bar.groove.x, bar.groove.y + bar.handle.top, bar.groove.width,
 		bar.handle.length - bar.headroom)
-	readonly property var knob: controls.control(bar.windowX + bar.knobRect.x, bar.knobRect.width, bar.knobRect.height,
-		Window.width)
+	// Built once a frame, and only when its lean or size changes: scrolling moves the knob without reshaping it.
+	property var knob: ({faceRect: Qt.rect(0, 0, 0, 0)})
+	OncePerFrame {
+		inputs: [bar.windowX + bar.knobRect.x, bar.knobRect.width, bar.knobRect.height, Window.width]
+		onUpdate: bar.knob = controls.control(bar.windowX + bar.knobRect.x, bar.knobRect.width, bar.knobRect.height,
+			Window.width)
+	}
 	readonly property real splitY: bar.knobRect.y + bar.knob.faceRect.y + bar.knob.faceRect.height / 2
 	readonly property real railX: bar.groove.x + (bar.groove.width - bar.railWidth) / 2
 	readonly property real railTop: bar.groove.y + bar.headroom
-	readonly property real railBottom: bar.groove.y + bar.groove.height - bar.headroom
+	// The rail ends where the knob's face ends with the knob at the bottom, so the rail's end is always under the
+	// knob there and never shows below it: when there is nothing to scroll, the knob covers all of it (the Python
+	// app lets the rail's rounded end peek out between the knob's body and its shadow).
+	readonly property real lowestKnobBottom: bar.groove.y + bar.groove.height - bar.headroom
+	readonly property real railBottom: bar.lowestKnobBottom - bar.knobRect.height
+		+ bar.knob.faceRect.y + bar.knob.faceRect.height
 	readonly property bool knobShown: bar.maximum > 0 && bar.handle.length > bar.headroom
 		&& bar.groove.width > 2 * bar.headroom
 
-	Rectangle { anchors.fill: parent; color: bar.surface }
+	Rectangle { anchors.fill: parent; color: bar.surface; visible: bar.fillsSurface }
 	Rectangle {
 		x: bar.railX
 		y: bar.railTop

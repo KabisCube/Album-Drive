@@ -1,6 +1,8 @@
 // Album Drive.
-// Usage: album-drive [--music <folder>] [--drive <folder> [--frames] [--route <name>]]
-//   --music  the music folder to open (default: the system's music folder). The app only reads it.
+// Usage: album-drive [--music <folder>] [--frame app|system] [--drive <folder> [--frames] [--route <name>]]
+//   --music  this run only, nothing saved: the music folder to open instead of the saved library (Settings, Root
+//            folder; the home folder's Music until one is chosen). The app only reads it.
+//   --frame  this run only, nothing saved: the app's own window frame (app) or the system's (system).
 //   --drive  development check: takes the window through the case's routes (Drive.qml), saves a picture of each
 //            step into the folder, and quits. Playback is muted.
 //   --frames development check, with --drive: takes no pictures and logs every slow frame with its step instead.
@@ -12,7 +14,9 @@
 #include "controls/control_shapes.h"
 #include "library/album_list_model.h"
 #include "library/folder_browser.h"
+#include "library/folder_listing.h"
 #include "playback/playback.h"
+#include "settings/app_settings.h"
 #include "theme/theme_fade.h"
 
 #include <QCommandLineParser>
@@ -20,7 +24,8 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
-#include <QStandardPaths>
+#include <QQuickWindow>
+#include <QDir>
 
 namespace {
 const QString kUiFontFile = QStringLiteral(":/fonts/AlbumRound-Bold.ttf");
@@ -33,8 +38,8 @@ int main(int argc, char **argv)
 
 	QCommandLineParser parser;
 	parser.addHelpOption();
-	const QCommandLineOption musicOption(QStringLiteral("music"), QStringLiteral("The music folder to open."), QStringLiteral("folder"),
-		QStandardPaths::writableLocation(QStandardPaths::MusicLocation));
+	const QCommandLineOption musicOption(QStringLiteral("music"),
+		QStringLiteral("For this run only: the music folder to open instead of the saved library."), QStringLiteral("folder"));
 	parser.addOption(musicOption);
 	const QCommandLineOption driveOption(QStringLiteral("drive"), QStringLiteral("Save pictures of the case's routes here, then quit."),
 		QStringLiteral("folder"));
@@ -46,6 +51,9 @@ int main(int argc, char **argv)
 		QStringLiteral("With --drive: the steps to take, cases (default) or layout (the open album at several window sizes)."),
 		QStringLiteral("name"), QStringLiteral("cases"));
 	parser.addOption(routeOption);
+	const QCommandLineOption frameOption(QStringLiteral("frame"),
+		QStringLiteral("For this run only: the app's own window frame (app) or the system's (system)."), QStringLiteral("app|system"));
+	parser.addOption(frameOption);
 	parser.process(app);
 
 	if (QFontDatabase::addApplicationFont(kUiFontFile) < 0)
@@ -54,11 +62,17 @@ int main(int argc, char **argv)
 	ArtworkStore artworks;
 	AlbumListModel albums(&artworks);
 	FolderBrowser folders;
-	folders.setRootPath(parser.value(musicOption));
+	FolderListing folderListing;
 	CaseFactory factory;
 	Playback playback;
 	ThemeFade themeColors(&artworks);
 	ControlShapes controls;
+	AppSettings settings;
+	if (parser.isSet(frameOption))
+		settings.overrideSystemWindowFrame(parser.value(frameOption) == QLatin1String("system"));
+	if (parser.isSet(musicOption))
+		settings.overrideLibrary(QDir(parser.value(musicOption)).absolutePath());
+	folders.setRootPath(settings.libraryRoot());
 	OpenAlbumLayout openLayout;
 
 	QQmlApplicationEngine engine;
@@ -67,10 +81,12 @@ int main(int argc, char **argv)
 	engine.addImageProvider(QStringLiteral("scratches"), new ScratchImages);
 	engine.rootContext()->setContextProperty(QStringLiteral("albums"), &albums);
 	engine.rootContext()->setContextProperty(QStringLiteral("folders"), &folders);
+	engine.rootContext()->setContextProperty(QStringLiteral("folderListing"), &folderListing);
 	engine.rootContext()->setContextProperty(QStringLiteral("factory"), &factory);
 	engine.rootContext()->setContextProperty(QStringLiteral("playback"), &playback);
 	engine.rootContext()->setContextProperty(QStringLiteral("themeColors"), &themeColors);
 	engine.rootContext()->setContextProperty(QStringLiteral("controls"), &controls);
+	engine.rootContext()->setContextProperty(QStringLiteral("appSettings"), &settings);
 	engine.rootContext()->setContextProperty(QStringLiteral("openLayout"), &openLayout);
 	engine.rootContext()->setContextProperty(QStringLiteral("driveFolder"), parser.value(driveOption));
 	engine.rootContext()->setContextProperty(QStringLiteral("driveFrames"), parser.isSet(framesOption));
@@ -79,6 +95,12 @@ int main(int argc, char **argv)
 		playback.setVolume(0);
 	QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); },
 		Qt::QueuedConnection);
+	// The app's own frame has rounded corners, which need a see-through window; it has to be asked for before the
+	// window is made, and is asked for with the system's frame too so the frame can be switched while running.
+	QQuickWindow::setDefaultAlphaBuffer(true);
+	// Text drawn as the system draws it (QPainter's glyphs, as the Python app's widgets draw theirs), not Qt Quick's
+	// own: Qt Quick's adds coloured fringes to the letters and differs from the Python app's text.
+	QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
 	engine.loadFromModule("AlbumDrive", "Main");
 	return app.exec();
 }

@@ -16,7 +16,8 @@ constexpr int kShadowAlpha = 65;
 constexpr double kButtonShadow = 9.0;
 
 QPainterPath roundedRectPath(const QRectF &rect, double radius);
-// themes.control_body: a rounded face swept along its extrusion.
+// themes.control_body: a rounded face swept along its extrusion (built exactly rather than from Python's half-pixel
+// copies; see sweptRoundedRect).
 QPainterPath controlBody(double width, double height, double radius, double dx, double dy);
 // themes.control_shadow_body: the extruded body's outline swept along the shadow direction.
 QPainterPath controlShadowBody(double width, double height, double radius, double dx, double dy, double sx, double sy);

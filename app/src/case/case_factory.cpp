@@ -5,6 +5,7 @@
 #include <QColor>
 #include <QPointF>
 #include <QRectF>
+#include <QStringList>
 #include <QUrl>
 #include <algorithm>
 
@@ -14,6 +15,9 @@ namespace {
 const QPointF kGlideControl1(0.2, 0.0);
 const QPointF kGlideControl2(0.0, 1.0);
 const QPointF kGlideEnd(1.0, 1.0);
+
+// Enough significant digits to tell any two doubles apart.
+constexpr int kKeyDigits = 17;
 
 } // namespace
 
@@ -29,12 +33,26 @@ CaseFactory::CaseFactory(QObject *parent)
 
 void CaseFactory::setView(qreal width, qreal height)
 {
-	m_view = QSizeF(width, height);
+	const QSizeF view(width, height);
+	if (view == m_view)
+		return;
+	m_view = view;
+	m_light = themeLight(m_view);
+	emit viewChanged();
 }
 
 QVariantMap CaseFactory::geometry(const QString &trayColor, qreal x, qreal y, qreal width, qreal height, qreal angle) const
 {
-	return buildCaseGeometry(QRectF(x, y, width, height), angle, m_view, trayOrDefault(trayColor));
+	// Every input of buildCaseGeometry, at full precision, so a reused result is exactly the one a build would give.
+	const QString key = QStringList{trayColor, QString::number(x, 'g', kKeyDigits), QString::number(y, 'g', kKeyDigits),
+		QString::number(width, 'g', kKeyDigits), QString::number(height, 'g', kKeyDigits),
+		QString::number(angle, 'g', kKeyDigits), QString::number(m_view.width(), 'g', kKeyDigits),
+		QString::number(m_view.height(), 'g', kKeyDigits)}.join(QLatin1Char('|'));
+	if (const QVariantMap *cached = m_geometries.object(key))
+		return *cached;
+	const QVariantMap result = buildCaseGeometry(QRectF(x, y, width, height), angle, m_view, trayOrDefault(trayColor));
+	m_geometries.insert(key, new QVariantMap(result));
+	return result;
 }
 
 QVariantMap CaseFactory::emptyGeometry() const
@@ -55,7 +73,7 @@ QVariantMap CaseFactory::texture(const QString &trayColor, const QString &artwor
 
 QVariantMap CaseFactory::palette(const QString &background) const
 {
-	return themePalette(QColor(background), m_view);
+	return themePalette(QColor(background));
 }
 
 qreal CaseFactory::ease(const QString &curve, qreal progress) const

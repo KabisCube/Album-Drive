@@ -1,6 +1,6 @@
 import QtQuick
 
-// themes.ThemeSlider as the volume: a thin rounded groove in the rail colour, filled up to the knob's middle in the
+// themes.ThemeSlider, as the volume and the album size: a thin rounded groove in the rail colour, filled up to the knob's middle in the
 // accent colour 5% darker, and a raised knob. Pressing anywhere jumps there and dragging follows the pointer.
 // The value is a percentage; the music plays at its square (audio_levels.volume_gain).
 Item {
@@ -8,10 +8,15 @@ Item {
 	// Set by the holder: the slider's left edge in the window and the window's width, for the knob's lean.
 	required property real windowX
 	required property real viewWidth
-	readonly property int minimum: 0
-	readonly property int maximum: 100
+	// The range: the volume's percentage by default; the album size slider sets its own.
+	property int minimum: 0
+	property int maximum: 100
 	property int value: 0
 	signal moved(int value)
+	// QAbstractSlider.isSliderDown: held by the pointer.
+	readonly property bool dragging: pointer.pressed
+	// False lets presses through to what is behind (WA_TransparentForMouseEvents), without the disabled look.
+	property bool interactive: true
 
 	// ThemeSlider's style sheet: an 8 px groove and a 48 x 36 handle; the groove is inset by the headroom.
 	readonly property real grooveHeight: 8
@@ -78,7 +83,9 @@ Item {
 	}
 
 	MouseArea {
+		id: pointer
 		anchors.fill: parent
+		enabled: slider.interactive
 		onPressed: (mouse) => slider.moveTo(mouse.x)
 		onPositionChanged: (mouse) => slider.moveTo(mouse.x)
 		onReleased: (mouse) => slider.moveTo(mouse.x)

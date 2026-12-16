@@ -118,7 +118,7 @@ Item {
 		target: booklet.followedCase
 		// Landed in another holder (the grid or now playing): the case is no longer on the stage.
 		function onParentChanged() {
-			if (booklet.followedCase !== null && booklet.followedCase.parent !== booklet.view.stageItem)
+			if (booklet.followedCase !== null && !booklet.view.stageItem.inFlight(booklet.followedCase))
 				booklet.unfollow()
 		}
 	}
@@ -183,11 +183,22 @@ Item {
 	visible: booklet.paperAmount > 0
 	enabled: booklet.current
 
-	readonly property var rim: controls.booklet(booklet.windowX, booklet.width, booklet.height, Window.width)
+	// The rim and the paper's well, built once a frame from what they depend on (a resize or a layout move changes
+	// several of these one after another).
+	property var rim: ({faceRect: Qt.rect(0, 0, 0, 0), border: 0, paperRadius: 0, wellOffset: Qt.point(0, 0)})
+	property var well: ({})
+	OncePerFrame {
+		inputs: [booklet.windowX, booklet.width, booklet.height, Window.width, booklet.titled, booklet.inside.title.y,
+			booklet.inside.title.height]
+		onUpdate: {
+			booklet.rim = controls.booklet(booklet.windowX, booklet.width, booklet.height, Window.width)
+			booklet.well = controls.bookletWell(booklet.paper, booklet.rim.paperRadius, booklet.rim.wellOffset)
+		}
+	}
 	readonly property rect face: booklet.rim.faceRect
 	// The border and the well's walls take the album's own background, as the file browser would in its theme.
 	readonly property color rimColor: booklet.paperColors.background
-	readonly property color textColor: booklet.paperColors.paperText
+	readonly property color textColor: booklet.paperColors.text
 	// themes.WELL_WALL_SHADE and paint_control's body shade.
 	readonly property int wallDarkerPercent: 125
 	readonly property int bodyDarkerPercent: 125
@@ -200,7 +211,6 @@ Item {
 	readonly property rect paper: Qt.rect(booklet.face.x + booklet.border, booklet.paperTop,
 		booklet.face.width - 2 * booklet.border,
 		booklet.face.y + booklet.face.height - booklet.border - booklet.paperTop)
-	readonly property var well: controls.bookletWell(booklet.paper, booklet.rim.paperRadius, booklet.rim.wellOffset)
 
 	FilledPath { pathData: booklet.rim.body; fill: controls.darker(booklet.rimColor, booklet.bodyDarkerPercent) }
 	FilledPath { pathData: booklet.rim.face; fill: booklet.rimColor }

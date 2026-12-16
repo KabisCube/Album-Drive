@@ -15,6 +15,50 @@ Item {
 	// rect of the album folder's name in the file browser (or its edge), in window coordinates.
 	property var gridCell: function (key) { return null }
 	property var folderTarget: function (key, aspect) { return null }
+	// Set by Main: the albums' area (window coordinates), and a layer behind the open album (its case and track
+	// list) covering the window with its origin at the window's, as this stage's layers have.
+	property rect albumsArea
+	property Item behindOpenAlbum: null
+	// How dim the grid is behind an open album now, and the colour it is dimmed toward (AlbumView's dimming).
+	property real gridDimming: 0
+	property real gridDimmingTarget: 0
+	property color dimColor: Theme.background
+
+	// Where a flying case can be seen (window coordinates): the albums' area in the layer cut off there, otherwise
+	// the window; the parent is read so a binding follows the case changing layers.
+	function drawnArea(albumCase) {
+		if (albumCase.parent === homeLayer)
+			return stage.albumsArea
+		if (stage.behindOpenAlbum !== null && albumCase.parent === stage.behindOpenAlbum)
+			return Qt.rect(0, 0, stage.width, stage.behindOpenAlbum.parent.height)
+		return Qt.rect(0, 0, stage.width, stage.height)
+	}
+
+	// Whether the case is in one of the flight layers (flying, or lifted to fly), not resting in a holder.
+	function inFlight(albumCase) {
+		const parent = albumCase.parent
+		return parent === stage || parent === homeLayer
+			|| (stage.behindOpenAlbum !== null && parent === stage.behindOpenAlbum)
+	}
+
+	// Cases flying from the open album to their grid cell (PlayerWindow.close_album's CaseFlight in library_pages):
+	// clipped to the albums' area, so one never covers the transport bar and lands without a jump. Below the cases
+	// flying into the open album.
+	Item {
+		id: homeClip
+		x: stage.albumsArea.x
+		y: stage.albumsArea.y
+		width: stage.albumsArea.width
+		height: stage.albumsArea.height
+		clip: true
+		Item {
+			id: homeLayer
+			x: -homeClip.x
+			y: -homeClip.y
+			width: stage.width
+			height: stage.height
+		}
+	}
 
 	// Cases away from their grid cell (open, in now playing, or flying), by album key.
 	property var awayCases: ({})
@@ -46,6 +90,11 @@ Item {
 			property real toOpacity: 1
 			property real fromFloating: 0
 			property real toFloating: 0
+			// Tinted as the grid it leaves was dimmed when it lifted off, and toward the dimming the grid it lands in
+			// is fading to (not how dim it is now: a closing album's case would darken on the way while the dimming
+			// fades out, though it starts and lands undimmed), so it matches the grid at both ends.
+			property real fromDim: 0
+			property bool landsInGrid: false
 			property var landed: function () {}
 			property real progress: 0
 			target: flight
@@ -64,6 +113,9 @@ Item {
 				// The shadow floats out as the case rises to the open album and settles as it leaves (CaseLayer.place
 				// and CaseFlight's floating).
 				albumCase.floating = flight.fromFloating + (flight.toFloating - flight.fromFloating) * amount
+				const toDim = flight.landsInGrid ? stage.gridDimmingTarget : 0
+				albumCase.dimAmount = flight.fromDim + (toDim - flight.fromDim) * amount
+				albumCase.dimColor = stage.dimColor
 				// CaseFlight.case_opacity: fading in over the first part, fading out over the last.
 				const fadeSpan = 1 - stage.fadeStart
 				const fadeIn = Math.min(1, amount / fadeSpan)
@@ -72,6 +124,7 @@ Item {
 				albumCase.updateGeometry()  // once for the whole step, not once per value set
 			}
 			onFinished: {
+				flight.albumCase.dimAmount = 0  // in a grid cell it is dimmed with the grid
 				flight.albumCase.flight = null
 				flight.landed()
 				flight.destroy()
@@ -81,9 +134,67 @@ Item {
 
 	// A new case. The stage owns every case (as its QObject parent), so a case outlives the grid cell that made it:
 	// setting a case's parent to a holder changes only where it is drawn. A holder that is dropped destroys the case
-	// it holds itself.
+	// it holds itself, except a grid cell, which parks it.
 	function makeCase(properties) {
 		return caseComponent.createObject(stage, properties)
+	}
+
+	// Cases of grid cells the grid let go of (out of its reach after a scroll or a resize), kept hidden for a while
+	// so a cell coming back takes its case again instead of building a new one: a resize can drop and remake a whole
+	// row of cells, and building a case takes milliseconds. At most this many, for this long after the last one was
+	// parked, and none once another folder is shown (their covers stay loaded while they are kept).
+	readonly property int parkedLimit: 24
+	readonly property int parkedMs: 10000
+	// By album key, oldest first.
+	property var parkedCases: new Map()
+	function parkCase(albumCase) {
+		const earlier = stage.parkedCases.get(albumCase.key)
+		if (earlier !== undefined && earlier !== albumCase)
+			earlier.destroy()
+		stage.parkedCases.delete(albumCase.key)
+		albumCase.visible = false
+		albumCase.parent = stage
+		// Its place stops following the cell that is going away.
+		albumCase.x = albumCase.x
+		albumCase.y = albumCase.y
+		albumCase.width = albumCase.width
+		albumCase.height = albumCase.height
+		albumCase.windowX = albumCase.windowX
+		albumCase.windowY = albumCase.windowY
+		stage.parkedCases.set(albumCase.key, albumCase)
+		for (const [key, oldest] of stage.parkedCases) {
+			if (stage.parkedCases.size <= stage.parkedLimit)
+				break
+			oldest.destroy()
+			stage.parkedCases.delete(key)
+		}
+		parkedTimer.restart()
+	}
+	// A grid cell's case: the one parked for its album, or a new one. Its colours are bound here, not in the cell, so
+	// the binding outlives the cell.
+	function gridCase(properties) {
+		const parked = stage.parkedCases.get(properties.key)
+		if (parked === undefined)
+			return stage.makeCase(Object.assign({caseColors: Qt.binding(() => stage.caseColors)}, properties))
+		stage.parkedCases.delete(properties.key)
+		parked.trayColor = properties.trayColor
+		parked.artworkUrl = properties.artworkUrl
+		parked.visible = true
+		return parked
+	}
+	function dropParked() {
+		for (const parked of stage.parkedCases.values())
+			parked.destroy()
+		stage.parkedCases.clear()
+	}
+	Timer {
+		id: parkedTimer
+		interval: stage.parkedMs
+		onTriggered: stage.dropParked()
+	}
+	Connections {
+		target: albums
+		function onModelReset() { stage.dropParked() }
 	}
 
 	function windowRectOf(item) {
@@ -91,12 +202,18 @@ Item {
 		return Qt.rect(corner.x, corner.y, item.width, item.height)
 	}
 
-	// Moves a case into this layer without moving it on screen.
-	function lift(albumCase) {
-		if (albumCase.parent === stage)
+	// Moves a case into this layer (or another of the flight layers, all with the window's origin) without moving
+	// it on screen.
+	function lift(albumCase, layer) {
+		const into = layer ?? stage
+		if (albumCase.parent === into)
 			return
+		if (stage.inFlight(albumCase)) {
+			albumCase.parent = into
+			return
+		}
 		const place = stage.windowRectOf(albumCase)
-		albumCase.parent = stage
+		albumCase.parent = into
 		albumCase.ownShadow = true
 		albumCase.x = place.x
 		albumCase.y = place.y
@@ -113,10 +230,23 @@ Item {
 			const cell = stage.gridCell(album.key)
 			if (cell !== null && cell.albumCase !== null) {
 				albumCase = cell.releaseCase()
+				// Out of the grid it is drawn over the dimming, so it starts tinted as dim as the grid is.
+				albumCase.dimAmount = stage.gridDimming
+				albumCase.dimColor = stage.dimColor
+				// It starts in the albums' area, cut off as its cell was (a cell half under the transport bar).
+				stage.awayCases[album.key] = albumCase
+				stage.awayRevision += 1
+				stage.lift(albumCase, homeLayer)
+				return albumCase
 			} else {
 				const start = stage.folderTarget(album.key, Theme.caseAspect)
 				if (start === null)
 					return null
+				const parked = stage.parkedCases.get(album.key)
+				if (parked !== undefined) {
+					parked.destroy()
+					stage.parkedCases.delete(album.key)
+				}
 				albumCase = stage.makeCase({
 					key: album.key, trayColor: album.trayColor, artworkUrl: album.artworkUrl,
 					caseColors: Qt.binding(() => stage.caseColors),
@@ -129,13 +259,15 @@ Item {
 		}
 		if (albumCase.flight)
 			albumCase.flight.stop()  // a new flight starts where the case is now
-		stage.lift(albumCase)
+		// A case already flying stays in its layer; one resting in the open album or now playing comes up here.
+		if (!stage.inFlight(albumCase))
+			stage.lift(albumCase)
 		return albumCase
 	}
 
 	// Flies the case to target (window coordinates) at angle, floating as high as toFloating there; landed() runs
 	// when it arrives.
-	function fly(albumCase, target, angle, landed, fadeOut, toFloating) {
+	function fly(albumCase, target, angle, landed, fadeOut, toFloating, landsInGrid) {
 		const arriving = albumCase.arrivingFromFolder === true
 		albumCase.arrivingFromFolder = false
 		albumCase.flight = flightComponent.createObject(stage, {
@@ -144,15 +276,20 @@ Item {
 			toRect: target, fromAngle: albumCase.angle, toAngle: angle,
 			fromOpacity: arriving ? 0 : albumCase.opacity, toOpacity: fadeOut ? 0 : 1,
 			fromFloating: albumCase.floating, toFloating: toFloating ?? 0,
+			fromDim: albumCase.dimAmount, landsInGrid: landsInGrid === true,
 			landed: landed
 		})
 		albumCase.flight.start()
 	}
 
 	// Sends the case back to the grid: to its cell if it is on screen, else into the folder name, where it ends.
-	function sendHome(albumCase) {
+	// One leaving now playing goes behind the open album (CaseFlight.behind, open_album_rects); one leaving the open
+	// album flies to its cell inside the albums' area.
+	function sendHome(albumCase, behindOpenAlbum) {
+		const behind = behindOpenAlbum === true && stage.behindOpenAlbum !== null
 		const cell = stage.gridCell(albumCase.key)
 		if (cell !== null && cell.onScreen) {
+			stage.lift(albumCase, behind ? stage.behindOpenAlbum : homeLayer)
 			const target = cell.caseWindowRect()
 			stage.fly(albumCase, target, 0, function () {
 				const landedCell = stage.gridCell(albumCase.key)
@@ -162,9 +299,10 @@ Item {
 					landedCell.adoptCase(albumCase)
 				else
 					albumCase.destroy()
-			}, false)
+			}, false, 0, true)
 			return
 		}
+		stage.lift(albumCase, behind ? stage.behindOpenAlbum : stage)
 		const target = stage.folderTarget(albumCase.key, Theme.caseAspect)
 		if (target === null) {
 			delete stage.awayCases[albumCase.key]
@@ -179,8 +317,20 @@ Item {
 		}, true)
 	}
 
-	// Flies the case into a holder (the open album or now playing), which takes it when it arrives.
-	function sendTo(albumCase, holder) {
+	// The layers a case can be sent in (sendTo): over everything, behind the open album, or the one it is in.
+	readonly property string overEverything: "over"
+	readonly property string behindTheOpenAlbum: "behind"
+	readonly property string layerItIsIn: "kept"
+
+	// Flies the case into a holder (the open album or now playing), which takes it when it arrives, in the layer
+	// named (one of the three above). From the grid to now playing it goes behind the open album; from the open
+	// album to now playing over everything (PlayerWindow.close_album's flight on the window); to the open album in
+	// the layer it is in, so a case lifted out of a half hidden cell stays cut off as the cell was.
+	function sendTo(albumCase, holder, layerName) {
+		if (layerName === stage.behindTheOpenAlbum && stage.behindOpenAlbum !== null)
+			stage.lift(albumCase, stage.behindOpenAlbum)
+		else if (layerName === stage.overEverything)
+			stage.lift(albumCase, stage)
 		stage.fly(albumCase, stage.windowRectOf(holder.slot), 0, function () { holder.adoptCase(albumCase) }, false,
 			holder.caseFloating ?? 0)
 	}

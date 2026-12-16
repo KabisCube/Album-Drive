@@ -13,10 +13,12 @@ constexpr int kStepIntervalMs = 16;
 constexpr int kPanelShade = 110;  // themes.PANEL_SHADE
 constexpr int kWellShade = 100 + (kPanelShade - 100) / 2;  // themes.WELL_SHADE
 
-// The default theme the Python app starts with (reference-app/default-theme.json): themeBackground, textColor,
-// themeHighlight, themeAccent and themeBackgroundAccent.
-const ThemeColors kDefaultColors{QColor(0x39, 0x39, 0x39), QColor(0xff, 0xff, 0xff), QColor(0xcf, 0xe1, 0x0e),
-	QColor(0x88, 0x88, 0x88), QColor(0xcf, 0xe1, 0x0e)};
+// The default theme: the Python app's "Default light" (first_run.FIXED_THEMES['fixed_light'], as
+// app_theme.simplify_color_settings leaves it): themeBackground, textColor, themeHighlight, themeAccent and
+// themeBackgroundAccent. The Python app chose it when the system was in light mode; the rewrite starts with it
+// always (the user's choice).
+const ThemeColors kDefaultColors{QColor(0xee, 0xe4, 0xc4), QColor(0x81, 0x65, 0x55), QColor(0xda, 0x7d, 0x5d),
+	QColor(0xd6, 0xc3, 0x99), QColor(0x97, 0x77, 0x4b)};
 
 bool sameColors(const ThemeColors &one, const ThemeColors &other)
 {
@@ -85,13 +87,13 @@ void ThemeFade::follow(const QString &albumKey)
 QVariantMap ThemeFade::albumColors(const QString &albumKey)
 {
 	const ThemeColors colors = colorsOf(albumKey);
-	// Paper in the album's own background is part of the album view, so it takes the darker base, and the text is
-	// made to read on it.
+	// Paper in the album's own background is part of the album view, so it takes the darker base. Its text is the
+	// album's own text colour, the one the folder list uses, rather than one swapped for contrast on the paper
+	// (user-approved change from open_case.readable_paper_text).
 	const QColor paper = colors.background.darker(kPanelShade);
 	return {{QStringLiteral("background"), colors.background}, {QStringLiteral("text"), colors.text},
 		{QStringLiteral("highlight"), colors.highlight}, {QStringLiteral("accent"), colors.accent},
-		{QStringLiteral("backgroundAccent"), colors.backgroundAccent}, {QStringLiteral("paper"), paper},
-		{QStringLiteral("paperText"), readablePaperText(paper, colors.text)}};
+		{QStringLiteral("backgroundAccent"), colors.backgroundAccent}, {QStringLiteral("paper"), paper}};
 }
 
 void ThemeFade::step(double amount)

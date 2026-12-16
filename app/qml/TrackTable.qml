@@ -23,7 +23,7 @@ Item {
 	readonly property int section: table.inside.section
 	readonly property int firstRowExtra: table.inside.firstRowExtra
 	readonly property int lineGap: table.inside.lineGap
-	readonly property color textColor: table.paperColors.paperText
+	readonly property color textColor: table.paperColors.text
 
 	// Scrolling, in rows (QTableView.updateGeometries with ScrollPerItem): as many rows as fit counting up from the
 	// last one are the page, and the rest is the range.

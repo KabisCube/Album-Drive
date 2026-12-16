@@ -16,7 +16,9 @@ Item {
 	y: caseShadow.albumCase !== null ? caseShadow.albumCase.y : 0
 	width: caseShadow.geometry !== null ? caseShadow.geometry.width : 0
 	height: caseShadow.geometry !== null ? caseShadow.geometry.height : 0
-	opacity: caseShadow.albumCase !== null ? caseShadow.albumCase.opacity : 0
+	// A case tinted toward the dimmed grid (AlbumCase.dimAmount) casts a shadow faded as much, as the grid's own
+	// shadows are under the dimming.
+	opacity: caseShadow.albumCase !== null ? caseShadow.albumCase.opacity * (1 - caseShadow.albumCase.dimAmount) : 0
 
 	Item {
 		width: caseShadow.width

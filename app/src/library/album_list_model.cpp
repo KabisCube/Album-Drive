@@ -5,6 +5,8 @@
 #include <QUrl>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <algorithm>
+
 void ArtworkStore::replace(const QHash<QString, QByteArray> &artworks)
 {
 	QMutexLocker lock(&m_mutex);
@@ -110,11 +112,57 @@ void AlbumListModel::finished()
 		return;
 	beginResetModel();
 	m_albums = m_watcher.result();
+	sortAlbums();
 	for (const ScannedAlbum &scanned : m_albums)
 		m_artworks->insert(scanned.album.folder, scanned.album.artwork);
 	endResetModel();
 	emit countChanged();
 	emit scanningChanged();
+}
+
+void AlbumListModel::setSortMode(const QString &mode)
+{
+	if (mode == m_sortMode)
+		return;
+	m_sortMode = mode;
+	beginResetModel();
+	sortAlbums();
+	endResetModel();
+	emit sortModeChanged();
+}
+
+void AlbumListModel::sortAlbums()
+{
+	// apply_album_sort: alphabetical is (natural title, natural folder); oldest and newest put dated albums first, by
+	// the date's digits as one number, then alphabetical. Custom is the order the user dragged the albums into,
+	// which the rewrite does not keep yet, so it falls back to alphabetical (every album is unplaced).
+	const auto alphabetical = [](const Album &first, const Album &second) {
+		if (naturalLess(first.title, second.title))
+			return true;
+		if (naturalLess(second.title, first.title))
+			return false;
+		return naturalLess(first.folder, second.folder);
+	};
+	const bool byDate = m_sortMode == QLatin1String("oldest") || m_sortMode == QLatin1String("newest");
+	const int direction = m_sortMode == QLatin1String("oldest") ? 1 : -1;
+	const auto dateNumber = [](const QString &date) {
+		bool ok = false;
+		const qlonglong number = QString(date).remove(QLatin1Char('-')).toLongLong(&ok);
+		return ok ? number : 0;
+	};
+	std::stable_sort(m_albums.begin(), m_albums.end(), [&](const ScannedAlbum &first, const ScannedAlbum &second) {
+		if (byDate) {
+			const bool firstUndated = first.album.releaseDate.isEmpty();
+			const bool secondUndated = second.album.releaseDate.isEmpty();
+			if (firstUndated != secondUndated)
+				return secondUndated;
+			const qlonglong firstKey = direction * dateNumber(first.album.releaseDate);
+			const qlonglong secondKey = direction * dateNumber(second.album.releaseDate);
+			if (firstKey != secondKey)
+				return firstKey < secondKey;
+		}
+		return alphabetical(first.album, second.album);
+	});
 }
 
 QVariantMap AlbumListModel::album(int row) const

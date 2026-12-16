@@ -19,44 +19,71 @@ Item {
 	property real floating: 0
 	// False while the open album draws this case's shadow together with its booklet's (one shadow, never doubled).
 	property bool ownShadow: true
+	// How far the case is tinted toward dimColor, 0 to 1: a flying case going into or out of the grid while an open
+	// album dims it (AlbumView's dimming) takes on the dimming step by step, so it never jumps when it lands or
+	// lifts off. A case in a grid cell is dimmed with the grid instead.
+	property real dimAmount: 0
+	property color dimColor: Theme.background
+	// Room around the case's rect for what is drawn outside it while tinted: its depth, its shadow (also floating),
+	// and the corners of a turned case. A quarter of its longer side covers a turn of up to 14 degrees.
+	readonly property real tintMarginShare: 0.25
+	readonly property real tintMargin: Math.max(albumCase.width, albumCase.height) * albumCase.tintMarginShare
+		+ Theme.floatingShadowShift
 
 	// The case's shapes, rebuilt once however many of the values they depend on change together: a flight moves,
 	// grows and turns the case every frame, and a binding would rebuild them (and Qt Quick redo every shape) for each
-	// value, which made flights stall. Only the horizontal place changes the shapes (themes.control_offset); a vertical
-	// move just shifts them, so y is left out and scrolling never rebuilds a case.
+	// value, which made flights stall. Only the horizontal place changes the shapes (themes.control_offset), with the
+	// window's width (the depth follows the place across the window); a vertical move just shifts them, so y is left
+	// out and scrolling never rebuilds a case. The case stage rebuilds them itself after setting each flight step;
+	// otherwise they are rebuilt in Qt Quick's polish step, in the frame the change shows in.
 	property var geometry: factory.emptyGeometry()
-	property bool geometryOutdated: true
-	function outdateGeometry() {
-		if (albumCase.geometryOutdated)
-			return
-		albumCase.geometryOutdated = true
-		Qt.callLater(albumCase.updateGeometry)
-	}
-	// Rebuilds the shapes now if anything changed; the case stage calls it after setting each flight step.
+	readonly property var geometryInputs: [albumCase.trayColor, albumCase.windowX, albumCase.width, albumCase.height,
+		albumCase.angle, factory.viewWidth, factory.viewHeight]
+	property var builtInputs: []
+	// Rebuilds the shapes now if anything they depend on changed.
 	function updateGeometry() {
-		if (!albumCase.geometryOutdated)
+		const inputs = albumCase.geometryInputs
+		if (inputs.every((input, index) => input === albumCase.builtInputs[index]))
 			return
-		albumCase.geometryOutdated = false
+		albumCase.builtInputs = inputs
 		albumCase.geometry = factory.geometry(albumCase.trayColor, albumCase.windowX, 0, albumCase.width, albumCase.height,
 			albumCase.angle)
 	}
-	onWindowXChanged: albumCase.outdateGeometry()
-	onWidthChanged: albumCase.outdateGeometry()
-	onHeightChanged: albumCase.outdateGeometry()
-	onAngleChanged: albumCase.outdateGeometry()
-	onTrayColorChanged: albumCase.outdateGeometry()
-	Component.onCompleted: albumCase.updateGeometry()
+	OncePerFrame {
+		inputs: albumCase.geometryInputs
+		onUpdate: albumCase.updateGeometry()
+	}
 
-	CaseItem {
-		geometry: albumCase.geometry
-		caseColors: albumCase.caseColors
-		segments: []
-		scratchImage: factory.scratchUrl(albumCase.key)
-		textureData: factory.texture(albumCase.trayColor, albumCase.artworkUrl)
-		shellLayer: false
-		lightOriginX: albumCase.windowX
-		lightOriginY: albumCase.windowY
-		shadowShift: Qt.point(Theme.floatingShadowX * albumCase.floating, Theme.floatingShadowY * albumCase.floating)
-		shadowShown: albumCase.ownShadow
+	// The case is drawn in this, larger than the case's rect by the tint margin all round, so a tinted case's layer
+	// holds all of it at its own size (a layer is the size of its item; one with a larger source rect would squeeze
+	// the case into the case's rect).
+	Item {
+		id: tinted
+		x: -albumCase.tintMargin
+		y: -albumCase.tintMargin
+		width: albumCase.width + 2 * albumCase.tintMargin
+		height: albumCase.height + 2 * albumCase.tintMargin
+		layer.enabled: albumCase.dimAmount > 0
+		layer.effect: ShaderEffect {
+			property color tint: albumCase.dimColor
+			property real amount: albumCase.dimAmount
+			fragmentShader: "qrc:/shaders/tint.frag.qsb"
+		}
+
+
+		CaseItem {
+			x: albumCase.tintMargin
+			y: albumCase.tintMargin
+			geometry: albumCase.geometry
+			caseColors: albumCase.caseColors
+			segments: []
+			scratchImage: factory.scratchUrl(albumCase.key)
+			textureData: factory.texture(albumCase.trayColor, albumCase.artworkUrl)
+			shellLayer: false
+			lightOriginX: albumCase.windowX
+			lightOriginY: albumCase.windowY
+			shadowShift: Qt.point(Theme.floatingShadowX * albumCase.floating, Theme.floatingShadowY * albumCase.floating)
+			shadowShown: albumCase.ownShadow
+		}
 	}
 }

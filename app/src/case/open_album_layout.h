@@ -27,10 +27,15 @@ public:
 	// The open album in the main window's album page (pageX, pageY, pageWidth, pageHeight, window coordinates), as
 	// PlayerWindow.place_album_header and shrink_album_side_room place it: below a width the room beside the album
 	// shrinks, the page's margin first, then the room beside a portrait case, down to the case reaching over its own
-	// margins. Returns the presentation's rect in the window (x, y, width, height), sideRoom, and layouts() for it.
-	// portrait says which layout's case the room is measured from.
+	// margins. With the app's frame (openingLeft and openingRight: the frame opening's sides, window x) the room
+	// from the opening to the page counts too, and the page's right margin leaves the album the same room to the
+	// opening's right edge as to its left (clear of the album scroll bar's band); without it (NaN) neither counts
+	// and the right margin mirrors the left. Returns the presentation's rect in the window (x, y, width, height),
+	// sideRoom, and layouts() for it. portrait says which layout's case the room is measured from; topRoom is the room
+	// above it (place_album_header's header_top_gap: WINDOW_MARGIN - FRAME_BAND beside the logo, none compact).
 	Q_INVOKABLE QVariantMap presentation(qreal pageX, qreal pageY, qreal pageWidth, qreal pageHeight, qreal windowWidth,
-		bool portrait, const QString &title, const QStringList &numbers, const QString &fontFamily) const;
+		qreal openingLeft, qreal openingRight, qreal topRoom, bool portrait, const QString &title,
+		const QStringList &numbers, const QString &fontFamily) const;
 
 	// QRectF::toRect(), which places the Python app's widgets: the rect on whole pixels.
 	Q_INVOKABLE QRectF wholeRect(const QRectF &rect) const { return QRectF(rect.toRect()); }
@@ -46,7 +51,20 @@ public:
 	Q_INVOKABLE QVariantMap booklet(const QRectF &rect, qreal presentationX, qreal windowWidth, const QString &title,
 		const QStringList &numbers, const QString &fontFamily) const;
 
+	// main.NowPlayingCover, the case under "NOW PLAYING", for a cover widget width wide whose left edge is at coverX in
+	// a window windowWidth wide: height, the widget's height for that width (heightForWidth); and for a widget of
+	// coverHeight (it can be squeezed shorter): caseRect (image_rect, in the widget), shadowBottom (the bottom of the
+	// case's shadow, NowPlayingPanel.balance_title_gap), faceTop (the top of the raised case's face, where
+	// ArtworkHeading.gap ends), centerX (case_center_x, the
+	// middle of the case's face) and widestLeft/widestRight (widest_case_span, where the face's edges are when the
+	// case fills the width; the track title is drawn between them).
+	Q_INVOKABLE QVariantMap nowPlayingCover(qreal coverX, qreal width, qreal coverHeight, qreal windowWidth) const;
+
 	// The scroll bar's knob (QStyleSheetStyle's handle): its top and length in a groove of grooveLength for a list
 	// scrolled to value of maximum, showing pageStep rows.
+	// AlbumGrid.set_album_scale, fitted_icon_size and update_grid_size: the grid's case at percent (whole pixels),
+	// shrunk to the view's width less 12 when wider, and the cell around it: iconWidth, iconHeight, cellWidth,
+	// cellHeight. horizontalSpacing and verticalSpacing are the album spacing settings.
+	Q_INVOKABLE QVariantMap gridCell(int percent, qreal viewWidth, int horizontalSpacing, int verticalSpacing) const;
 	Q_INVOKABLE QVariantMap scrollKnob(int grooveLength, int value, int maximum, int pageStep) const;
 };

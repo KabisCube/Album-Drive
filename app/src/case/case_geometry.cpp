@@ -149,17 +149,14 @@ QVariantMap gradientStop(double position, const QColor &color)
 	return {{QStringLiteral("position"), position}, {QStringLiteral("color"), color.name(QColor::HexArgb)}};
 }
 
-QVariantMap linearGradient(const QPointF &start, const QPointF &end, const QVariantList &stops)
+QVariantMap gradientStops(const QVariantList &stops)
 {
-	return {{QStringLiteral("x1"), start.x()}, {QStringLiteral("y1"), start.y()},
-			{QStringLiteral("x2"), end.x()}, {QStringLiteral("y2"), end.y()}, {QStringLiteral("stops"), stops}};
+	return {{QStringLiteral("stops"), stops}};
 }
 
-// case_finish.reflection_gradient with SHARED_LIGHT (variant 0: no extra glow terms).
-QVariantMap reflectionGradient(const QRectF &lightingRect, const QColor &ambient)
+// case_finish.reflection_gradient with SHARED_LIGHT (variant 0: no extra glow terms): its stops; themeLight places it.
+QVariantMap reflectionGradient(const QColor &ambient)
 {
-	const double angle = qDegreesToRadians(kLightDirectionDegrees);
-	const QPointF reach(std::cos(angle) * lightingRect.width() * kLightReach, std::sin(angle) * lightingRect.height() * kLightReach);
 	QVariantList stops;
 	for (int step = 0; step <= kReflectionSteps; ++step) {
 		const double position = double(step) / kReflectionSteps;
@@ -175,10 +172,10 @@ QVariantMap reflectionGradient(const QRectF &lightingRect, const QColor &ambient
 		color.setAlpha(int(pythonRound(kReflectionBaseAlpha + kLightStrength * (kGlowShare * glow + kFlareShare * flare))));
 		stops.append(gradientStop(position, color));
 	}
-	return linearGradient(lightingRect.center() - reach, lightingRect.center() + reach, stops);
+	return gradientStops(stops);
 }
 
-QVariantMap shadeGradient(const QRectF &lightingRect, const QColor &background)
+QVariantMap shadeGradient(const QColor &background)
 {
 	QVariantList stops;
 	for (const ShadeStop &stop : kShadeStops) {
@@ -186,7 +183,7 @@ QVariantMap shadeGradient(const QRectF &lightingRect, const QColor &background)
 		color.setAlpha(stop.alpha);
 		stops.append(gradientStop(stop.position, color));
 	}
-	return linearGradient(lightingRect.topLeft(), lightingRect.bottomRight(), stops);
+	return gradientStops(stops);
 }
 
 } // namespace
@@ -329,12 +326,19 @@ QImage paintScratchOverlay(const QJsonArray &scratches)
 	return overlay;
 }
 
-QVariantMap themePalette(const QColor &background, const QSizeF &view)
+CaseLight themeLight(const QSizeF &view)
 {
 	const QRectF lightingRect(QPointF(0, 0), view);
+	const double angle = qDegreesToRadians(kLightDirectionDegrees);
+	const QPointF reach(std::cos(angle) * lightingRect.width() * kLightReach, std::sin(angle) * lightingRect.height() * kLightReach);
+	return {lightingRect.center() - reach, lightingRect.center() + reach, lightingRect.topLeft(), lightingRect.bottomRight()};
+}
+
+QVariantMap themePalette(const QColor &background)
+{
 	const QColor frame = caseFrameColor(background);
-	const QVariantMap reflection = reflectionGradient(lightingRect, background);
-	const QVariantMap shade = shadeGradient(lightingRect, background);
+	const QVariantMap reflection = reflectionGradient(background);
+	const QVariantMap shade = shadeGradient(background);
 	auto colorsOf = [](const QVariantMap &gradient) {
 		QVariantList colors;
 		for (const QVariant &stop : gradient.value(QStringLiteral("stops")).toList())

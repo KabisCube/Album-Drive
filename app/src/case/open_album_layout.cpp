@@ -63,12 +63,10 @@ const QString kSectionSample = QStringLiteral("AgjÉ0123456789");
 constexpr int kScrollBarWidth = 60;
 constexpr int kScrollBarSide = 6;
 constexpr int kScrollKnobMinimum = 36 + 2 * 12;
-// main.py: ALBUM_PAGE_SIDE, ALBUM_ROOM_SHRINK_WIDTH and MIN_ALBUM_SIDE_ROOM; place_album_header's top room
-// (header_top_gap, 8 in every dump).
+// main.py: ALBUM_PAGE_SIDE, ALBUM_ROOM_SHRINK_WIDTH and MIN_ALBUM_SIDE_ROOM.
 constexpr double kAlbumPageSide = 16.0;
 constexpr double kAlbumRoomShrinkWidth = 950.0;
 constexpr double kMinAlbumSideRoom = 4.0;
-constexpr double kAlbumPageTopRoom = 8.0;
 constexpr double kPortraitSideRoom = 16.0;
 // scroll_shadows.halftone_mask
 constexpr int kHalftoneSpacing = 6;
@@ -84,21 +82,24 @@ QPointF controlOffset(double windowCenterX, double windowWidth, double depth)
 	return QPointF(position * depth, depth);
 }
 
-QRectF fittedWith(const QRectF &rect, double depth, double shadowDepth)
+// onFloor: case_shell.fitted_case_rect's bottom, the case sat on the floor of the room with any spare height above.
+QRectF fittedWith(const QRectF &rect, double depth, double shadowDepth, bool onFloor = false)
 {
 	const QPointF shadow = raised::controlShadow(shadowDepth);
 	const QRectF available = rect.adjusted(depth - shadow.x(), depth, -depth, -shadow.y());
 	const QSizeF room(std::max(0.0, available.width()), std::max(0.0, available.height()));
 	QRectF target(QPointF(), QSizeF(kCaseWidth, kCaseHeight).scaled(room, Qt::KeepAspectRatio));
 	target.moveCenter(available.center());
+	if (onFloor)
+		target.moveBottom(available.bottom());
 	return target;
 }
 
 // case_shell.fitted_case_rect
-QRectF fittedCaseRect(const QRectF &rect)
+QRectF fittedCaseRect(const QRectF &rect, bool onFloor = false)
 {
-	const double width = fittedWith(rect, 0, 0).width();
-	return fittedWith(rect, caseDepth(width), caseShadowDepth(width));
+	const double width = fittedWith(rect, 0, 0, onFloor).width();
+	return fittedWith(rect, caseDepth(width), caseShadowDepth(width), onFloor);
 }
 
 QRectF caseEdge(const QRectF &target)
@@ -340,12 +341,14 @@ QVariantMap OpenAlbumLayout::layouts(qreal presentationX, qreal width, qreal hei
 }
 
 QVariantMap OpenAlbumLayout::presentation(qreal pageX, qreal pageY, qreal pageWidth, qreal pageHeight,
-	qreal windowWidth, bool portrait, const QString &title, const QStringList &numbers, const QString &fontFamily) const
+	qreal windowWidth, qreal openingLeft, qreal openingRight, qreal topRoom, bool portrait, const QString &title,
+	const QStringList &numbers, const QString &fontFamily) const
 {
 	// The rooms depend on the case, which depends on them; the Python app lays out again until they settle.
 	constexpr int kSettleRounds = 4;
-	// The room from the window's opening to the page: the rewrite has no window frame of its own, so none.
-	constexpr double frameRoom = 0;
+	const bool framed = !std::isnan(openingLeft) && !std::isnan(openingRight);
+	// place_album_header: the room from the frame's opening to the page (frame_room).
+	const double frameRoom = framed ? pageX - openingLeft : 0;
 	double faceInset = 0;
 	double pageRoom = kAlbumPageSide;
 	double sideRoom = kPortraitSideRoom;
@@ -358,9 +361,11 @@ QVariantMap OpenAlbumLayout::presentation(qreal pageX, qreal pageY, qreal pageWi
 		const double adjustable = room - frameRoom - faceInset;
 		pageRoom = std::max(0.0, std::min(kAlbumPageSide, adjustable));
 		sideRoom = std::max(-faceInset, std::min(kPortraitSideRoom, adjustable - pageRoom));
-		// The page's right margin mirrors its left one (no scroll bar column beside it in the rewrite).
-		rect = QRectF(pageX + pageRoom, pageY + kAlbumPageTopRoom, std::max(1.0, pageWidth - 2 * pageRoom),
-			std::max(1.0, pageHeight - kAlbumPageTopRoom));
+		// place_album_header: as much room to the opening's right edge as to its left one.
+		const double rightMargin = framed
+			? std::max(0.0, pageX + pageWidth - openingRight + (pageX + pageRoom - openingLeft)) : pageRoom;
+		rect = QRectF(pageX + pageRoom, pageY + topRoom, std::max(1.0, pageWidth - pageRoom - rightMargin),
+			std::max(1.0, pageHeight - topRoom));
 		layout = layouts(rect.x(), rect.width(), rect.height(), sideRoom, windowWidth, title, numbers, fontFamily);
 		// CaseFront.body_rect: the case's face with the thickness it leans away from, in the front widget.
 		const QVariantMap front = layout.value(portrait ? QStringLiteral("portrait") : QStringLiteral("landscape"))
@@ -433,14 +438,62 @@ QVariantMap OpenAlbumLayout::booklet(const QRectF &rect, qreal presentationX, qr
 		{QStringLiteral("grooveBottom"), gap - kGrooveBottomBelowGap}};
 }
 
+QVariantMap OpenAlbumLayout::gridCell(int percent, qreal viewWidth, int horizontalSpacing, int verticalSpacing) const
+{
+	// case_geometry.GRID_CASE_WIDTH, and the cell's room around the case before the spacing settings.
+	constexpr double kGridCaseWidth = 328.0;
+	constexpr double kPercent = 100.0;
+	constexpr double kCellSideRoom = 12.0;
+	constexpr double kCellVerticalRoom = 16.0;
+	constexpr int kViewSideRoom = 12;
+	const QSize icon(int(std::nearbyint(kGridCaseWidth * percent / kPercent)),
+		int(std::nearbyint(kGridCaseWidth * kCaseHeight / kCaseWidth * percent / kPercent)));
+	const int available = std::max(1, int(viewWidth) - kViewSideRoom);
+	const QSize fitted = icon.width() > available ? icon.scaled(available, icon.height(), Qt::KeepAspectRatio) : icon;
+	const double shrink = double(fitted.width()) / std::max(1, icon.width());
+	return {{QStringLiteral("iconWidth"), fitted.width()}, {QStringLiteral("iconHeight"), fitted.height()},
+		{QStringLiteral("cellWidth"), int(std::nearbyint(fitted.width() + (kCellSideRoom + horizontalSpacing) * shrink))},
+		{QStringLiteral("cellHeight"), int(std::nearbyint(fitted.height() + (kCellVerticalRoom + verticalSpacing) * shrink))}};
+}
+
 QVariantMap OpenAlbumLayout::scrollKnob(int grooveLength, int value, int maximum, int pageStep) const
 {
 	// QCommonStyle's SC_ScrollBarSlider with the style sheet's knob minimum.
-	int length = grooveLength;
-	if (maximum > 0) {
-		length = int(qint64(pageStep) * grooveLength / (qint64(maximum) + pageStep));
-		length = std::min(grooveLength, std::max(kScrollKnobMinimum, length));
-	}
+	// With nothing to scroll (a bar that is hidden but still laid out) the knob fills the groove at the top.
+	if (maximum <= 0 || qint64(maximum) + pageStep <= 0)
+		return {{QStringLiteral("top"), 0}, {QStringLiteral("length"), grooveLength}};
+	int length = int(qint64(pageStep) * grooveLength / (qint64(maximum) + pageStep));
+	length = std::min(grooveLength, std::max(kScrollKnobMinimum, length));
 	const int top = sliders::positionFromValue(0, maximum, value, grooveLength - length);
 	return {{QStringLiteral("top"), top}, {QStringLiteral("length"), length}};
+}
+
+namespace {
+// main.NowPlayingCover: setContentsMargins(10, 0, 10, 0), and the least size it keeps (setMinimumSize(64, 64)).
+constexpr double kCoverSideMargin = 10.0;
+constexpr double kCoverLeastHeight = 64.0;
+// widest_case_span: the room it fits the case in is this many times as tall as it is wide (so only the width counts).
+constexpr double kWidestRoomTallness = 4.0;
+}  // namespace
+
+QVariantMap OpenAlbumLayout::nowPlayingCover(qreal coverX, qreal width, qreal coverHeight, qreal windowWidth) const
+{
+	const double contentWidth = width - 2 * kCoverSideMargin;
+	// heightForWidth, with Python's round (halves to even).
+	const double height = std::max(kCoverLeastHeight, std::nearbyint(std::max(1.0, contentWidth) * kCaseHeight / kCaseWidth));
+	const QRectF contents(kCoverSideMargin, 0, contentWidth, coverHeight);
+	const QRectF caseRect = fittedCaseRect(contents, true);
+	const double shift = controlOffset(coverX + caseRect.center().x(), windowWidth, caseDepth(caseRect.width())).x();
+	QRectF room = contents;
+	room.setHeight(room.width() * kWidestRoomTallness);
+	const QRectF widest = fittedCaseRect(room);
+	const double widestShift = controlOffset(coverX + widest.center().x(), windowWidth, caseDepth(widest.width())).x();
+	const double shadowBottom = caseRect.bottom() + raised::controlShadow(caseShadowDepth(caseRect.width())).y();
+	return {{QStringLiteral("height"), height}, {QStringLiteral("caseRect"), caseRect},
+		{QStringLiteral("shadowBottom"), shadowBottom},
+		{QStringLiteral("faceTop"), caseRect.top() - controlOffset(coverX + caseRect.center().x(), windowWidth,
+			caseDepth(caseRect.width())).y()},
+		{QStringLiteral("centerX"), caseRect.center().x() - shift},
+		{QStringLiteral("widestLeft"), widest.left() - widestShift},
+		{QStringLiteral("widestRight"), widest.right() - widestShift}};
 }

@@ -1,0 +1,95 @@
+import QtQuick
+
+// A dialog with the app's own frame (window_frame.use_app_frame on a QDialog): a window of its own whose frame has a
+// title bar with only the close button and the window's title in it, and resize grips. With the system's frame the
+// system draws the frame instead. Its content goes inside; the holder places it from contentLeft, contentTop and
+// contentRight, and from contentBottom when the frame has no footer.
+Window {
+	id: dialog
+	required property bool appFrame
+	// themes.has_dark_base: the settings window's content sits on the darker panel base and its frame is in the
+	// background; another dialog's frame is in the panel shade (FrameBackdrop.paintEvent) around content on the
+	// background.
+	property bool darkBase: false
+	// The frame's opening (WindowFrame): a footer the frame grows up around (set_footer), and the columns merged
+	// into its left and right bands (merge_side, merge_right).
+	property alias footerTop: frame.footerTop
+	property alias leftColumnRight: frame.leftColumnRight
+	property alias rightColumnLeft: frame.rightColumnLeft
+	default property alias content: body.data
+	// QDialog.accept and reject; closing the window rejects it.
+	signal accepted()
+	signal rejected()
+
+	// window_frame: FRAME_BAND, TITLE_BAR_HEIGHT, TITLE_CONTENT_OVERLAP and TITLE_TEXT_INDENT.
+	readonly property real frameBand: 8
+	readonly property real titleBarHeight: 32
+	readonly property real titleContentOverlap: 8
+	readonly property real titleTextIndent: 12
+	// WindowFrame.set_content_top: the frame's margins around the window's own layout (none with the system's
+	// frame); with a footer there is none below it.
+	readonly property real contentLeft: dialog.appFrame ? dialog.frameBand : 0
+	readonly property real contentRight: dialog.contentLeft
+	readonly property real contentTop: dialog.appFrame ? dialog.titleBarHeight - dialog.titleContentOverlap : 0
+	readonly property real contentBottom: dialog.appFrame && isNaN(dialog.footerTop) ? dialog.frameBand : 0
+
+	flags: dialog.appFrame ? Qt.Dialog | Qt.FramelessWindowHint : Qt.Dialog
+	// With the app's frame the window is see-through, so its rounded corners show the desktop past them.
+	color: "transparent"
+
+	property bool finishing: false
+	function finish(accepted) {
+		dialog.finishing = true
+		dialog.close()
+		dialog.finishing = false
+		if (accepted)
+			dialog.accepted()
+		else
+			dialog.rejected()
+	}
+	function accept() { dialog.finish(true) }
+	function reject() { dialog.finish(false) }
+	onClosing: {
+		if (!dialog.finishing)
+			dialog.rejected()
+	}
+
+	Rectangle {
+		anchors.fill: parent
+		color: dialog.darkBase ? Theme.panel : Theme.background
+		radius: dialog.appFrame ? frame.outerRadius : 0
+	}
+	WindowFrame {
+		id: frame
+		anchors.fill: parent
+		visible: dialog.appFrame
+		titleHeight: dialog.titleBarHeight
+		titleLeft: 0
+		// FrameBackdrop.paintEvent: nothing is merged into a dialog's title bar.
+		besideTop: Math.max(dialog.frameBand, dialog.titleBarHeight)
+		faceColor: dialog.darkBase ? Theme.background : Theme.panel
+		canMaximize: false
+	}
+	// TitleBar's title label: the window's title in the main font, left in the bar past its margin; QPainter's
+	// drawText centres a line of the font's height (QFontMetrics, a pixel less than Text's own line) on the bar.
+	Text {
+		visible: dialog.appFrame
+		x: dialog.titleTextIndent
+		y: (dialog.titleBarHeight - controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize).height) / 2
+		text: dialog.title
+		color: Theme.text
+		font.family: Theme.fontFamily
+		font.pixelSize: Theme.mainFontSize
+		font.bold: true
+	}
+	Item {
+		id: body
+		anchors.fill: parent
+	}
+	WindowEdges {
+		anchors.fill: parent
+		visible: dialog.appFrame
+		frame: frame
+		closeOnly: true
+	}
+}

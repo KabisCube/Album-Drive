@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Quick Concurrent Multimedia)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Quick Concurrent Multimedia ShaderTools)
 qt_standard_project_setup(REQUIRES 6.5)
 # Qt's recommended setting for QML files in sub-folders (https://doc.qt.io/qt-6/qt-cmake-policy-qtp0004.html).
 qt_policy(SET QTP0004 NEW)
@@ -29,7 +29,9 @@ add_library(album_drive_core STATIC
 	src/controls/slider_math.cpp src/controls/slider_math.h
 	src/library/album_list_model.cpp src/library/album_list_model.h
 	src/library/folder_browser.cpp src/library/folder_browser.h
+	src/library/folder_listing.cpp src/library/folder_listing.h
 	src/library/library_scan.cpp src/library/library_scan.h
+	src/settings/app_settings.cpp src/settings/app_settings.h
 	src/tags/tag_fields.cpp src/tags/tag_fields.h
 	src/theme/artwork_theme.cpp src/theme/artwork_theme.h
 	src/theme/color_rules.cpp src/theme/color_rules.h
@@ -64,6 +66,8 @@ target_link_libraries(library_scan_dump PRIVATE album_drive_core)
 
 qt_add_executable(album-drive src/main.cpp src/playback/playback.cpp src/playback/playback.h)
 target_link_libraries(album-drive PRIVATE album_drive_core Qt6::Quick Qt6::Multimedia)
+# The QML type registrations Qt generates include the QML_ELEMENT headers by name.
+target_include_directories(album-drive PRIVATE src/qml_support)
 set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(album-drive
 	URI AlbumDrive
@@ -73,5 +77,12 @@ qt_add_qml_module(album-drive
 		qml/FolderTree.qml qml/NowPlaying.qml qml/TransportBar.qml qml/Drive.qml
 		qml/CaseItem.qml qml/CaseTexture.qml qml/FilledPath.qml qml/RaisedButton.qml qml/RaisedKnob.qml qml/Booklet.qml qml/TimelineSlider.qml qml/VolumeSlider.qml
 		qml/TrackTable.qml qml/TrackRow.qml qml/TrackScrollBar.qml qml/EdgeFade.qml qml/CaseShadow.qml
+		qml/WindowFrame.qml qml/WindowEdges.qml qml/TitleButton.qml qml/Logo.qml
+		qml/MarqueeTitle.qml qml/AlbumHeader.qml qml/AlbumScaleIcon.qml qml/SortDropdown.qml qml/DropdownPopup.qml
+		qml/FramedWindow.qml qml/FolderPicker.qml qml/SettingsWindow.qml qml/ThemedField.qml
+	SOURCES
+		src/qml_support/once_per_frame.cpp src/qml_support/once_per_frame.h
 )
+# A flying case tinted as the dimmed grid behind an open album is (AlbumCase.qml).
+qt_add_shaders(album-drive shaders PREFIX / FILES shaders/tint.frag)
 qt_add_resources(album-drive fonts PREFIX /fonts BASE ../assets/fonts FILES ../assets/fonts/AlbumRound-Bold.ttf)

@@ -34,6 +34,8 @@ class AlbumListModel : public QAbstractListModel
 	Q_PROPERTY(int count READ count NOTIFY countChanged)
 	Q_PROPERTY(bool scanning READ scanning NOTIFY scanningChanged)
 	Q_PROPERTY(QString folder READ folder NOTIFY folderChanged)
+	// PlayerWindow.apply_album_sort's modes: alphabetical, oldest, newest or custom.
+	Q_PROPERTY(QString sortMode READ sortMode WRITE setSortMode NOTIFY sortModeChanged)
 
 public:
 	enum Role {
@@ -55,6 +57,8 @@ public:
 	int count() const;
 	bool scanning() const;
 	QString folder() const;
+	QString sortMode() const { return m_sortMode; }
+	void setSortMode(const QString &mode);
 
 	// Scans folder and shows its albums; an older scan still running is cancelled and its result dropped.
 	Q_INVOKABLE void scan(const QString &folder);
@@ -70,13 +74,17 @@ signals:
 	void countChanged();
 	void scanningChanged();
 	void folderChanged();
+	void sortModeChanged();
 
 private:
 	void finished();
+	// Puts m_albums in the sort mode's order (the model is reset around it by the caller).
+	void sortAlbums();
 
 	ArtworkStore *m_artworks;
 	QVector<ScannedAlbum> m_albums;
 	QString m_folder;
+	QString m_sortMode = QStringLiteral("newest");
 	QFutureWatcher<QVector<ScannedAlbum>> m_watcher;
 	std::shared_ptr<std::atomic_bool> m_cancel;
 };

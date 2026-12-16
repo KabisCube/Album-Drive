@@ -1,24 +1,26 @@
 import QtQuick
 
-// ResponsiveTransport's desktop row: play or pause, previous, the timeline, next and the volume, each centred in a
-// row of desktopRowHeight and lifted by trimTop.
+// adaptive_workspace.ResponsiveTransport: play or pause, previous, the timeline, next and the volume. On the desktop
+// (mix 0) they sit in one row; in the compact layout (mix 1) the timeline takes the whole width on top and the
+// buttons a row below, play on the window's middle line, with Back on the left on the album page, the playing
+// album's shortcut when its case can't be clicked, and the volume when it fits. Every control moves between its two
+// places as the mix goes, on whole pixels.
 Item {
 	id: transport
 	// Set by the window: the transport's left edge in the window and the window's width, for the buttons' lean.
 	required property real windowX
 	required property real viewWidth
-	// main.py: DESKTOP_TRANSPORT_GAP, TRANSPORT_TRIM_TOP and the desktop sizes of each control.
-	readonly property real gap: 12
-	readonly property real trimTop: 9
-	readonly property real desktopRowHeight: 86
-	readonly property real buttonWidth: 88
-	readonly property real playHeight: 86
-	readonly property real skipHeight: 74
-	readonly property real seekHeight: 60
-	// The volume slider: its 100 px groove and the headroom on each side.
-	readonly property real volumeWidth: 124
-	readonly property real volumeHeight: 48
-	readonly property real percent: 100
+	// Set by the window: the desktop to compact mix (AdaptiveWorkspace.mode_mix), whether Back shows
+	// (update_compact_navigation) and whether the album shortcut is wanted (update_album_shortcut) and has an album
+	// to open (set_controls).
+	property real mix: 0
+	property bool backShown: false
+	property bool albumWanted: false
+	property bool albumEnabled: false
+	// The shared button text size (ButtonTextSizing), for Back.
+	property int textSize: Theme.buttonFontSize
+	signal backClicked()
+	signal albumClicked()
 	// Set by the window: whether Next has a track or an album to go to (PlayerWindow.set_controls).
 	property bool nextEnabled: true
 	// Set by the window: whether an album's tracks are queued, which play and previous need.
@@ -35,17 +37,161 @@ Item {
 		function onSeekableChanged() { transport.checkSeekable() }
 	}
 
-	function rowY(controlHeight) {
-		return (transport.desktopRowHeight - controlHeight) / 2 - transport.trimTop
+	// adaptive_workspace: DESKTOP_TRANSPORT_GAP, TRANSPORT_TRIM_TOP and _BOTTOM, BACK_GAP, MINIMUM_GAP_SHARE; the
+	// compact row's gap and the gap below the timeline (compact_row_gap); CONTROL_HEADROOM.
+	readonly property real desktopGap: 12
+	readonly property real trimTop: 9
+	readonly property real trimBottom: 10
+	readonly property real backGap: 24
+	readonly property real minimumGapShare: 0.2
+	readonly property real compactGap: 8
+	readonly property real compactRowGap: -6
+	readonly property real controlHeadroom: 12
+	// The controls' sizes (update_button_sizes: faces of TRANSPORT_PLAY_HEIGHT 44 and TRANSPORT_SKIP_HEIGHT 32 with
+	// their headroom and shadows; ThemedButton.sizeHint 64 wide; the timeline's and volume's heights; the volume's
+	// 100 px groove and headroom), and the compact row's faces (64 and 44 wide).
+	readonly property real playHeight: 86
+	readonly property real skipHeight: 74
+	readonly property real seekHeight: 60
+	readonly property real volumeWidth: 124
+	readonly property real volumeHeight: 48
+	readonly property real iconButtonWidth: 64 + 2 * transport.controlHeadroom
+	readonly property real compactPlayWidth: 64 + 2 * transport.controlHeadroom
+	readonly property real compactSkipWidth: 44 + 2 * transport.controlHeadroom
+	// ThemedButton.sizeHint for text: its advance and 40, with the headroom on both sides.
+	readonly property real textRoom: 40
+	readonly property real backWidth: controls.textAdvance("Back", Theme.fontFamily, Theme.buttonFontSize)
+		+ transport.textRoom + 2 * transport.controlHeadroom
+	readonly property real percent: 100
+
+	readonly property real desktopHeight: Math.max(transport.playHeight, transport.skipHeight, transport.seekHeight,
+		transport.volumeHeight)
+	readonly property real rowHeight: Math.max(transport.playHeight, transport.skipHeight,
+		transport.backShown ? transport.skipHeight : 0)
+	readonly property real mobileHeight: transport.seekHeight + transport.compactRowGap + transport.rowHeight
+	readonly property real trim: transport.trimTop * (1 - transport.mix)
+	// Its height in the compact layout, once the mix is through.
+	readonly property real compactHeight: Math.round(transport.mobileHeight - transport.trimBottom)
+	implicitHeight: Math.round(transport.desktopHeight + (transport.mobileHeight - transport.desktopHeight) * transport.mix
+		- transport.trim - transport.trimBottom)
+
+	function lerpRect(start, end, amount) {
+		return Qt.rect(start.x + (end.x - start.x) * amount, start.y + (end.y - start.y) * amount,
+			start.width + (end.width - start.width) * amount, start.height + (end.height - start.height) * amount)
+	}
+	// A rect lerped between its two places, lifted by the trim and put on whole pixels (QRectF.toRect).
+	function placed(from, to) {
+		const between = transport.lerpRect(from, to, transport.mix)
+		return openLayout.wholeRect(Qt.rect(between.x, between.y - transport.trim, between.width, between.height))
 	}
 
+	// Once the volume no longer fits in the compact row, it shrinks away where it was last shown.
+	property var lastVolumeRect: null
+	// ResponsiveTransport.arrange (with compact_volume, as on a computer).
+	readonly property var places: {
+		const width = transport.width
+		const order = ["play", "previous", "seek", "next", "volume"]
+		const heights = {play: transport.playHeight, previous: transport.skipHeight, seek: transport.seekHeight,
+			next: transport.skipHeight, volume: transport.volumeHeight}
+		const widths = {play: transport.iconButtonWidth, previous: transport.iconButtonWidth,
+			next: transport.iconButtonWidth, volume: transport.volumeWidth}
+		widths.seek = Math.max(1, width - widths.play - widths.previous - widths.next - widths.volume
+			- 4 * transport.desktopGap)
+		const desktop = {}
+		let x = 0
+		for (const name of order) {
+			desktop[name] = Qt.rect(x, (transport.desktopHeight - heights[name]) / 2, widths[name], heights[name])
+			x += widths[name] + transport.desktopGap
+		}
 
+		const back = transport.backShown
+		const playWidth = transport.compactPlayWidth
+		const skipWidth = transport.compactSkipWidth
+		// A hidden album button gives its room back, so the row can centre without it.
+		const hasAlbum = transport.albumWanted
+		const start = back ? transport.backWidth + transport.backGap : 0
+		// Play sits on the window's centre line; the rest of the row hangs off either side of it.
+		let playX = (width - playWidth) / 2
+		// Tighten the gaps (measured between visible faces) before dropping the volume or moving the row off-centre.
+		const smallest = (transport.compactGap + 2 * transport.controlHeadroom) * transport.minimumGapShare
+			- 2 * transport.controlHeadroom
+		const leftButtons = hasAlbum ? 2 : 1
+		const leftRoom = (playX - start - leftButtons * skipWidth) / leftButtons
+		const rightRoom = (width - playX - playWidth - skipWidth - widths.volume) / 2
+		let gap = transport.compactGap
+		if (Math.min(gap, leftRoom, rightRoom) >= smallest)
+			gap = Math.min(gap, leftRoom, rightRoom)
+		else
+			gap = Math.max(smallest, Math.min(gap, leftRoom))
+		let previousX = playX - gap - skipWidth
+		let nextX = playX + playWidth + gap
+		let albumX = previousX - gap - skipWidth
+		const leftmost = hasAlbum ? albumX : previousX
+		// The gap after Back tightens to the same minimum; only then does the row move off-centre.
+		const tightStart = back ? transport.backWidth + smallest : 0
+		let shift = leftmost < start ? Math.max(0, tightStart - leftmost) : 0
+		const albumFits = hasAlbum && nextX + skipWidth + shift <= width
+		if (!albumFits) {
+			gap = Math.max(smallest, Math.min(transport.compactGap, playX - start - skipWidth))
+			previousX = playX - gap - skipWidth
+			nextX = playX + playWidth + gap
+			shift = previousX < start ? Math.max(0, tightStart - previousX) : 0
+		}
+		playX += shift
+		previousX += shift
+		nextX += shift
+		albumX += shift
+		const rowTop = transport.seekHeight + transport.compactRowGap
+		const rowRect = (left, rectWidth, height) => Qt.rect(left, rowTop + (transport.rowHeight - height) / 2,
+			rectWidth, height)
+		const mobile = {seek: Qt.rect(0, 0, width, transport.seekHeight),
+			previous: rowRect(previousX, skipWidth, transport.skipHeight),
+			play: rowRect(playX, playWidth, transport.playHeight),
+			next: rowRect(nextX, skipWidth, transport.skipHeight)}
+		const volumeX = nextX + skipWidth + gap
+		const volumeFits = volumeX + widths.volume <= width
+		const volumeRow = rowRect(volumeX, widths.volume, transport.volumeHeight)
+		mobile.volume = volumeFits || transport.lastVolumeRect === null ? volumeRow : transport.lastVolumeRect
+
+		const result = {}
+		for (const name of order)
+			result[name] = transport.placed(desktop[name], mobile[name])
+		result.album = transport.placed(desktop.previous, albumFits ? rowRect(albumX, skipWidth, transport.skipHeight)
+			: desktop.previous)
+		result.back = openLayout.wholeRect(Qt.rect(0, rowTop + (transport.rowHeight - transport.skipHeight) / 2
+			- transport.trim, transport.backWidth, transport.skipHeight))
+		result.albumShown = albumFits && transport.mix > 0
+		result.volumeFits = volumeFits
+		result.volumeRow = volumeRow
+		result.volumeShown = volumeFits || transport.mix < 1
+		result.volumeOpacity = volumeFits ? 1 : 1 - transport.mix
+		return result
+	}
+	onPlacesChanged: {
+		if (transport.places.volumeFits)
+			transport.lastVolumeRect = transport.places.volumeRow
+	}
+
+	// Its transparent edge may sit under the buttons, so the timeline is first.
+	TimelineSlider {
+		id: timeline
+		x: transport.places.seek.x
+		y: transport.places.seek.y
+		width: transport.places.seek.width
+		height: transport.places.seek.height
+		windowX: transport.windowX + x
+		viewWidth: transport.viewWidth
+		maximum: playback.durationMs
+		value: playback.positionMs
+		enabled: transport.seekEnabled
+		onSeekRequested: (value) => playback.seek(value)
+	}
 	RaisedButton {
 		id: playButton
-		x: 0
-		y: transport.rowY(height)
-		width: transport.buttonWidth
-		height: transport.playHeight
+		x: transport.places.play.x
+		y: transport.places.play.y
+		width: transport.places.play.width
+		height: transport.places.play.height
 		iconName: playback.playing ? "pause" : "play"
 		highlighted: true
 		centerFlatFace: true
@@ -56,10 +202,10 @@ Item {
 	}
 	RaisedButton {
 		id: previousButton
-		x: playButton.x + playButton.width + transport.gap
-		y: transport.rowY(height)
-		width: transport.buttonWidth
-		height: transport.skipHeight
+		x: transport.places.previous.x
+		y: transport.places.previous.y
+		width: transport.places.previous.width
+		height: transport.places.previous.height
 		iconName: "previous"
 		centerFlatFace: true
 		enabled: transport.queued
@@ -67,25 +213,12 @@ Item {
 		viewWidth: transport.viewWidth
 		onClicked: playback.previous()
 	}
-	TimelineSlider {
-		id: timeline
-		x: previousButton.x + previousButton.width + transport.gap
-		y: transport.rowY(height)
-		width: nextButton.x - transport.gap - x
-		height: transport.seekHeight
-		windowX: transport.windowX + x
-		viewWidth: transport.viewWidth
-		maximum: playback.durationMs
-		value: playback.positionMs
-		enabled: transport.seekEnabled
-		onSeekRequested: (value) => playback.seek(value)
-	}
 	RaisedButton {
 		id: nextButton
-		x: transport.width - transport.volumeWidth - transport.gap - width
-		y: transport.rowY(height)
-		width: transport.buttonWidth
-		height: transport.skipHeight
+		x: transport.places.next.x
+		y: transport.places.next.y
+		width: transport.places.next.width
+		height: transport.places.next.height
 		iconName: "next"
 		centerFlatFace: true
 		enabled: transport.nextEnabled
@@ -93,15 +226,50 @@ Item {
 		viewWidth: transport.viewWidth
 		onClicked: playback.next()
 	}
+	// set_paint_opacity: while it shrinks away the volume fades with the compact layout.
 	VolumeSlider {
-		x: transport.width - width
-		y: transport.rowY(height)
-		width: transport.volumeWidth
-		height: transport.volumeHeight
+		visible: transport.places.volumeShown
+		opacity: transport.places.volumeOpacity
+		layer.enabled: opacity < 1
+		x: transport.places.volume.x
+		y: transport.places.volume.y
+		width: transport.places.volume.width
+		height: transport.places.volume.height
 		windowX: transport.windowX + x
 		viewWidth: transport.viewWidth
 		// audio_levels.volume_gain: the music plays at the square of the percentage shown.
 		value: Math.round(Math.sqrt(playback.volume) * transport.percent)
 		onMoved: (value) => playback.volume = Math.pow(value / transport.percent, 2)
+	}
+	// The playing album's shortcut (openPlayingAlbum), fading in with the compact layout, over the others.
+	RaisedButton {
+		visible: transport.places.albumShown
+		opacity: transport.mix
+		layer.enabled: opacity < 1
+		x: transport.places.album.x
+		y: transport.places.album.y
+		width: transport.places.album.width
+		height: transport.places.album.height
+		iconName: "album"
+		centerFlatFace: true
+		enabled: transport.albumEnabled
+		windowX: transport.windowX + x
+		viewWidth: transport.viewWidth
+		onClicked: transport.albumClicked()
+	}
+	readonly property rect backFace: backButton.shapes.faceRect
+	RaisedButton {
+		id: backButton
+		visible: transport.backShown
+		x: transport.places.back.x
+		y: transport.places.back.y
+		width: transport.places.back.width
+		height: transport.places.back.height
+		text: "Back"
+		textSize: transport.textSize
+		centerFlatFace: true
+		windowX: transport.windowX + x
+		viewWidth: transport.viewWidth
+		onClicked: transport.backClicked()
 	}
 }

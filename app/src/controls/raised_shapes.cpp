@@ -1,5 +1,6 @@
 #include "raised_shapes.h"
 
+#include <QtMath>
 #include <algorithm>
 #include <cmath>
 
@@ -10,7 +11,63 @@ constexpr double kShadowDepthShare = 0.75;
 constexpr double kShadowLeftShare = 2.0 / 3.0;
 constexpr double kLightThemeShadowScale = 0.7;
 constexpr double kLightBackgroundLightness = 0.5;
-constexpr double kPathStepsPerPixel = 2.0;  // control_body unites this many copies per pixel of extrusion
+constexpr double kQuarterTurnDegrees = 90.0;
+constexpr double kHalfTurnDegrees = 180.0;
+constexpr double kFullTurnDegrees = 360.0;
+constexpr int kCorners = 4;
+// Angles this close count as equal when walking the outline from corner to corner.
+constexpr double kAngleTolerance = 1e-9;
+
+double wrappedDegrees(double degrees)
+{
+	return std::fmod(std::fmod(degrees, kFullTurnDegrees) + kFullTurnDegrees, kFullTurnDegrees);
+}
+
+// The rounded rect `rect` (corner radius `radius`) swept along `shift`, exactly: the start and end copies joined by
+// the two lines that touch both, which is their convex hull. Python unites copies at half-pixel steps
+// (themes.control_body); that comes out as this shape with slightly flattened corners and tiny scallops along the
+// joining lines, a difference of a few levels on edge pixels, and costs about 80 times as long (the user's choice,
+// 2026-12-14). Directions are outward normals in screen terms: 0 degrees right, 90 down.
+QPainterPath sweptRoundedRect(const QRectF &bounds, double cornerRadius, const QPointF &shift)
+{
+	const QRectF rect = bounds.normalized();
+	// QPainterPath::addRoundedRect clamps the radius to half the rect the same way.
+	const double radius = std::clamp(cornerRadius, 0.0, std::min(rect.width(), rect.height()) / 2);
+	if (shift.isNull())
+		return roundedRectPath(rect, radius);
+	// The corners' centres, by the quarter of directions each corner faces: down-right, down-left, up-left, up-right.
+	const QPointF centers[kCorners] = {{rect.right() - radius, rect.bottom() - radius},
+		{rect.left() + radius, rect.bottom() - radius}, {rect.left() + radius, rect.top() + radius},
+		{rect.right() - radius, rect.top() + radius}};
+	auto cornerFacing = [](double degrees) {
+		return std::min(kCorners - 1, int(wrappedDegrees(degrees) / kQuarterTurnDegrees + kAngleTolerance));
+	};
+	auto pointFacing = [&](double degrees, const QPointF &offset) {
+		const double radians = qDegreesToRadians(degrees);
+		return centers[cornerFacing(degrees)] + offset + radius * QPointF(std::cos(radians), std::sin(radians));
+	};
+	QPainterPath path;
+	// The outline of the copy at offset from one facing direction to another (clockwise on screen), corner by
+	// corner; arcTo draws the straight side up to each arc.
+	auto trace = [&](double from, double to, const QPointF &offset) {
+		for (double start = from; start < to - kAngleTolerance;) {
+			const double quarterEnd = (std::floor(start / kQuarterTurnDegrees + kAngleTolerance) + 1) * kQuarterTurnDegrees;
+			const double end = std::min(to, quarterEnd);
+			const QPointF center = centers[cornerFacing(start)] + offset;
+			if (radius > 0)
+				path.arcTo(QRectF(center.x() - radius, center.y() - radius, 2 * radius, 2 * radius), -start, -(end - start));
+			else
+				path.lineTo(center);
+			start = end;
+		}
+	};
+	const double ahead = qRadiansToDegrees(std::atan2(shift.y(), shift.x()));
+	path.moveTo(pointFacing(ahead - kQuarterTurnDegrees, shift));
+	trace(ahead - kQuarterTurnDegrees, ahead + kQuarterTurnDegrees, shift);
+	trace(ahead + kQuarterTurnDegrees, ahead + kQuarterTurnDegrees + kHalfTurnDegrees, QPointF());
+	path.closeSubpath();
+	return path;
+}
 }  // namespace
 
 QString svgNumber(double value) { return QString::number(value, 'g', 10); }
@@ -26,22 +83,12 @@ QPainterPath roundedRectPath(const QRectF &rect, double radius)
 
 QPainterPath controlBody(double width, double height, double radius, double dx, double dy)
 {
-	const QPainterPath front = roundedRectPath(QRectF(0, 0, width, height), radius);
-	QPainterPath body = front;
-	const int steps = std::max(1, int(std::max(std::abs(dx), std::abs(dy)) * kPathStepsPerPixel + 1));
-	for (int step = 1; step <= steps; ++step)
-		body = body.united(front.translated(dx * step / steps, dy * step / steps));
-	return body;
+	return sweptRoundedRect(QRectF(0, 0, width, height), radius, QPointF(dx, dy));
 }
 
 QPainterPath controlShadowBody(double width, double height, double radius, double dx, double dy, double sx, double sy)
 {
-	const QPainterPath body = roundedRectPath(QRectF(dx, dy, width, height), radius);
-	QPainterPath footprint = body;
-	const int steps = std::max(1, int(std::ceil(std::max(std::abs(sx), std::abs(sy)) * kPathStepsPerPixel)));
-	for (int step = 1; step <= steps; ++step)
-		footprint = footprint.united(body.translated(sx * step / steps, sy * step / steps));
-	return footprint;
+	return sweptRoundedRect(QRectF(dx, dy, width, height), radius, QPointF(sx, sy));
 }
 
 QPointF controlShadow(double depth)

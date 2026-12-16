@@ -17,6 +17,11 @@ Item {
 
 	// The window's album page (window coordinates), which the open album is laid out in (PlayerWindow's album_page).
 	property rect pageRect
+	// The app frame's opening sides (window x; window_frame.opening_sides), or NaN without the app's frame.
+	// The room above the album on its page (set by the window; place_album_header's header_top_gap).
+	property real topRoom: 8
+	property real openingLeft: NaN
+	property real openingRight: NaN
 	// The case stage, which flying cases are on.
 	property var stageItem: null
 	// How dark the grid behind gets.
@@ -63,7 +68,8 @@ Item {
 	readonly property var trackNumbers: albumView.shownAlbum === null ? []
 		: albumView.shownAlbum.tracks.map((track, index) => String(track.number || index + 1))
 	readonly property var placement: openLayout.presentation(albumView.pageRect.x, albumView.pageRect.y,
-		albumView.pageRect.width, albumView.pageRect.height, Window.width, albumView.portraitTarget,
+		albumView.pageRect.width, albumView.pageRect.height, Window.width, albumView.openingLeft, albumView.openingRight,
+		albumView.topRoom, albumView.portraitTarget,
 		albumView.shownTitle, albumView.trackNumbers, Theme.fontFamily)
 	// The presentation's top left in this item.
 	readonly property real originX: albumView.placement.x - albumView.x
@@ -166,7 +172,13 @@ Item {
 		albumCase.windowY = Qt.binding(() => { albumView.height; albumView.y; caseSlot.y; return caseSlot.mapToItem(null, 0, 0).y })
 	}
 
+	// How dim the grid is now, as it fades in and out; flying cases going into or out of it match it.
+	readonly property real gridDimming: dimmer.opacity
+	// The dimming it is fading toward (and has once settled).
+	readonly property real gridDimmingTarget: albumView.isOpen ? albumView.dimming : 0
+	readonly property color dimColor: dimmer.color
 	Rectangle {
+		id: dimmer
 		anchors.fill: parent
 		color: Theme.background
 		opacity: albumView.isOpen ? albumView.dimming : 0
@@ -176,6 +188,27 @@ Item {
 		anchors.fill: parent
 		enabled: albumView.isOpen
 		onClicked: albumView.closeRequested()
+	}
+
+	// Cases flying between now playing and the grid while an album is open pass behind it: under its shadows, booklets
+	// and case. (The Python app's CaseFlight.behind leaves out only the case and booklet, so its flights cross over
+	// the shadows; the open album's shadows falling on them was asked for instead.) Its origin is the window's, like
+	// the case stage's layers. They are cut off above flightFloor (window y: the top of the transport bar's band,
+	// which has no background of its own), so one never shows behind the bar's controls and lands in a cell the bar
+	// half covers without a jump.
+	property real flightFloor: Window.height
+	property alias behindFlights: behindFlights
+	Item {
+		x: -albumView.x
+		y: -albumView.y
+		width: Window.width
+		height: albumView.flightFloor
+		clip: true
+		Item {
+			id: behindFlights
+			width: Window.width
+			height: Window.height
+		}
 	}
 
 	// The open album's shadows, drawn once together so they never darken each other where they overlap
@@ -204,21 +237,42 @@ Item {
 				readonly property var source: piece.modelData
 				readonly property var flying: piece.source.followedCase ?? null
 
+				// Cut off at the albums' area, as the booklet is.
 				Item {
-					visible: piece.source.visible
-					x: albumView.x + piece.source.x + Theme.floatingShadowX
-					y: albumView.y + piece.source.y + Theme.floatingShadowY
-					transform: Scale { xScale: piece.source.paperGrowth; yScale: piece.source.paperGrowth }
-					FilledPath {
-						pathData: piece.source.rim.shadow
-						fill: shadows.solid
-						opacity: piece.source.paperOpacity
+					x: albumView.albumsArea.x
+					y: albumView.albumsArea.y
+					width: albumView.albumsArea.width
+					height: albumView.albumsArea.height
+					clip: true
+					Item {
+						visible: piece.source.visible
+						x: albumView.x + piece.source.x + Theme.floatingShadowX - parent.x
+						y: albumView.y + piece.source.y + Theme.floatingShadowY - parent.y
+						transform: Scale { xScale: piece.source.paperGrowth; yScale: piece.source.paperGrowth }
+						FilledPath {
+							pathData: piece.source.rim.shadow
+							fill: shadows.solid
+							opacity: piece.source.paperOpacity
+						}
 					}
 				}
-				CaseShadow {
-					visible: piece.flying !== null
-					albumCase: piece.flying
-					fill: shadows.solid
+				// Cut off where the case is: a case lifted out of a half hidden cell is drawn only inside the albums'
+				// area until it is all inside it, and so is its shadow.
+				Item {
+					readonly property rect bounds: piece.flying !== null && albumView.stageItem !== null
+						? albumView.stageItem.drawnArea(piece.flying) : Qt.rect(0, 0, shadows.width, shadows.height)
+					x: bounds.x
+					y: bounds.y
+					width: bounds.width
+					height: bounds.height
+					clip: true
+					CaseShadow {
+						x: (piece.flying !== null ? piece.flying.x : 0) - parent.x
+						y: (piece.flying !== null ? piece.flying.y : 0) - parent.y
+						visible: piece.flying !== null
+						albumCase: piece.flying
+						fill: shadows.solid
+					}
 				}
 			}
 		}
@@ -236,10 +290,24 @@ Item {
 
 	// Before the case's slot, so a resting case is drawn over the booklets sliding out from behind it; after it when
 	// the booklet is too cramped beside the case and lies over it.
+	// Booklets are cut off at the albums' area (PlayerWindow.library_pages, which the Python app's booklet and a
+	// closing case's paper are drawn in), so one going back with its case never shows behind the transport bar.
+	readonly property rect albumsArea: albumView.stageItem !== null
+		? albumView.stageItem.albumsArea : Qt.rect(albumView.x, albumView.y, albumView.width, albumView.height)
 	Item {
-		id: bookletLayer
-		anchors.fill: parent
+		x: albumView.albumsArea.x - albumView.x
+		y: albumView.albumsArea.y - albumView.y
+		width: albumView.albumsArea.width
+		height: albumView.albumsArea.height
+		clip: true
 		z: albumView.covered ? 1 : 0
+		Item {
+			id: bookletLayer
+			x: -parent.x
+			y: -parent.y
+			width: albumView.width
+			height: albumView.height
+		}
 	}
 
 	Item {

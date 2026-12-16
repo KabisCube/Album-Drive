@@ -28,18 +28,26 @@ Item {
 		GradientStop {}
 	}
 
-	// The gradient stops are made once; their colours follow the palette, so a theme fade only recolours them.
+	// The gradient stops are made once; a new palette only recolours them. Each list of colours is read from the
+	// palette once and handed out in one pass (a binding per stop read the whole list again for every stop).
 	property var reflectionStops: []
 	property var shadeStops: []
-	function boundStops(gradientKey, colorsKey) {
-		return caseItem.caseColors[gradientKey].stops.map((stop, index) => stopMaker.createObject(caseItem, {
-			position: stop.position,
-			color: Qt.binding(() => caseItem.caseColors[colorsKey][index])
-		}))
+	function madeStops(gradientKey) {
+		return caseItem.caseColors[gradientKey].stops.map(stop => stopMaker.createObject(caseItem, {position: stop.position}))
 	}
+	function colourStops(stops, colorsKey) {
+		const colors = caseItem.caseColors[colorsKey]
+		stops.forEach((stop, index) => stop.color = colors[index])
+	}
+	function colourAllStops() {
+		caseItem.colourStops(caseItem.reflectionStops, "reflectionColors")
+		caseItem.colourStops(caseItem.shadeStops, "shadeColors")
+	}
+	onCaseColorsChanged: caseItem.colourAllStops()
 	Component.onCompleted: {
-		caseItem.reflectionStops = caseItem.boundStops("reflection", "reflectionColors")
-		caseItem.shadeStops = caseItem.boundStops("shade", "shadeColors")
+		caseItem.reflectionStops = caseItem.madeStops("reflection")
+		caseItem.shadeStops = caseItem.madeStops("shade")
+		caseItem.colourAllStops()
 	}
 
 	Item {
@@ -80,10 +88,10 @@ Item {
 			strokeWidth: -1
 			strokeColor: "transparent"
 			fillGradient: LinearGradient {
-				x1: caseItem.caseColors.reflection.x1 - caseItem.lightOriginX
-				y1: caseItem.caseColors.reflection.y1 - caseItem.lightOriginY
-				x2: caseItem.caseColors.reflection.x2 - caseItem.lightOriginX
-				y2: caseItem.caseColors.reflection.y2 - caseItem.lightOriginY
+				x1: factory.reflectionStart.x - caseItem.lightOriginX
+				y1: factory.reflectionStart.y - caseItem.lightOriginY
+				x2: factory.reflectionEnd.x - caseItem.lightOriginX
+				y2: factory.reflectionEnd.y - caseItem.lightOriginY
 				stops: caseItem.reflectionStops
 			}
 			PathSvg { path: caseItem.geometry.finishPath }
@@ -92,10 +100,10 @@ Item {
 			strokeWidth: -1
 			strokeColor: "transparent"
 			fillGradient: LinearGradient {
-				x1: caseItem.caseColors.shade.x1 - caseItem.lightOriginX
-				y1: caseItem.caseColors.shade.y1 - caseItem.lightOriginY
-				x2: caseItem.caseColors.shade.x2 - caseItem.lightOriginX
-				y2: caseItem.caseColors.shade.y2 - caseItem.lightOriginY
+				x1: factory.shadeStart.x - caseItem.lightOriginX
+				y1: factory.shadeStart.y - caseItem.lightOriginY
+				x2: factory.shadeEnd.x - caseItem.lightOriginX
+				y2: factory.shadeEnd.y - caseItem.lightOriginY
 				stops: caseItem.shadeStops
 			}
 			PathSvg { path: caseItem.geometry.finishPath }
