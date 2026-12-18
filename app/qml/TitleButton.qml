@@ -25,8 +25,8 @@ Item {
 	readonly property color faceColor: button.highlighted ? Theme.highlight : Theme.accent
 	// TitleBar.refresh: the icon in the accent colour on the close button, the background accent on the others.
 	readonly property color iconColor: button.highlighted ? Theme.accent : Theme.backgroundAccent
-	readonly property var shapes: controls.titleButton(button.windowX, button.width, button.height, button.viewWidth,
-		button.down)
+	readonly property var shapes: (controls.revision, controls.titleButton(button.windowX, button.width, button.height, button.viewWidth,
+		button.down))
 
 	FilledPath { pathData: button.shapes.shadow; fill: controls.shadowColor(Theme.background) }
 	FilledPath { pathData: button.shapes.body; fill: controls.darker(button.faceColor, button.bodyDarkerPercent) }
@@ -42,7 +42,7 @@ Item {
 			yScale: button.shapes.iconRect.height / button.iconUnits
 		}
 		Repeater {
-			model: controls.titleIcon(button.iconName)
+			model: (controls.revision, controls.titleIcon(button.iconName))
 			delegate: Shape {
 				id: piece
 				required property var modelData

@@ -6,11 +6,12 @@ Item {
 	id: logo
 	// Where the lettering's middle is, across this item (ChunkyBrand.lettering_center).
 	required property real letteringCenter
-	readonly property string name: "Album Drive"
+	// The lettering: the app's name, or a page's title written the same way (the settings).
+	property string name: "Album Drive"
 	// lettering_pixmap: the extrusion is the lettering's colour this much darker.
 	readonly property int extrusionDarkerPercent: 150
 
-	readonly property var shapes: controls.logo(logo.name, Theme.fontFamily, Theme.logoFontSize)
+	readonly property var shapes: (controls.revision, controls.logo(logo.name, Theme.fontFamily, Theme.logoFontSize))
 	readonly property rect bounds: logo.shapes.bounds
 	// lettering_span: the top of the lettering, the bottom of its extrusion and of its shadow, in this item; and the
 	// middle of background_rect, which the settings button lines up with.

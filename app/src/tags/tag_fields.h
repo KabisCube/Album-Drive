@@ -4,6 +4,8 @@
 // so each function names the Python function it follows.
 
 #include <QByteArray>
+#include <QDateTime>
+#include <QVector>
 #include <QJsonObject>
 #include <QMap>
 #include <QString>
@@ -53,6 +55,49 @@ PropertyReport readProperties(const QString &path);
 // rejected receives what setProperties could not store, dropped what the save left out. Returns an empty string on success, otherwise the reason.
 QString writeProperties(const QString &path, const QMap<QString, QStringList> &changes, const QStringList &removeUnsupported,
 	QStringList *rejected, QStringList *dropped);
+
+// metadata.file_stamp: what tells whether a file changed (size, modification and status change times).
+struct FileStamp {
+	qint64 size = -1;
+	QDateTime modified;
+	QDateTime changed;
+	bool operator==(const FileStamp &other) const
+	{
+		return size == other.size && modified == other.modified && changed == other.changed;
+	}
+	bool operator!=(const FileStamp &other) const { return !(*this == other); }
+};
+FileStamp fileStamp(const QString &path);
+
+// metadata.MetadataDocument: one file as the metadata editor shows it. The All tags tab is the PropertyReport's.
+struct MetadataDocument {
+	QString path;
+	TagFamily family = TagFamily::None;
+	QMap<QString, QString> fields;
+	QMap<QString, QStringList> properties;
+	QStringList unsupported;
+	QStringList droppedOnSave;
+	QByteArray artwork;
+	FileStamp stamp;
+	bool writable = false;
+	QString reason;  // why it is not writable
+};
+// metadata.read_document; error receives why the file could not be read (or changed while it was being read).
+MetadataDocument readDocument(const QString &path, QString *error);
+
+// The editor's changes: the fields the user edited, the All tags changes (as writeProperties takes them) and, when
+// replaceArtwork is set, the new front cover's bytes (empty: remove every embedded picture).
+struct MetadataChanges {
+	QMap<QString, QString> fields;
+	QMap<QString, QStringList> properties;
+	QStringList removeUnsupported;
+	bool replaceArtwork = false;
+	QByteArray artwork;
+};
+// metadata.write_metadata: changes every file in memory first and returns the reason if any of them cannot take the
+// changes (then nothing is written); otherwise saves each, the saved paths into saved and failed saves into errors.
+QString writeDocuments(const QVector<MetadataDocument> &documents, const MetadataChanges &changes, QStringList *saved,
+	QStringList *errors);
 
 // library.release_date: the first plausible date in a tag value or folder name as YYYY-MM-DD, or empty.
 QString libraryReleaseDate(const QString &value);

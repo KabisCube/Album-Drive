@@ -1,4 +1,5 @@
 import QtQuick
+import AlbumDrive
 
 // scroll_shadows.ScrollEdgeFade: halftone dots at a scrolled list's edge, fading away from it, shown while the list
 // can scroll that way; they fade in and out over 400 ms.
@@ -20,8 +21,13 @@ Item {
 	visible: opacity > 0 && height > 0
 	Behavior on opacity { NumberAnimation { duration: fade.fadeMs; easing.type: Easing.InOutSine } }
 
-	FilledPath {
-		pathData: fade.visible ? openLayout.halftone(fade.width, fade.height, fade.atBottom) : undefined
-		fill: fade.dotColor
+	// Painted with QPainter, as the Python app paints it: the dots touch, and Qt Quick's curve renderer leaves
+	// touching dots out.
+	HalftoneFade {
+		visible: fade.visible
+		width: fade.width
+		height: fade.height
+		atBottom: fade.atBottom
+		color: fade.dotColor
 	}
 }

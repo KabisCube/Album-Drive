@@ -14,11 +14,13 @@ Item {
 	property int value: 0
 	signal seekRequested(int value)
 
-	// set_groove_height: the groove is as tall as the skip buttons' faces (TRANSPORT_SKIP_HEIGHT); the handle is
-	// that plus room for the knob's headroom and shadow.
-	readonly property real grooveHeight: 32
+	// set_groove_height: the groove is as tall as the skip buttons' faces (set by the holder); the handle is that
+	// plus room for the knob's headroom and shadow.
+	property real grooveHeight: 32
 	readonly property real handleExtraWidth: 28
 	readonly property real handleExtraHeight: 16
+	// The handle's "margin: -14px 0 -2px 0": its top this far above the groove's.
+	readonly property real handleAboveGroove: 14
 	readonly property real handleWidth: timeline.grooveHeight + timeline.handleExtraWidth
 	readonly property real handleHeight: timeline.grooveHeight + timeline.handleExtraHeight
 	// themes.CONTROL_HEADROOM, on both sides of the knob's face and above it.
@@ -42,8 +44,8 @@ Item {
 	readonly property real grooveInset: (timeline.handleWidth - timeline.knobWidth) / 2
 	readonly property rect groove: Qt.rect(timeline.grooveInset, (timeline.height - timeline.grooveHeight) / 2,
 		Math.max(1, timeline.width - 2 * timeline.grooveInset), timeline.grooveHeight)
-	readonly property real grooveRadius: controls.cornerRadius(timeline.grooveHeight / 2, timeline.groove.width,
-		timeline.groove.height)
+	readonly property real grooveRadius: (controls.revision, controls.cornerRadius(timeline.grooveHeight / 2, timeline.groove.width,
+		timeline.groove.height))
 	readonly property real fillRight: timeline.handleCenter
 
 	// color_rules.timeline_colors with the theme's rail colour.
@@ -68,27 +70,13 @@ Item {
 		return controls.sliderValue(timeline.minimum, timeline.maximum, position, timeline.span)
 	}
 
-	// The groove and its filled part, clipped to the groove's rounded shape.
-	Rectangle {
-		x: timeline.groove.x
-		y: timeline.groove.y
-		width: timeline.groove.width
-		height: timeline.groove.height
+	// The groove and its filled part, each the groove's rounded shape on its side of the fill's end.
+	SplitGroove {
+		area: timeline.groove
 		radius: timeline.grooveRadius
-		color: timeline.unfilledColor
-	}
-	Item {
-		x: timeline.groove.x
-		y: timeline.groove.y
-		width: Math.max(0, timeline.fillRight - timeline.groove.x)
-		height: timeline.groove.height
-		clip: true
-		Rectangle {
-			width: timeline.groove.width
-			height: timeline.groove.height
-			radius: timeline.grooveRadius
-			color: timeline.filledColor
-		}
+		splitX: timeline.fillRight
+		filledColor: timeline.filledColor
+		railColor: timeline.unfilledColor
 	}
 
 	// The time: over the filled part in the rail colour, over the rest in the accent colour.
@@ -121,7 +109,7 @@ Item {
 
 	RaisedKnob {
 		x: timeline.handleX
-		y: 0
+		y: timeline.groove.y - timeline.handleAboveGroove
 		width: timeline.handleWidth
 		height: timeline.handleHeight
 		windowX: timeline.windowX + timeline.handleX

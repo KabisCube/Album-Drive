@@ -132,7 +132,7 @@ Item {
 		booklet.opening = true
 		booklet.paperAmount = 0
 		paperMotion.to = booklet.paperDelayMs + booklet.revealMs
-		paperMotion.duration = paperMotion.to
+		paperMotion.duration = Theme.caseDuration(paperMotion.to)
 		paperMotion.restart()
 	}
 
@@ -163,7 +163,7 @@ Item {
 		booklet.paperElapsed = 0
 		booklet.paperAmount = paperShown
 		paperMotion.to = Math.max(booklet.closingPaperMs, Theme.caseFlightMs)
-		paperMotion.duration = paperMotion.to
+		paperMotion.duration = Theme.caseDuration(paperMotion.to)
 		paperMotion.restart()
 	}
 
@@ -189,7 +189,7 @@ Item {
 	property var well: ({})
 	OncePerFrame {
 		inputs: [booklet.windowX, booklet.width, booklet.height, Window.width, booklet.titled, booklet.inside.title.y,
-			booklet.inside.title.height]
+			booklet.inside.title.height, controls.revision]
 		onUpdate: {
 			booklet.rim = controls.booklet(booklet.windowX, booklet.width, booklet.height, Window.width)
 			booklet.well = controls.bookletWell(booklet.paper, booklet.rim.paperRadius, booklet.rim.wellOffset)
@@ -241,7 +241,10 @@ Item {
 		}
 	}
 
+	function trackAt(windowPoint) { return trackTable.trackAt(windowPoint) }
 	TrackTable {
+		id: trackTable
+		filter: booklet.view.trackFilter
 		x: booklet.inside.table.x
 		y: booklet.inside.table.y
 		width: booklet.inside.table.width

@@ -3,11 +3,14 @@
 #include "library/album_list_model.h"
 #include "theme/color_rules.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace {
-// themes.NUMERIC_DEFAULTS['theme_fade_seconds'] (2.0), in milliseconds.
+// themes.NUMERIC_DEFAULTS['theme_fade_seconds'] (2.0), in milliseconds, and THEME_FADE_MAX_SECONDS.
 constexpr int kFadeMs = 2000;
+constexpr double kFadeMaxSeconds = 5.0;
+constexpr double kMillisecondsPerSecond = 1000.0;
 // PlayerWindow.theme_from_now_playing steps the fade at most this often on a desktop.
 constexpr int kStepIntervalMs = 16;
 constexpr int kPanelShade = 110;  // themes.PANEL_SHADE
@@ -36,7 +39,7 @@ QColor between(const QColor &from, const QColor &to, double amount)
 
 ThemeFade::ThemeFade(ArtworkStore *artworks, QObject *parent)
 	: QObject(parent), m_artworks(artworks), m_shown(kDefaultColors), m_target(kDefaultColors),
-	  m_settledBackground(kDefaultColors.background)
+	  m_settledBackground(kDefaultColors.background), m_saved(kDefaultColors)
 {
 	m_fade.setDuration(kFadeMs);
 	m_fade.setStartValue(0.0);
@@ -55,18 +58,59 @@ QColor ThemeFade::panel() const { return m_shown.background.darker(kPanelShade);
 QColor ThemeFade::well() const { return m_shown.background.darker(kWellShade); }
 QColor ThemeFade::settledBackground() const { return m_settledBackground; }
 
-ThemeColors ThemeFade::colorsOf(const QString &albumKey)
+// PlayerWindow.album_track_theme_colors: the cover's colours in the theme brightness, whether the dynamic theme is
+// on or not (the open album's track list takes them); the saved theme's for an album without them.
+ThemeColors ThemeFade::artworkColorsOf(const QString &albumKey)
 {
 	if (albumKey.isEmpty())
-		return kDefaultColors;
+		return m_saved;
 	auto found = m_albumColors.constFind(albumKey);
 	if (found == m_albumColors.constEnd())
-		found = m_albumColors.insert(albumKey, artworkThemeColors(m_artworks->artwork(albumKey)).value_or(kDefaultColors));
-	return *found;
+		found = m_albumColors.insert(albumKey, artworkThemeColors(m_artworks->artwork(albumKey), m_mode));
+	return found->value_or(m_saved);
+}
+
+// now_playing_theme_colors over saved_theme_colors.
+ThemeColors ThemeFade::colorsOf(const QString &albumKey)
+{
+	return m_dynamic ? artworkColorsOf(albumKey) : m_saved;
+}
+
+void ThemeFade::configure(const QVariantMap &savedColors, bool dynamic, const QString &mode, double fadeSeconds)
+{
+	auto colorOf = [&savedColors](const char *name, const QColor &fallback) {
+		const QColor color(savedColors.value(QString::fromLatin1(name)).toString());
+		// simplify_theme_colors keeps each colour only as its #rrggbb name.
+		return color.isValid() ? QColor(color.name()) : fallback;
+	};
+	const ThemeColors saved{colorOf("background", kDefaultColors.background), colorOf("text", kDefaultColors.text),
+		colorOf("highlight", kDefaultColors.highlight), colorOf("accent", kDefaultColors.accent),
+		colorOf("backgroundAccent", kDefaultColors.backgroundAccent)};
+	const ArtworkThemeMode themeMode = artworkThemeMode(mode);
+	const int fadeMs = int(std::lround(std::clamp(fadeSeconds, 0.0, kFadeMaxSeconds) * kMillisecondsPerSecond));
+	const bool changed = !sameColors(saved, m_saved) || dynamic != m_dynamic || themeMode != m_mode;
+	if (themeMode != m_mode)
+		m_albumColors.clear();
+	m_saved = saved;
+	m_dynamic = dynamic;
+	m_mode = themeMode;
+	m_fade.setDuration(fadeMs);
+	// The first settings are the theme the window opens in (PlayerWindow.set_theme), not a change to fade to.
+	if (!m_configured) {
+		m_configured = true;
+		m_fade.stop();
+		m_target = colorsOf(m_followed);
+		show(m_target);
+		setSettledBackground(m_shown.background);
+		return;
+	}
+	if (changed)
+		follow(m_followed);
 }
 
 void ThemeFade::follow(const QString &albumKey)
 {
+	m_followed = albumKey;
 	const ThemeColors target = colorsOf(albumKey);
 	// An unchanged album must not restart a fade already under way.
 	if (sameColors(target, m_target) && m_fade.state() == QAbstractAnimation::Running)
@@ -74,6 +118,12 @@ void ThemeFade::follow(const QString &albumKey)
 	m_fade.stop();
 	m_target = target;
 	if (sameColors(target, m_shown)) {
+		setSettledBackground(m_shown.background);
+		return;
+	}
+	// No fade: the colours change at once.
+	if (m_fade.duration() == 0) {
+		show(target);
 		setSettledBackground(m_shown.background);
 		return;
 	}
@@ -86,7 +136,7 @@ void ThemeFade::follow(const QString &albumKey)
 
 QVariantMap ThemeFade::albumColors(const QString &albumKey)
 {
-	const ThemeColors colors = colorsOf(albumKey);
+	const ThemeColors colors = artworkColorsOf(albumKey);
 	// Paper in the album's own background is part of the album view, so it takes the darker base. Its text is the
 	// album's own text colour, the one the folder list uses, rather than one swapped for contrast on the paper
 	// (user-approved change from open_case.readable_paper_text).

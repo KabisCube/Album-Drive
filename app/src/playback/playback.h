@@ -42,6 +42,13 @@ public:
 	Q_INVOKABLE void seek(qint64 positionMs);
 	// Stops and forgets the album, as when the last album has played out.
 	Q_INVOKABLE void finish();
+	// prepare_metadata_save: when the current track is one of these files, lets go of it (paused, no source) so its
+	// tags can be written, remembering where it was and whether it played.
+	Q_INVOKABLE void releaseForSave(const QStringList &paths);
+	// resume_metadata_playback: opens the released track again at its place, playing if it played.
+	Q_INVOKABLE void resumeAfterSave();
+	// refresh_metadata: the album read again after its tags changed; the same track stays current.
+	Q_INVOKABLE void updateAlbum(const QVariantMap &album);
 
 signals:
 	void albumChanged();
@@ -63,4 +70,10 @@ private:
 	QAudioOutput m_output;
 	QVariantMap m_album;
 	int m_trackIndex = -1;
+	// The track let go of for a tag save: its path, place and whether it was playing.
+	QString m_releasedPath;
+	qint64 m_releasedPositionMs = 0;
+	bool m_releasedPlaying = false;
+	// A place to move to once the reopened track has loaded (-1: none); a position set before that may be lost.
+	qint64 m_pendingPositionMs = -1;
 };

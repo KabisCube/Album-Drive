@@ -14,6 +14,10 @@ Item {
 	readonly property bool isOpen: albumView.album !== null
 	signal closeRequested()
 	signal trackChosen(int index)
+	// A right-click menu asked for on the open album, over one of its tracks (its place in the album) or -1.
+	signal menuRequested(point windowPoint, int trackIndex)
+	// The open album's track search (user's design); another album starts without it.
+	property string trackFilter: ""
 
 	// The window's album page (window coordinates), which the open album is laid out in (PlayerWindow's album_page).
 	property rect pageRect
@@ -24,8 +28,10 @@ Item {
 	property real openingRight: NaN
 	// The case stage, which flying cases are on.
 	property var stageItem: null
-	// How dark the grid behind gets.
-	readonly property real dimming: 0.75
+	// How far the grid behind fades: PlayerWindow.set_album_backdrop_opacity leaves the albums at
+	// ALBUM_BACKDROP_OPACITY (0.2) over the well under them, which keeps its colour.
+	readonly property real albumBackdropOpacity: 0.2
+	readonly property real dimming: 1 - albumView.albumBackdropOpacity
 
 	// open_case: PORTRAIT_ASPECT_RATIO (the window is tall below this width to height) and the layout animation.
 	readonly property real portraitAspectRatio: 1.1
@@ -61,16 +67,19 @@ Item {
 	// The album laid out: the open one, or the last one while nothing is open, so a closing booklet's places hold.
 	property var shownAlbum: null
 	onAlbumChanged: {
-		if (albumView.album !== null)
-			albumView.shownAlbum = albumView.album
+		if (albumView.album === null)
+			return
+		if (albumView.shownAlbum === null || albumView.shownAlbum.key !== albumView.album.key)
+			albumView.trackFilter = ""
+		albumView.shownAlbum = albumView.album
 	}
 	readonly property string shownTitle: albumView.shownAlbum !== null ? albumView.shownAlbum.title : ""
 	readonly property var trackNumbers: albumView.shownAlbum === null ? []
 		: albumView.shownAlbum.tracks.map((track, index) => String(track.number || index + 1))
-	readonly property var placement: openLayout.presentation(albumView.pageRect.x, albumView.pageRect.y,
+	readonly property var placement: (openLayout.revision, openLayout.presentation(albumView.pageRect.x, albumView.pageRect.y,
 		albumView.pageRect.width, albumView.pageRect.height, Window.width, albumView.openingLeft, albumView.openingRight,
 		albumView.topRoom, albumView.portraitTarget,
-		albumView.shownTitle, albumView.trackNumbers, Theme.fontFamily)
+		albumView.shownTitle, albumView.trackNumbers, Theme.fontFamily))
 	// The presentation's top left in this item.
 	readonly property real originX: albumView.placement.x - albumView.x
 	readonly property real originY: albumView.placement.y - albumView.y
@@ -96,9 +105,9 @@ Item {
 	// show_scroll_bar_when_resting_overflows: measured in the layout the window is turning to.
 	readonly property bool overflow: (albumView.portraitTarget ? albumView.placement.portrait
 		: albumView.placement.landscape).overflow
-	readonly property var inside: openLayout.booklet(Qt.rect(albumView.bookletRect.x - albumView.originX,
+	readonly property var inside: (openLayout.revision, openLayout.booklet(Qt.rect(albumView.bookletRect.x - albumView.originX,
 		albumView.bookletRect.y - albumView.originY, albumView.bookletRect.width, albumView.bookletRect.height),
-		albumView.placement.x, Window.width, albumView.shownTitle, albumView.trackNumbers, Theme.fontFamily)
+		albumView.placement.x, Window.width, albumView.shownTitle, albumView.trackNumbers, Theme.fontFamily))
 
 	// The open album's booklet; closing ones go on by themselves.
 	property var booklet: null
@@ -180,14 +189,20 @@ Item {
 	Rectangle {
 		id: dimmer
 		anchors.fill: parent
-		color: Theme.background
+		color: Theme.panel
 		opacity: albumView.isOpen ? albumView.dimming : 0
-		Behavior on opacity { NumberAnimation { duration: Theme.caseFlightMs } }
+		// PlayerWindow.fade_album_backdrop
+		Behavior on opacity { NumberAnimation { duration: Theme.caseDuration(Theme.caseFlightMs) } }
 	}
 	MouseArea {
 		anchors.fill: parent
 		enabled: albumView.isOpen
 		onClicked: albumView.closeRequested()
+	}
+	MenuPress {
+		enabled: albumView.isOpen
+		onRequested: (windowPoint) => albumView.menuRequested(windowPoint,
+			albumView.booklet !== null ? albumView.booklet.trackAt(windowPoint) : -1)
 	}
 
 	// Cases flying between now playing and the grid while an album is open pass behind it: under its shadows, booklets

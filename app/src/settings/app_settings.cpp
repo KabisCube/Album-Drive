@@ -2,7 +2,10 @@
 
 #include "library/folder_listing.h"
 
+#include <QAudioDevice>
 #include <QDir>
+#include <QFontDatabase>
+#include <QMediaDevices>
 #include <QStringList>
 
 #include <algorithm>
@@ -103,4 +106,48 @@ void AppSettings::overrideSystemWindowFrame(bool systemFrame)
 		return;
 	m_systemWindowFrame = systemFrame;
 	emit systemWindowFrameChanged();
+}
+
+QVariant AppSettings::value(const QString &key, const QVariant &fallback) const
+{
+	return m_store.value(key, fallback);
+}
+
+bool AppSettings::contains(const QString &key) const
+{
+	return m_store.contains(key);
+}
+
+void AppSettings::setValue(const QString &key, const QVariant &value)
+{
+	if (m_store.contains(key) && m_store.value(key) == value)
+		return;
+	m_store.setValue(key, value);
+	++m_revision;
+	emit settingChanged(key);
+	emit revisionChanged();
+}
+
+void AppSettings::remove(const QString &key)
+{
+	if (!m_store.contains(key))
+		return;
+	m_store.remove(key);
+	++m_revision;
+	emit settingChanged(key);
+	emit revisionChanged();
+}
+
+QStringList AppSettings::fontFamilies() const
+{
+	return QFontDatabase::families();
+}
+
+QVariantList AppSettings::audioOutputs() const
+{
+	QVariantList outputs;
+	for (const QAudioDevice &device : QMediaDevices::audioOutputs())
+		outputs.append(QVariantMap{{QStringLiteral("label"), device.description()},
+			{QStringLiteral("id"), QString::fromLatin1(device.id().toHex())}});
+	return outputs;
 }

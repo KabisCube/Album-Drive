@@ -14,23 +14,45 @@ Item {
 	// False lets presses through to what is behind (WA_TransparentForMouseEvents), without changing the look.
 	property bool interactive: true
 	signal popupRequested()
+	// A key chose another option (QComboBox.keyPressEvent): the holder makes it current, as the list's choice.
+	signal stepped(int index)
+
+	// QComboBox's keys: Up and Down choose the option before or after, Home and Page Up the first, End and Page Down
+	// the last; Space, F4 and Alt+Down open the list. Tab and a press give it the focus.
+	activeFocusOnTab: dropdown.interactive
+	Keys.onPressed: (event) => {
+		KeyboardFocus.handleTab(dropdown, event)
+		if (event.accepted)
+			return
+		const last = dropdown.options.length - 1
+		let wanted = dropdown.currentIndex
+		if (event.key === Qt.Key_Space || event.key === Qt.Key_F4
+				|| (event.key === Qt.Key_Down && (event.modifiers & Qt.AltModifier))) {
+			event.accepted = true
+			dropdown.popupRequested()
+			return
+		}
+		switch (event.key) {
+		case Qt.Key_Up: wanted -= 1; break
+		case Qt.Key_Down: wanted += 1; break
+		case Qt.Key_Home: case Qt.Key_PageUp: wanted = 0; break
+		case Qt.Key_End: case Qt.Key_PageDown: wanted = last; break
+		default: return
+		}
+		event.accepted = true
+		wanted = Math.max(0, Math.min(last, wanted))
+		if (wanted !== dropdown.currentIndex)
+			dropdown.stepped(wanted)
+	}
 
 	readonly property string currentText: dropdown.options[dropdown.currentIndex]?.label ?? ""
 
-	// ThemedComboBox.minimumSizeHint: as wide as the widest option and the chevron's room, never under the minimum,
-	// with the headroom on both sides; the title bar's content row is this tall.
-	readonly property int minimumTextWidth: 160
-	readonly property int chevronRoom: 56
-	readonly property int headroomSides: 2
-	readonly property int controlHeadroom: 12
-	readonly property int widestOption: {
-		let widest = 0
-		for (const option of dropdown.options)
-			widest = Math.max(widest, controls.textAdvance(option.label, Theme.fontFamily, Theme.buttonFontSize))
-		return widest
-	}
-	width: Math.round(Math.max(dropdown.minimumTextWidth, dropdown.widestOption + dropdown.chevronRoom))
-		+ dropdown.headroomSides * dropdown.controlHeadroom
+	// ThemedComboBox.minimumSizeHint (Theme.comboHintWidth), and current_text_width (Theme.comboCurrentTextWidth);
+	// the holder may keep it at least minimumWidth (setMinimumWidth).
+	readonly property real hintWidth: Theme.comboHintWidth(dropdown.options)
+	readonly property real currentTextWidth: Theme.comboCurrentTextWidth(dropdown.currentText)
+	property real minimumWidth: 0
+	width: Math.max(dropdown.minimumWidth, dropdown.hintWidth)
 	height: 62
 
 	// paint_control: the body is the face colour darker by this.
@@ -41,8 +63,10 @@ Item {
 	readonly property real chevronHalfHeight: 2
 	readonly property real chevronPen: 3
 
-	readonly property var shapes: controls.button(dropdown.windowX, dropdown.width, dropdown.height, dropdown.viewWidth,
-		false, false, 0)
+	// The deepest it gets (Python's maxThickness): the album header's holder caps it at the title bar's depth.
+	property real maxDepth: Infinity
+	readonly property var shapes: (controls.revision, controls.button(dropdown.windowX, dropdown.width, dropdown.height, dropdown.viewWidth,
+		false, false, 0, dropdown.maxDepth))
 	readonly property rect face: dropdown.shapes.faceRect
 	// ButtonTextSizing: the button text size, shrunk until the text fits its room; the holder sets the size the
 	// text buttons share.
@@ -75,9 +99,23 @@ Item {
 		}
 	}
 
+	// The keyboard focus: under the chosen option's text.
+	readonly property real faceBottomGap: 2
+	FocusUnderline {
+		visible: KeyboardFocus.shows(dropdown)
+		start: dropdown.text.inkLeft
+		span: dropdown.text.inkWidth
+		lineBottom: dropdown.text.lineBottom
+		floor: dropdown.face.y + dropdown.face.height - dropdown.faceBottomGap
+		color: dropdown.inkColor
+	}
+
 	MouseArea {
 		anchors.fill: parent
 		enabled: dropdown.interactive
-		onPressed: dropdown.popupRequested()
+		onPressed: {
+			KeyboardFocus.press(dropdown)
+			dropdown.popupRequested()
+		}
 	}
 }

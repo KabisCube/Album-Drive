@@ -9,6 +9,11 @@ FramedWindow {
 	// Where it opens (choose_music_directory's start).
 	required property string startFolder
 	signal chosen(string folder)
+	// file_suffixes (choose_image_file): the folder's files with these suffixes are listed after its folders (shown
+	// with a slash), and picking one, or typing its path, gives it (fileChosen); there is no Select button.
+	property var fileSuffixes: []
+	readonly property bool picksFiles: picker.fileSuffixes.length > 0
+	signal fileChosen(string path)
 
 	// ScreenFit(self, 480, 680), and responsive.SHORT_HEIGHT: shorter than that the heading hides.
 	width: 480
@@ -17,8 +22,8 @@ FramedWindow {
 	// The dialog's layout: margins 12, the QVBoxLayout's and QHBoxLayout's spacing (Fusion's 6).
 	readonly property real layoutMargin: 12
 	readonly property real spacing: 6
-	// A ThemedButton's height here (the dump's 74), and the path field's (QLineEdit with 11 px padding).
-	readonly property real buttonHeight: 74
+	// A ThemedButton's height here (the dump's 74 at button size 44), and the path field's (QLineEdit with 11 px padding).
+	readonly property real buttonHeight: Theme.scaledButton(Theme.buttonFaceBase) + Theme.controlHeadroom + 2 * Theme.buttonShadow
 	readonly property real fieldHeight: 44
 	// The folder rows are laid out like the file browser's rows rather than as the Python app's QListWidget items
 	// (user's choice): text_style's row height (max(size + 8, max(27, size * 2 + 1) + folder_vertical_spacing), in
@@ -47,14 +52,13 @@ FramedWindow {
 	readonly property real scrollBarWidth: 60
 	readonly property real grooveEnd: 12
 	readonly property real grooveSide: 6
-	readonly property int wheelRows: 3
-	readonly property real wheelNotch: 120
 	// ScrollEdgeFade's height.
 	readonly property real fadeHeight: 24
 
-	// The shown folder and its listing (open_directory).
+	// The shown folder and its listing (open_directory): the rows' names, and which of them are files.
 	property string directory: ""
 	property var names: []
+	property var fileRows: []
 	property string status: ""
 	property bool selectable: true
 	property int topRow: 0
@@ -62,12 +66,18 @@ FramedWindow {
 	function openDirectory(folder) {
 		picker.directory = folder
 		const listing = folderListing.subfolders(folder)
+		const files = picker.picksFiles ? folderListing.filesWithSuffixes(folder, picker.fileSuffixes).files : []
 		if (listing.readable) {
-			picker.names = listing.folders
-			picker.status = listing.folders.length === 0 ? "No subfolders. You can select this folder." : ""
+			picker.names = listing.folders.concat(files)
+			picker.fileRows = listing.folders.map(() => false).concat(files.map(() => true))
+			if (picker.picksFiles)
+				picker.status = files.length === 0 ? "No images in this folder." : ""
+			else
+				picker.status = listing.folders.length === 0 ? "No subfolders. You can select this folder." : ""
 			picker.selectable = true
 		} else {
 			picker.names = []
+			picker.fileRows = []
 			picker.status = Qt.platform.os === "android"
 				? "Cannot open this folder. Check storage access in Android settings."
 				: "Cannot open this folder. You may not have permission to read it."
@@ -83,7 +93,12 @@ FramedWindow {
 			picker.openDirectory(path)
 			return true
 		}
-		picker.status = "\"" + folderListing.shownPath(path) + "\" is not a folder."
+		if (picker.picksFiles && folderListing.isFileWithSuffix(path, picker.fileSuffixes)) {
+			picker.pickFile(path)
+			return true
+		}
+		picker.status = "\"" + folderListing.shownPath(path) + (picker.picksFiles
+			? "\" is not a folder or a JPG or PNG image." : "\" is not a folder.")
 		return false
 	}
 	// choose: a path typed but not yet opened with Enter is what the person means to select.
@@ -94,6 +109,14 @@ FramedWindow {
 			picker.chosen(picker.directory)
 			picker.accept()
 		}
+	}
+
+	function pickFile(path) {
+		picker.fileChosen(path)
+		picker.accept()
+	}
+	function childPath(name) {
+		return picker.directory + (picker.directory.endsWith("/") ? "" : "/") + name
 	}
 
 	title: "Set music library root"
@@ -237,6 +260,10 @@ FramedWindow {
 					required property string modelData
 					required property int index
 					objectName: "row-" + index
+					readonly property bool isFile: picker.fileRows[item.index] === true
+					// A folder shows with a slash when files are listed too.
+					readonly property string shownName: picker.picksFiles && !item.isFile ? item.modelData + "/"
+						: item.modelData
 					width: listView.width
 					height: picker.rowHeight
 					readonly property real textLeft: picker.itemPaddingX
@@ -250,7 +277,7 @@ FramedWindow {
 							- baselineOffset
 						width: Math.max(0, item.textWidth - 2 * picker.itemTextMargin)
 						elide: Text.ElideRight
-						text: item.modelData
+						text: item.shownName
 						color: Theme.text
 						font.family: Theme.fontFamily
 						font.pixelSize: Theme.mainFontSize
@@ -265,25 +292,30 @@ FramedWindow {
 						x: item.textLeft + picker.underlineInset
 						y: controls.pythonRound(lineY - picker.underlineThickness / 2)
 						width: controls.pythonRound(Math.min(item.textWidth - 2 * picker.underlineInset,
-							controls.textAdvance(item.modelData, Theme.fontFamily, Theme.mainFontSize)))
+							controls.textAdvance(item.shownName, Theme.fontFamily, Theme.mainFontSize)))
 						height: picker.underlineThickness
-						radius: controls.grooveRadius(width, height, picker.underlineRoundness)
+						radius: (controls.revision, controls.grooveRadius(width, height, picker.underlineRoundness))
 						color: Theme.accent
 					}
 					MouseArea {
 						id: itemMouse
 						anchors.fill: parent
 						hoverEnabled: true
-						onClicked: picker.openDirectory(picker.directory + (picker.directory.endsWith("/") ? "" : "/")
-							+ item.modelData)
+						onClicked: {
+							if (item.isFile)
+								picker.pickFile(picker.childPath(item.modelData))
+							else
+								picker.openDirectory(picker.childPath(item.modelData))
+						}
 					}
 				}
 			}
 		}
-		WheelHandler {
-			acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-			onWheel: (event) => picker.scrollTo(picker.topRow
-				- Math.round(event.angleDelta.y / picker.wheelNotch) * picker.wheelRows)
+		WheelSteps {
+			value: picker.topRow
+			maximum: picker.layout.maximum
+			pageStep: picker.layout.pageStep
+			onScrollRequested: (value) => picker.scrollTo(value)
 		}
 		EdgeFade {
 			width: listView.width
@@ -323,9 +355,10 @@ FramedWindow {
 	}
 
 	RaisedButton {
-		x: picker.left + picker.cellLeft(0, 2)
+		// Alone in the row when there is no Select button.
+		x: picker.left + picker.cellLeft(0, picker.picksFiles ? 1 : 2)
 		y: picker.actionsTop
-		width: picker.cellWidth(0, 2)
+		width: picker.cellWidth(0, picker.picksFiles ? 1 : 2)
 		height: picker.buttonHeight
 		objectName: "cancel"
 		text: "Cancel"
@@ -339,6 +372,7 @@ FramedWindow {
 		width: picker.cellWidth(1, 2)
 		height: picker.buttonHeight
 		objectName: "select"
+		visible: !picker.picksFiles
 		text: "Select"
 		highlighted: true
 		enabled: picker.selectable

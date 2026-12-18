@@ -7,6 +7,10 @@ import QtQuick
 // places as the mix goes, on whole pixels.
 Item {
 	id: transport
+	property alias playItem: playButton
+	property alias previousItem: previousButton
+	property alias nextItem: nextButton
+	property alias timelineItem: timeline
 	// Set by the window: the transport's left edge in the window and the window's width, for the buttons' lean.
 	required property real windowX
 	required property real viewWidth
@@ -47,21 +51,35 @@ Item {
 	readonly property real compactGap: 8
 	readonly property real compactRowGap: -6
 	readonly property real controlHeadroom: 12
-	// The controls' sizes (update_button_sizes: faces of TRANSPORT_PLAY_HEIGHT 44 and TRANSPORT_SKIP_HEIGHT 32 with
-	// their headroom and shadows; ThemedButton.sizeHint 64 wide; the timeline's and volume's heights; the volume's
-	// 100 px groove and headroom), and the compact row's faces (64 and 44 wide).
-	readonly property real playHeight: 86
-	readonly property real skipHeight: 74
+	// The controls' sizes, at the Button size (update_button_sizes): faces of TRANSPORT_PLAY_HEIGHT and
+	// TRANSPORT_SKIP_HEIGHT times the button scale, kept even, with their headroom and shadows; the timeline's groove
+	// as tall as the skip buttons' faces (set_groove_height, at least 12) and its height that and 28 more, at most
+	// 60; the
+	// volume's height and 100 px groove with headroom; ThemedButton.sizeHint 64 wide, and the compact row's faces 64
+	// and 44 wide (adaptive_workspace's size), scaled.
+	readonly property real buttonShadow: 9
+	readonly property real leastGrooveHeight: 12
+	readonly property real iconFaceWidth: 64
+	readonly property real compactSkipFaceWidth: 44
+	readonly property real playFace: Theme.playButtonFace
+	readonly property real skipFace: Theme.skipButtonFace
+	readonly property real playHeight: transport.playFace + 2 * transport.controlHeadroom + 2 * transport.buttonShadow
+	readonly property real skipHeight: transport.skipFace + 2 * transport.controlHeadroom + 2 * transport.buttonShadow
+	readonly property real grooveHeight: Math.max(transport.leastGrooveHeight, transport.skipFace)
+	// The timeline's height: themes.chunky_style's "QSlider#timeline { min-height: 60px; }", which wins over the
+	// groove height + 28 minimum set_groove_height asks for (measured at button sizes 20, 44 and 72: 60 tall
+	// every time).
 	readonly property real seekHeight: 60
 	readonly property real volumeWidth: 124
 	readonly property real volumeHeight: 48
-	readonly property real iconButtonWidth: 64 + 2 * transport.controlHeadroom
-	readonly property real compactPlayWidth: 64 + 2 * transport.controlHeadroom
-	readonly property real compactSkipWidth: 44 + 2 * transport.controlHeadroom
-	// ThemedButton.sizeHint for text: its advance and 40, with the headroom on both sides.
+	readonly property real iconButtonWidth: Theme.scaledButton(transport.iconFaceWidth) + 2 * transport.controlHeadroom
+	readonly property real compactPlayWidth: transport.iconButtonWidth
+	readonly property real compactSkipWidth: Theme.scaledButton(transport.compactSkipFaceWidth)
+		+ 2 * transport.controlHeadroom
+	// ThemedButton.sizeHint for text: its advance and 40, scaled, with the headroom on both sides.
 	readonly property real textRoom: 40
-	readonly property real backWidth: controls.textAdvance("Back", Theme.fontFamily, Theme.buttonFontSize)
-		+ transport.textRoom + 2 * transport.controlHeadroom
+	readonly property real backWidth: Theme.scaledButton(controls.textAdvance("Back", Theme.fontFamily,
+		Theme.defaultButtonFontSize) + transport.textRoom) + 2 * transport.controlHeadroom
 	readonly property real percent: 100
 
 	readonly property real desktopHeight: Math.max(transport.playHeight, transport.skipHeight, transport.seekHeight,
@@ -179,6 +197,7 @@ Item {
 		y: transport.places.seek.y
 		width: transport.places.seek.width
 		height: transport.places.seek.height
+		grooveHeight: transport.grooveHeight
 		windowX: transport.windowX + x
 		viewWidth: transport.viewWidth
 		maximum: playback.durationMs

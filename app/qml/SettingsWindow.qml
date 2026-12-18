@@ -1,11 +1,15 @@
 import QtQuick
+import "SettingsCatalog.js" as Catalog
 
-// theme_settings.ThemeSettingsDialog, as far as it is ported: the Settings window with its tab column on the frame's
-// left band, the General page in the frame's opening and Cancel and OK below it. The page holds the Music library
-// section's Root folder row: Choose opens the folder picker, the choice shows at once (queue_preview), OK keeps it
-// and Cancel goes back to the library it opened with (done). The other tabs, sections and rows are not ported yet,
-// so they are not shown; nor are the compact and narrow layouts (the window is kept wide enough for the wide one).
-FramedWindow {
+// theme_settings.ThemeSettingsDialog: the Settings window with its tab column on the frame's left band (each page ends
+// with its own Restore defaults), the open tab's page in the frame's opening with its scroll bar on the right band, and Cancel and
+// OK below. Every row saves its setting at once under the Python app's key (queue_preview); OK keeps the changes and
+// Cancel puts back what was saved when the window opened (done). The library's root shows at once too. The tab column
+// scrolls in its own strip when the tabs do not fit, and the page stacks each label above its control when the wide
+// layout does not fit (prepare_pages). A window too narrow for the page beside the tabs shows them one at a time
+// (update_compact): the tab list, and the page with Back below it. It is shown in the main window, over its
+// interface, rather than as a window of its own (the user's design; see FramedPage).
+FramedPage {
 	id: settings
 	// The music library as the window opens: what Cancel goes back to.
 	property string originalRoot: ""
@@ -14,42 +18,54 @@ FramedWindow {
 	property string libraryFolder: ""
 	// ButtonTextSizing: the size the app's text buttons share, and the largest at which this window's fit.
 	property int buttonTextSize: Theme.buttonFontSize
-	readonly property int fittedTextSize: Math.min(generalTab.fittedSize, chooseButton.fittedSize,
-		cancelButton.fittedSize, okButton.fittedSize)
+	readonly property int fittedTextSize: Math.min(settings.tabsFittedSize, cancelButton.fittedSize, okButton.fittedSize)
 	// queue_preview and done: the library to show now, while the window is open and after it closes.
 	signal libraryPreviewed(string root, string folder)
 
 	title: "Settings"
 	darkBase: true
-	// The dump's size (theme_settings at 1040 x 680).
-	width: 1040
-	height: 680
-	minimumWidth: settings.compactBelowWidth
-	footerTop: settings.actionsTop - settings.actionFrameGap
-	leftColumnRight: settings.tabColumnRight
+	minimumWidth: settings.leastWidth
+	footerTop: settings.pageBottom
+	// Compact, the page fills the opening; the tab list on its own leaves no opening (the frame shows round it).
+	leftColumnRight: !settings.compact ? settings.tabColumnRight
+		: settings.listAlone ? settings.width - settings.stripWidth : NaN
 	rightColumnLeft: settings.width - settings.stripWidth
 
 	function open(root, folder) {
+		settings.loadValues()
 		settings.originalRoot = root
 		settings.originalFolder = folder
 		settings.libraryFolder = root
-		settings.show()
-		settings.raise()
-		settings.requestActivate()
+		settings.pageShown = !settings.compact
+		settings.visible = true
 	}
 	onRejected: {
+		settings.restoreOriginals()
 		if (settings.libraryFolder !== settings.originalRoot)
 			settings.libraryPreviewed(settings.originalRoot, settings.originalFolder)
 	}
-	// keyPressEvent: Escape closes the window keeping the changes; Android's Back drops them.
+	// keyPressEvent: on a compact page Escape and Back go back to the tab list; otherwise Escape closes the window
+	// keeping the changes, and Android's Back drops them.
+	readonly property bool showingCompactPage: settings.compact && settings.pageShown
 	Shortcut {
 		sequences: [StandardKey.Cancel]
-		enabled: Qt.platform.os !== "android"
-		onActivated: settings.accept()
+		onActivated: {
+			if (settings.showingCompactPage)
+				settings.showList()
+			else
+				settings.accept()
+		}
 	}
 	Shortcut {
 		sequence: "Back"
-		onActivated: settings.reject()
+		onActivated: {
+			if (settings.showingCompactPage)
+				settings.showList()
+			else if (Qt.platform.os === "android")
+				settings.reject()
+			else
+				settings.accept()
+		}
 	}
 
 	// window_frame.FRAME_BAND; TAB_COLUMN_PADDING and ACTION_FRAME_GAP (both FRAME_BAND); the page strip's width
@@ -63,141 +79,826 @@ FramedWindow {
 	readonly property real fieldGap: 16
 	readonly property real controlMaxWidth: 300
 	readonly property real actionSpacing: 6
-	// themes.ThemedButton.sizeHint: the text's advance at the default button font size (button_font_metrics) and 40
-	// (at button_scale 1), two headrooms across; 44, a headroom and two shadows down.
+	// themes.ThemedButton.sizeHint: the text's advance at the default button font size (button_font_metrics) and 40,
+	// at the button scale, two headrooms across; 44 at the scale, a headroom and two shadows down.
 	readonly property real buttonTextRoom: 40
 	readonly property real controlHeadroom: 12
 	readonly property real buttonShadow: 9
 	readonly property real buttonFaceHeight: 44
-	readonly property real buttonHeight: settings.buttonFaceHeight + settings.controlHeadroom + 2 * settings.buttonShadow
+	readonly property real buttonHeight: Theme.scaledButton(settings.buttonFaceHeight) + settings.controlHeadroom
+		+ 2 * settings.buttonShadow
 	function buttonWidth(text) {
-		return controls.textAdvance(text, Theme.fontFamily, Theme.buttonFontSize) + settings.buttonTextRoom
-			+ 2 * settings.controlHeadroom
+		return Theme.scaledButton(controls.textAdvance(text, Theme.fontFamily, Theme.defaultButtonFontSize)
+			+ settings.buttonTextRoom) + 2 * settings.controlHeadroom
 	}
-	// The tab column is as wide as its widest button: in the Python app that is Restore defaults, which is not
-	// ported yet, so the column keeps the width that button gives it.
-	readonly property real tabButtonWidth: Math.min(settings.controlMaxWidth, settings.buttonWidth("Restore defaults"))
-	readonly property real tabColumnRight: settings.contentLeft + settings.tabButtonWidth + 2 * settings.tabColumnPadding
-	// label_column_width: the widest label of every settings page with LABEL_COLUMN_GAP, at most
-	// SETTING_LABEL_WIDTH. Those labels are not ported yet, so this is the width they give it, measured from the
-	// Python app (reference-app/dialog-probe/dump.jsonl: 233).
-	readonly property real labelColumnWidth: 233
-	// update_compact: a page narrower than COMPACT_PAGE_MIN_WIDTH shows the tabs and the page one at a time, which is
-	// not ported; the window stays wider than that.
-	readonly property real compactPageMinWidth: 420
-	readonly property real compactBelowWidth: settings.tabColumnRight + settings.compactPageMinWidth + settings.stripWidth
+	// layout_actions: narrower than responsive.NARROW_WIDTH, Restore defaults and Check for updates say less.
+	readonly property real narrowWidth: 640
+	readonly property bool shortTexts: settings.width < settings.narrowWidth
+	// Each page ends with its own Restore defaults (the user's design; Python has one under the tabs for all of them).
+	readonly property string restoreText: settings.shortTexts ? "Reset defaults" : "Restore defaults"
 
-	// The action row: the frame's footer, a frame band above the window's bottom; its buttons as wide as the widest
-	// one's size hint, at the row's right end.
+	// update_compact: the tab list and the open page show one at a time when the page beside the tab column (with
+	// its scroll strip's room, which counts while hidden) and the page strip would be narrower than
+	// COMPACT_PAGE_MIN_WIDTH, and always on Android; the list first (show_page), the page once a tab opens.
+	readonly property real compactPageMinWidth: 420
+	// The tab column is as wide as its widest tab asks (the tab list's QVBoxLayout).
+	readonly property real wideTabButtonWidth: Math.min(settings.controlMaxWidth,
+		Math.max(...settings.tabs.map(tab => settings.buttonWidth(tab.title))))
+	readonly property real compactBelowWidth: settings.contentLeft + settings.stripWidth + settings.wideTabButtonWidth
+		+ 2 * settings.tabColumnPadding + settings.compactPageMinWidth + settings.stripWidth
+	readonly property bool compact: Qt.platform.os === "android" || settings.width < settings.compactBelowWidth
+	property bool pageShown: false
+	readonly property bool listAlone: settings.compact && !settings.pageShown
+	onCompactChanged: settings.pageShown = !settings.compact
+	// Back (not on Android, which has its own): from the open page to the tab list.
+	readonly property bool backShown: settings.compact && settings.pageShown && Qt.platform.os !== "android"
+	function showList() {
+		settings.pageShown = false
+	}
+
+	// The action row: the frame's footer, a frame band above the window's bottom; Cancel (not on Android) and OK as
+	// wide as the wider one's size hint at the row's right end, Back at its left, after OverflowControls' count
+	// label (an empty QLabel here) and the row's spacing (measured 16 px) while the row has room for it.
 	readonly property real actionsTop: settings.height - settings.actionFrameGap - settings.buttonHeight
 	readonly property real actionWidth: Math.max(settings.buttonWidth("Cancel"), settings.buttonWidth("OK"))
+	readonly property bool cancelShown: Qt.platform.os !== "android"
+	readonly property real actionButtonsWidth: settings.cancelShown ? 2 * settings.actionWidth + settings.actionSpacing
+		: settings.actionWidth
+	readonly property real countLabelRoom: 16
+	readonly property real actionRowWidth: settings.width - settings.contentLeft - settings.contentRight
+	readonly property real backWidth: settings.buttonWidth("Back")
+	readonly property real backLeft: settings.contentLeft + (settings.actionRowWidth >= settings.backWidth
+		+ settings.actionSpacing + settings.actionButtonsWidth + settings.countLabelRoom ? settings.countLabelRoom : 0)
+	// The overflowing row's arrows are not ported: the window stays wide enough for Back, Cancel and OK side by side.
+	readonly property real leastWidth: settings.contentLeft + settings.contentRight + settings.backWidth
+		+ settings.actionSpacing + settings.actionButtonsWidth
+	// The page and the tab list end a frame band above the action row; compact, the row is under both, the window's
+	// layout spacing (Fusion's 6) above it.
+	readonly property real compactActionGap: 6
+	readonly property real pageBottom: settings.actionsTop - (settings.compact ? settings.compactActionGap
+		: settings.actionFrameGap)
 
-	// The page: the frame's opening, from the tab column to the page strip, below the title bar to the footer.
-	readonly property rect page: Qt.rect(settings.tabColumnRight, settings.titleBarHeight,
-		settings.width - settings.stripWidth - settings.tabColumnRight,
-		settings.actionsTop - settings.actionFrameGap - settings.titleBarHeight)
+	// The tab column is as wide as its widest button, Restore defaults; its scroll strip (a ScrollStrip, 60 wide, on its
+	// left) shows while the tabs overflow the column (hide_when_unneeded), from the title bar to a frame band above the
+	// window's bottom. On its own (compact) the list is as wide as the window, its buttons as wide as the list; while
+	// it overflows the page strip scrolls it and it ends at that strip's face_left (measured 11 px into the strip).
+	readonly property real tabViewTop: settings.titleBarHeight
+	readonly property real tabViewHeight: Math.max(0, (settings.compact ? settings.pageBottom
+		: settings.height - settings.actionFrameGap) - settings.tabViewTop)
+	readonly property real tabListHeight: settings.tabs.length * settings.buttonHeight
+	readonly property real tabScrollMaximum: Math.max(0, settings.tabListHeight - settings.tabViewHeight)
+	readonly property bool tabsOverflow: settings.tabScrollMaximum > 0
+	readonly property real tabStripRoom: settings.tabsOverflow && !settings.compact ? settings.stripWidth : 0
+	readonly property real stripFaceLeft: 11
+	readonly property real tabLeft: settings.contentLeft + settings.tabStripRoom + settings.tabColumnPadding
+	readonly property real tabColumnRight: !settings.compact ? settings.contentLeft + settings.tabStripRoom
+		+ settings.wideTabButtonWidth + 2 * settings.tabColumnPadding
+		: settings.width - (settings.tabsOverflow ? settings.stripWidth - settings.stripFaceLeft : settings.contentRight)
+	readonly property real tabButtonWidth: settings.compact
+		? Math.max(0, settings.tabColumnRight - settings.tabLeft - settings.tabColumnPadding) : settings.wideTabButtonWidth
 
-	RaisedButton {
-		id: generalTab
-		objectName: "tab-General"
-		readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily, Theme.buttonFontSize,
-			shapes.faceRect, false)
-		x: settings.contentLeft + settings.tabColumnPadding
-		y: settings.titleBarHeight
-		width: settings.tabButtonWidth
-		height: settings.buttonHeight
-		text: "General"
-		textSize: settings.buttonTextSize
-		// mark_current_tab: the open tab stands out.
-		highlighted: true
+	// The page: the frame's opening, from the tab column (compact, the frame band) to the page strip, below the title
+	// bar to the footer.
+	readonly property real pageLeft: settings.compact ? settings.contentLeft : settings.tabColumnRight
+	readonly property rect page: Qt.rect(settings.pageLeft, settings.titleBarHeight,
+		settings.width - settings.stripWidth - settings.pageLeft, settings.pageBottom - settings.titleBarHeight)
+
+	// ---- The tabs: a column of buttons, the open one highlighted (mark_current_tab), Restore defaults below ----
+	readonly property var tabs: Catalog.tabs({showsDisplay: Qt.platform.os !== "android",
+		showsWindow: Qt.platform.os !== "android"})
+	property int currentTab: 0
+	// The tab list (tab_scroll's viewport): the buttons one under another, scrolled by the wheel (TopSnap) and the
+	// strip's bar, with the halftone fades at the ends it can scroll towards.
+	property real tabScroll: 0
+	function scrollTabsTo(value) {
+		settings.tabScroll = Math.max(0, Math.min(settings.tabScrollMaximum, value))
+	}
+	onTabScrollMaximumChanged: settings.scrollTabsTo(settings.tabScroll)
+	Item {
+		id: tabView
+		objectName: "tabView"
+		visible: !settings.compact || settings.listAlone
+		y: settings.tabViewTop
+		width: settings.tabColumnRight
+		height: settings.tabViewHeight
+		clip: true
+		// The fades are painted on the list's background (paint_scroll_background), under the buttons.
+		EdgeFade {
+			width: tabView.width
+			height: settings.fadeHeight
+			atBottom: false
+			shown: settings.tabScroll > 0
+			color: Theme.background
+		}
+		EdgeFade {
+			y: tabView.height - settings.fadeHeight
+			width: tabView.width
+			height: settings.fadeHeight
+			atBottom: true
+			shown: settings.tabScroll < settings.tabScrollMaximum
+			color: Theme.background
+		}
+		Repeater {
+			id: tabButtons
+			model: settings.tabs
+			delegate: RaisedButton {
+				required property var modelData
+				required property int index
+				objectName: "tab-" + modelData.title
+				readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily,
+					Theme.buttonFontSize, shapes.faceRect, false)
+				x: settings.tabLeft
+				y: index * settings.buttonHeight - settings.tabScroll
+				width: settings.tabButtonWidth
+				height: settings.buttonHeight
+				text: modelData.title
+				textSize: settings.buttonTextSize
+				// mark_current_tab: a tab list on its own screen is a menu, so no tab there stands out as open.
+				highlighted: index === settings.currentTab && !settings.compact
+				windowX: x
+				viewWidth: settings.width
+				onClicked: settings.openTab(index)
+			}
+		}
+		// scroll_snap.layout_bands of the tab list's QVBoxLayout: each button's face, the shadow room left out.
+		TopSnap {
+			id: tabSnap
+			value: settings.tabScroll
+			maximum: settings.tabScrollMaximum
+			bands: {
+				const bands = []
+				for (let index = 0; index < settings.tabs.length; ++index) {
+					const top = index * settings.buttonHeight
+					const bottom = top + settings.buttonHeight
+					const faceTop = Math.min(top + settings.buttonShadow + settings.controlHeadroom - formMetrics.faceDepth,
+						bottom)
+					bands.push([top, bottom, faceTop, Math.max(faceTop, bottom - settings.buttonShadow + formMetrics.faceDepth)])
+				}
+				return bands
+			}
+			singleStep: settings.scrollStep
+			pageStep: tabView.height
+			held: tabScrollBar.held
+			onScrollRequested: (value) => settings.scrollTabsTo(value)
+		}
+	}
+	// The tab strip's bar, centred in the strip, its knob's face resting the end gap inside the list at both ends (as
+	// the page's bar).
+	TrackScrollBar {
+		id: tabScrollBar
+		objectName: "tabScrollBar"
+		visible: settings.tabsOverflow && !settings.compact
+		readonly property real endReach: settings.barMetrics.endGap - settings.barMetrics.knobFaceInset
+		width: settings.barMetrics.width
+		x: settings.contentLeft + controls.pythonRound(settings.stripWidth / 2 - width / 2)
+		y: settings.tabViewTop + endReach
+		height: Math.max(1, settings.tabViewHeight - 2 * endReach)
 		windowX: x
+		value: Math.round(settings.tabScroll)
+		maximum: settings.tabScrollMaximum
+		pageStep: Math.round(settings.tabViewHeight)
+		grooveTop: settings.barMetrics.grooveEnd
+		grooveBottom: settings.barMetrics.grooveEnd
+		grooveSide: settings.barMetrics.grooveSide
+		fillsSurface: false
+		surface: Theme.background
+		accent: Theme.accent
+		railAccent: Theme.backgroundAccent
+		onMoved: (value) => settings.scrollTabsTo(value)
+	}
+	readonly property int tabsFittedSize: {
+		let size = Theme.buttonFontSize
+		for (let index = 0; index < tabButtons.count; ++index)
+			size = Math.min(size, tabButtons.itemAt(index)?.fittedSize ?? size)
+		return size
+	}
+	function openTab(index) {
+		settings.currentTab = index
+		settings.pageShown = true
+		pageView.scrollTo(settings.tabScrolls[index] ?? 0)
+	}
+	// Each tab keeps its scroll position while the window is open (prepare_pages).
+	property var tabScrolls: ({})
+
+	// The settings' search (the window's right-click menu, user's design): on the open tab, a setting shows while the
+	// text is in its section's name or its own label, a section while any of its settings shows.
+	property string settingsFilter: ""
+	MenuPress {
+		onRequested: (windowPoint) => settingsMenu.openAt(windowPoint, {text: settings.settingsFilter,
+			apply: (text) => { settings.settingsFilter = text }}, [])
+	}
+	ContextMenu {
+		id: settingsMenu
+		parent: settings.contentItem
+	}
+	// After the window's first frame, the other tabs' pages are made in the background.
+	property bool pagesPreloading: false
+	Connections {
+		target: settings
+		enabled: !settings.pagesPreloading
+		function onFrameSwapped() { settings.pagesPreloading = true }
+	}
+	// The open tab's page (null until it is made), and a form with no rows for the sizes every page shares.
+	readonly property Item pageForm: (pageForms.count, pageForms.itemAt(settings.currentTab)?.item ?? null)
+	SettingsForm {
+		id: formMetrics
+		visible: false
+		host: settings
+		sections: []
+		windowX: 0
 		viewWidth: settings.width
 	}
+	// For Drive.qml.
+	property alias menu: settingsMenu
+	readonly property var pageFormItem: settings.pageForm
+	property alias pageSnapItem: pageSnap
+	property alias tabSnapItem: tabSnap
+	function rowLabel(row) {
+		if (row.kind === "text" || row.kind === "note")
+			return settings.rowText(row.kind === "text" ? row.textId : row.noteId)
+		return row.labelId !== undefined ? settings.rowText(row.labelId) : row.label
+	}
+	// The page's last part: no heading, just its Restore defaults (shown while the search is empty, as it restores
+	// the whole page).
+	function restoreSection(tabIndex) {
+		return {title: "", rows: [{kind: "button", label: "", text: "Restore defaults", shortText: "Reset defaults",
+			action: "restoreTab", tab: tabIndex}]}
+	}
+	function shownSections(tabIndex, filter) {
+		const sections = settings.tabs[tabIndex]?.sections ?? []
+		// No filter (nothing but spaces, as textMatches trims it): every section, as the same objects, so the page's
+		// rows are not made again.
+		if (folderSearch.textMatches("", filter))
+			return sections.filter(section => section.rows.length > 0).concat(settings.restoreSection(tabIndex))
+		const shown = []
+		for (const section of sections) {
+			// A line of text belongs to the row above it (the library's root under Root folder, the stats under
+			// Recap) and shows with it.
+			const rows = []
+			let previousShown = false
+			for (const row of section.rows) {
+				const shown = folderSearch.textMatches(section.title, filter)
+					|| folderSearch.textMatches(settings.rowLabel(row), filter)
+					|| (row.kind === "text" && previousShown)
+				if (shown)
+					rows.push(row)
+				previousShown = shown
+			}
+			if (rows.length > 0)
+				shown.push({title: section.title, rows: rows})
+		}
+		return shown
+	}
 
-	// SettingsPage: the page on the panel base, its form inside the form margins.
+	// ---- The page: the open tab's form on the panel base, scrolled by the wheel and the scroll bar ----
+	// label_column_width: the widest label on any page (notes left out) with LABEL_COLUMN_GAP, at most
+	// SETTING_LABEL_WIDTH.
+	readonly property real labelColumnGap: 24
+	readonly property real settingLabelWidth: 320
+	readonly property real labelColumnWidth: {
+		let widest = 0
+		for (const tab of settings.tabs)
+			for (const section of tab.sections)
+				for (const row of section.rows)
+					if (row.label !== undefined)
+						widest = Math.max(widest, controls.textAdvance(row.label, Theme.fontFamily, Theme.mainFontSize))
+		return Math.min(settings.settingLabelWidth, widest + settings.labelColumnGap)
+	}
+	// prepare_pages: the labels go above their controls (QFormLayout.WrapAllRows) when the window is narrower than
+	// responsive.NARROW_WIDTH or the wide layout would not fit the page (wide_layout_width: the label column, the
+	// form's spacing, the widest field's least width and the form's margins). A field's least width is its control's
+	// (at most CONTROL_MAX_WIDTH) and, beside a reset button, wrap_setting_reset's spacing and the button; NumericSlider's
+	// is its ThemeSlider's (15, measured) and SLIDER_VALUE_WIDTH (SLIDER_VALUE_GAP is 0).
+	readonly property real sliderLeastWidth: 15 + formMetrics.sliderValueWidth
+	readonly property real checkBoxRoomBase: 42
+	function fieldLeastWidth(row) {
+		let least = 0
+		switch (row.kind) {
+		case "check": least = Theme.scaledButton(settings.checkBoxRoomBase) + 2 * settings.controlHeadroom; break
+		case "slider": least = settings.sliderLeastWidth; break
+		case "combo": least = Math.min(settings.controlMaxWidth, Theme.comboHintWidth(settings.comboOptions(row.optionsId)))
+			break
+		case "swatch": least = formMetrics.swatchWidth; break
+		case "button":
+		case "note": least = Math.min(settings.controlMaxWidth, settings.buttonWidth(row.text ?? "")); break
+		default: return 0
+		}
+		return row.resettable ? least + formMetrics.resetSpacing + formMetrics.resetWidth : least
+	}
+	readonly property real wideLayoutWidth: {
+		let widest = 0
+		for (const tab of settings.tabs)
+			for (const section of tab.sections)
+				for (const row of section.rows)
+					widest = Math.max(widest, settings.fieldLeastWidth(row))
+		return settings.labelColumnWidth + settings.fieldGap + widest + 2 * settings.formMargin
+	}
+	readonly property bool narrow: settings.width < settings.narrowWidth || settings.wideLayoutWidth > settings.page.width
+	// update_vertical_spacing: the settings' vertical spacing, -40 to 40.
+	readonly property int verticalSpacing: Theme.settingsVerticalSpacing
+	// QScrollArea's single step (20 px), QApplication.wheelScrollLines of them a wheel notch; the halftone fades.
+	readonly property real scrollStep: 20
+	readonly property real fadeHeight: 24
+	readonly property var barMetrics: controls.scrollBarMetrics()
+
 	Rectangle {
+		id: pageView
 		objectName: "page"
+		visible: !settings.compact || settings.pageShown
 		x: settings.page.x
 		y: settings.page.y
 		width: settings.page.width
 		height: settings.page.height
 		color: Theme.panel
 		clip: true
+		property real scroll: 0
+		readonly property real maximum: Math.max(0, Math.round((settings.pageForm?.implicitHeight ?? 0) - pageView.height))
+		function scrollTo(value) {
+			pageView.scroll = Math.max(0, Math.min(pageView.maximum, value))
+			settings.tabScrolls[settings.currentTab] = pageView.scroll
+		}
+		onMaximumChanged: pageView.scrollTo(pageView.scroll)
+		// QScrollArea.focusNextPrevChild: a control Tab gives the focus to is scrolled into sight
+		// (ensureWidgetVisible, with its default 50 px margins).
+		readonly property real focusMargin: 50
+		Connections {
+			target: KeyboardFocus
+			function onMoved(item) {
+				const form = settings.pageForm
+				if (form === null || !KeyboardFocus.inside(form, item))
+					return
+				const top = item.mapToItem(form, 0, 0).y
+				const bottom = top + item.height
+				if (top < pageView.scroll + pageView.focusMargin)
+					pageView.scrollTo(top - pageView.focusMargin)
+				else if (bottom > pageView.scroll + pageView.height - pageView.focusMargin)
+					pageView.scrollTo(bottom - pageView.height + pageView.focusMargin)
+			}
+		}
 
-		readonly property real formLeft: settings.formMargin
-		readonly property real formWidth: width - 2 * settings.formMargin
-		readonly property real rowLeft: formLeft + settings.settingIndent
-		// QLabel.sizeHint: the text's bounding rect (one line of the heading font).
-		readonly property real sectionHeight: controls.wrappedTextHeight("Music library", Theme.fontFamily,
-			Theme.headingFontSize, formWidth)
-		readonly property real rootRowTop: settings.formMargin + sectionHeight
-		readonly property string currentlyText: "Currently: " + folderListing.shownPath(settings.libraryFolder)
-		readonly property real currentlyWidth: formLeft + formWidth - rowLeft
+		// prepare_pages: every tab's page is made once and kept, so changing tab is quick (making a page's rows is
+		// the slow part); only the open tab's page shows.
+		Repeater {
+			id: pageForms
+			model: settings.tabs.length
+			delegate: Loader {
+				id: pageLoader
+				required property int index
+				readonly property bool current: pageLoader.index === settings.currentTab
+				property bool made: false
+				onCurrentChanged: if (pageLoader.current) pageLoader.made = true
+				active: pageLoader.made || pageLoader.current || settings.pagesPreloading
+				// The open tab's page is made at once; the rest in the background, finished at once if opened first.
+				asynchronous: !pageLoader.current
+				visible: pageLoader.current
+				// The search filters the open tab; the others keep the filter they had until they open, so typing
+				// remakes only the open page's rows.
+				property string heldFilter: ""
+				readonly property string filter: pageLoader.current ? settings.settingsFilter : pageLoader.heldFilter
+				onFilterChanged: pageLoader.heldFilter = pageLoader.filter
+				// Likewise the page's width, layout and place in the window: a hidden page keeps them as they were, so
+				// resizing the window lays out and leans the open page's controls only; a page catches up as it opens.
+				property real heldWidth: pageView.width
+				property bool heldNarrow: settings.narrow
+				property real heldWindowX: settings.page.x
+				property real heldViewWidth: settings.width
+				Component.onCompleted: {
+					pageLoader.heldWidth = pageLoader.pageWidth
+					pageLoader.heldNarrow = pageLoader.narrow
+					pageLoader.heldWindowX = pageLoader.windowX
+					pageLoader.heldViewWidth = pageLoader.viewWidth
+				}
+				readonly property real pageWidth: pageLoader.current ? pageView.width : pageLoader.heldWidth
+				readonly property bool narrow: pageLoader.current ? settings.narrow : pageLoader.heldNarrow
+				readonly property real windowX: pageLoader.current ? settings.page.x : pageLoader.heldWindowX
+				readonly property real viewWidth: pageLoader.current ? settings.width : pageLoader.heldViewWidth
+				onPageWidthChanged: pageLoader.heldWidth = pageLoader.pageWidth
+				onNarrowChanged: pageLoader.heldNarrow = pageLoader.narrow
+				onWindowXChanged: pageLoader.heldWindowX = pageLoader.windowX
+				onViewWidthChanged: pageLoader.heldViewWidth = pageLoader.viewWidth
+				sourceComponent: Component {
+					SettingsForm {
+						y: -pageView.scroll
+						width: pageLoader.pageWidth
+						height: Math.max(pageView.height, implicitHeight)
+						host: settings
+						narrow: pageLoader.narrow
+						sections: settings.shownSections(pageLoader.index, pageLoader.filter)
+						windowX: pageLoader.windowX
+						viewWidth: pageLoader.viewWidth
+						viewTop: pageView.scroll
+						viewHeight: pageView.height
+						fadeHeight: settings.fadeHeight
+						scrollMaximum: pageView.maximum
+					}
+				}
+			}
+		}
+		TopSnap {
+			id: pageSnap
+			value: pageView.scroll
+			maximum: pageView.maximum
+			bands: settings.pageForm?.snapBands ?? []
+			singleStep: settings.scrollStep
+			pageStep: pageView.height
+			held: pageScrollBar.held
+			onScrollRequested: (value) => pageView.scrollTo(value)
+		}
+	}
+	// ScrollStrip: the page's scroll bar on the right band, centred between the page and the window's edge, its
+	// knob's face resting the end gap inside the page at both ends (as the albums' bar); hidden when the page fits.
+	// With the tab list on its own it scrolls the list (follow_current_page).
+	TrackScrollBar {
+		id: pageScrollBar
+		objectName: "pageScrollBar"
+		visible: settings.listAlone ? settings.tabsOverflow : pageView.visible && pageView.maximum > 0
+		readonly property real endReach: settings.barMetrics.endGap - settings.barMetrics.knobFaceInset
+		width: settings.barMetrics.width
+		x: settings.width - controls.pythonRound(settings.stripWidth / 2 + width / 2)
+		y: settings.page.y + endReach
+		height: Math.max(1, settings.page.height - 2 * endReach)
+		windowX: x
+		value: Math.round(settings.listAlone ? settings.tabScroll : pageView.scroll)
+		maximum: settings.listAlone ? settings.tabScrollMaximum : pageView.maximum
+		pageStep: Math.round(settings.listAlone ? settings.tabViewHeight : pageView.height)
+		grooveTop: settings.barMetrics.grooveEnd
+		grooveBottom: settings.barMetrics.grooveEnd
+		grooveSide: settings.barMetrics.grooveSide
+		fillsSurface: false
+		surface: Theme.background
+		accent: Theme.accent
+		railAccent: Theme.backgroundAccent
+		onMoved: (value) => settings.listAlone ? settings.scrollTabsTo(value) : pageView.scrollTo(value)
+	}
 
-		// SettingsSectionLabel: the section's heading.
-		Text {
-			objectName: "section"
-			x: parent.formLeft
-			y: settings.formMargin
-			width: parent.formWidth
-			height: parent.sectionHeight
-			verticalAlignment: Text.AlignVCenter
-			text: "Music library"
-			color: Theme.text
-			font.family: Theme.fontFamily
-			font.pixelSize: Theme.headingFontSize
-			font.bold: true
+	// The combos' list, over everything.
+	property var dropdownRow: null
+	DropdownPopup {
+		id: settingsPopup
+		parent: settings.contentItem
+		anchors.fill: parent
+		z: 1
+		onChosen: (index) => {
+			if (settings.dropdownRow !== null && settings.dropdownRow.key !== "")
+				settings.setValue(settings.dropdownRow, settingsPopup.dropdown.options[index].value)
 		}
-		// The Root folder row: its label in the label column, centred on the row, and Choose beside it. QPainter's
-		// drawText centres a line of the font's height (QFontMetrics, a pixel less than Text's own line) on the row.
-		Text {
-			objectName: "rootLabel"
-			x: parent.rowLeft
-			y: parent.rootRowTop
-				+ (settings.buttonHeight - controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize).height) / 2
-			width: settings.labelColumnWidth
-			wrapMode: Text.WordWrap
-			text: "Root folder"
-			color: Theme.text
-			font.family: Theme.fontFamily
-			font.pixelSize: Theme.mainFontSize
-			font.bold: true
+	}
+	function openDropdown(dropdown, row) {
+		settings.dropdownRow = row
+		settingsPopup.dropdown = dropdown
+		settingsPopup.visible = true
+	}
+
+	// ---- The rows' values: read once as the window opens, saved as they change ----
+	// Every row's key with its saved value (or none) as the window opened, for Cancel; and the values shown.
+	property var originals: ({})
+	property var values: ({})
+	readonly property var settingRows: {
+		const rows = []
+		for (const tab of settings.tabs)
+			for (const section of tab.sections)
+				for (const row of section.rows)
+					if (row.key !== undefined && row.key !== "")
+						rows.push(row)
+		return rows
+	}
+	// QSettings hands back what it read from its file as text; the row's default tells the type.
+	function typed(row, saved) {
+		if (saved === undefined || saved === null)
+			return row.fallback
+		if (typeof row.fallback === "boolean")
+			return saved === true || saved === "true"
+		if (typeof row.fallback === "number") {
+			const number = Number(saved)
+			return Number.isFinite(number) ? number : row.fallback
 		}
-		RaisedButton {
-			id: chooseButton
-			objectName: "choose"
-			readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily,
-				Theme.buttonFontSize, shapes.faceRect, false)
-			x: parent.rowLeft + settings.labelColumnWidth + settings.fieldGap
-			y: parent.rootRowTop
-			width: settings.controlMaxWidth
-			height: settings.buttonHeight
-			text: "Choose"
-			textSize: settings.buttonTextSize
-			windowX: settings.page.x + x
-			viewWidth: settings.width
-			onClicked: settings.chooseLibrary()
+		return String(saved)
+	}
+	function loadValues() {
+		const originals = {}
+		const values = {}
+		for (const row of settings.settingRows) {
+			const present = appSettings.contains(row.key)
+			const saved = present ? appSettings.value(row.key) : undefined
+			originals[row.key] = {present: present, value: saved}
+			values[row.key] = settings.typed(row, saved)
 		}
-		// The library label: the root folder, word-wrapped across the form.
-		Text {
-			objectName: "currently"
-			x: parent.rowLeft
-			y: parent.rootRowTop + settings.buttonHeight
-			width: parent.currentlyWidth
-			height: controls.wrappedTextHeight(text, Theme.fontFamily, Theme.mainFontSize, width)
-			verticalAlignment: Text.AlignVCenter
-			wrapMode: Text.WordWrap
-			text: parent.currentlyText
-			color: Theme.text
-			font.family: Theme.fontFamily
-			font.pixelSize: Theme.mainFontSize
-			font.bold: true
+		settings.originals = originals
+		settings.values = values
+	}
+	function value(row) {
+		return settings.values[row.key] ?? row.fallback
+	}
+	function setValue(row, value) {
+		if (!settings.chooseThemeSetting(row, value))
+			settings.storeValue(row, value)
+	}
+	function storeValue(row, value) {
+		const values = Object.assign({}, settings.values)
+		values[row.key] = value
+		settings.values = values
+		appSettings.setValue(row.key, value)
+	}
+	// A colour's default is the fixed theme's of the brightness shown (brightness_color).
+	function swatchDefault(row) {
+		return Theme.fixedThemes[settings.fixedBrightness()][row.key] ?? row.fallback
+	}
+	function isDefault(row) {
+		if (row.kind === "swatch")
+			return settings.swatchDefault(row) === undefined
+				|| Qt.colorEqual(settings.swatchValue(row), settings.swatchDefault(row))
+		return settings.value(row) === row.fallback
+	}
+	// update_dependencies: what turns a row's control off (SettingsCatalog's enabledWhen), and
+	// update_reset_buttons: a reset button shows while its row is enabled and its value is not the default.
+	readonly property var dynamicThemeRow: ({key: "artwork_theme_enabled", fallback: true})
+	readonly property var thicknessRow: ({key: "ui_thickness", fallback: 100})
+	function rowEnabled(row) {
+		switch (row.enabledWhen) {
+		case "notDynamic": return !settings.value(settings.dynamicThemeRow)
+		case "thick": return settings.value(settings.thicknessRow) > 0
+		}
+		return (row.kind !== "button" && row.kind !== "note") || settings.actionEnabled(row.action ?? "")
+	}
+	function resetShown(row) {
+		const enabled = row.resetWhen === "dynamic" ? settings.value(settings.dynamicThemeRow) : settings.rowEnabled(row)
+		return row.resettable === true && enabled && !settings.isDefault(row)
+	}
+	function reset(row) {
+		settings.setValue(row, row.kind === "swatch" ? settings.swatchDefault(row) : row.fallback)
+	}
+	// NumericSlider and ScaleSlider: the slider's whole steps and where the value is among them.
+	function sliderSteps(row) {
+		const value = settings.value(row)
+		if (row.stops !== undefined) {
+			let nearest = 0
+			for (let index = 1; index < row.stops.length; ++index)
+				if (Math.abs(row.stops[index] - value) < Math.abs(row.stops[nearest] - value))
+					nearest = index
+			return {minimum: 0, maximum: row.stops.length - 1, position: nearest, singleStep: 1}
+		}
+		const factor = Catalog.sliderFactor(row)
+		const minimum = controls.pythonRound(row.low * factor)
+		const maximum = controls.pythonRound(row.high * factor)
+		// NumericSlider: setSingleStep(max(1, round(step * factor))).
+		return {minimum: minimum, maximum: maximum,
+			position: Math.max(minimum, Math.min(maximum, controls.pythonRound(value * factor))),
+			singleStep: Math.max(1, controls.pythonRound(row.step * factor))}
+	}
+	function setSliderPosition(row, position) {
+		if (row.stops !== undefined) {
+			settings.setValue(row, row.stops[position])
+			return
+		}
+		const value = position / Catalog.sliderFactor(row)
+		settings.setValue(row, row.fractional ? value : Math.trunc(value))
+	}
+	// put back every setting as it was saved when the window opened
+	function restoreOriginals() {
+		for (const key in settings.originals) {
+			const original = settings.originals[key]
+			if (original.present)
+				appSettings.setValue(key, original.value)
+			else
+				appSettings.remove(key)
 		}
 	}
 
+	// The texts the rows show.
+	// labelWidth: the narrow layout's label width (0 when wide); the library's root then goes on a line of its own,
+	// its middle elided to fit (prepare_pages).
+	function rowText(id, labelWidth) {
+		switch (id) {
+		case "library": {
+			const path = folderListing.shownPath(settings.libraryFolder)
+			return (labelWidth ?? 0) > 0
+				? "Currently:\n" + controls.middleElidedText(path, Theme.fontFamily, Theme.mainFontSize, labelWidth)
+				: "Currently: " + path
+		}
+		// update_scale_restart and update_frame_restart.
+		case "scaleRestart": return settings.scalePending
+			? "Album Drive restarts to use " + Catalog.formatG(settings.values["ui_scale"]) + "×."
+			: "Scale changes apply after a restart."
+		case "frameRestart": return settings.framePending ? "Album Drive restarts to switch the window border."
+			: "Window border changes apply after a restart."
+		case "version": return "Version " + Qt.application.version
+		// stats_summary with nothing tracked yet.
+		case "stats": return "Nothing yet."
+		}
+		return ""
+	}
+	// The UI scale this run started at (ui_scale.active_ui_scale): the rewrite has no UI scale yet, so 1.
+	readonly property real activeUiScale: 1.0
+	readonly property bool scalePending: Number(settings.values["ui_scale"] ?? 1) !== settings.activeUiScale
+	readonly property bool framePending: (settings.values["system_window_frame"] ?? false) !== appSettings.systemWindowFrame
+
+	function comboOptions(id) {
+		switch (id) {
+		// update_brightness_options: "Best fit" only while the dynamic theme is on.
+		case "brightness": return (settings.value(settings.dynamicThemeRow) ? [{label: "Best fit", value: "any"}] : [])
+			.concat([{label: "Dark", value: "dark"}, {label: "Light", value: "light"}])
+		// saved_color_themes: the defaults, then the user's own.
+		case "savedThemes": return Theme.savedThemes.map(theme => ({label: theme.name, value: theme.id}))
+		case "fonts": {
+			// The bundled fonts, then the system's (each family once).
+			const options = [{label: "Album Round (default)", value: Theme.defaultFontId}]
+			const listed = new Set([Theme.defaultFontFamily])
+			for (const font of bundledFonts)
+				if (!listed.has(font.family)) {
+					options.push({label: font.family, value: font.id})
+					listed.add(font.family)
+				}
+			for (const family of appSettings.fontFamilies())
+				if (!listed.has(family))
+					options.push({label: family, value: Theme.systemFontPrefix + family})
+			return options
+		}
+		case "audioOutputs": {
+			// refresh_audio_devices: the system's default first; a saved device that is gone shows as unavailable.
+			const options = [{label: "OS default", value: ""}]
+			for (const output of appSettings.audioOutputs())
+				options.push({label: output.label, value: output.id})
+			const saved = settings.values["audio_output_device"] ?? ""
+			if (!options.some(option => option.value === saved))
+				options.push({label: "Unavailable device (using OS default)", value: saved})
+			return options
+		}
+		case "statsPeriods": return [{label: "All time", value: "all"}]
+		}
+		return []
+	}
+	// A swatch's colour: the saved one, else the light default's (the rewrite's default theme).
+	function swatchValue(row) {
+		const saved = settings.values[row.key]
+		return saved !== undefined && saved !== "" ? saved : Theme.fixedThemes.light[row.key] ?? row.fallback
+	}
+	// What it shows: its colour, or while the dynamic theme sets the colours (and the swatch is off), the window's
+	// own (update_dynamic_swatches' previewSwatchColor).
+	function swatchColor(row) {
+		return settings.value(settings.dynamicThemeRow) && row.colorId !== undefined ? Theme[row.colorId]
+			: settings.swatchValue(row)
+	}
+	function chooseColor(row) {
+		console.log("settings: choosing a colour is not ported yet (" + row.key + ")")
+	}
+	// ---- The theme rows (theme_settings: update_brightness_options, show_default_theme, select_saved_theme,
+	// select_fixed_brightness, save_current_theme) ----
+	function rowOf(key) {
+		return settings.settingRows.find(row => row.key === key)
+	}
+	// colors_brightness: dark when the background swatch is under half lightness.
+	function colorsBrightness() {
+		return Qt.color(settings.swatchValue(settings.rowOf(Theme.colorKeys.background))).hslLightness < 0.5 ? "dark"
+			: "light"
+	}
+	// The brightness the fixed theme takes (fixed_brightness, else the colours'), off the dynamic theme.
+	function fixedBrightness() {
+		const mode = settings.value(settings.rowOf("artwork_theme_mode"))
+		return !settings.value(settings.dynamicThemeRow) && mode !== "any" ? mode : settings.colorsBrightness()
+	}
+	// What a combo shows: off the dynamic theme the brightness is light or dark (the colours' while it is "any"),
+	// and the saved themes show the default of that brightness while no saved theme is chosen.
+	function comboValue(row) {
+		if (row.key === "artwork_theme_mode" && !settings.value(settings.dynamicThemeRow)
+				&& settings.value(row) === "any")
+			return settings.colorsBrightness()
+		if (row.key === "selected_color_theme") {
+			const chosen = settings.value(row)
+			return Theme.savedThemes.some(theme => theme.id === chosen) ? chosen
+				: Theme.defaultThemePrefix + settings.fixedBrightness()
+		}
+		return settings.value(row)
+	}
+	function setColors(colors) {
+		for (const role in Theme.colorKeys)
+			settings.setValue(settings.rowOf(Theme.colorKeys[role]), colors[Theme.colorKeys[role]])
+	}
+	// The brightness the dynamic theme goes back to when it is turned on again (dynamic_brightness).
+	property string dynamicBrightness: "any"
+	onVisibleChanged: if (settings.visible) settings.dynamicBrightness = settings.value(settings.dynamicThemeRow)
+		? settings.value(settings.rowOf("artwork_theme_mode")) : "any"
+	// A choice in the theme rows, as the Python settings make it; false for any other row.
+	function chooseThemeSetting(row, value) {
+		const modeRow = settings.rowOf("artwork_theme_mode")
+		if (row.key === "artwork_theme_enabled") {
+			if (value === settings.value(row))
+				return true
+			if (!value)
+				settings.dynamicBrightness = settings.value(modeRow)
+			const shown = value ? settings.dynamicBrightness
+				: settings.value(modeRow) === "any" ? settings.colorsBrightness() : settings.value(modeRow)
+			settings.storeValue(row, value)
+			settings.storeValue(modeRow, shown)
+			return true
+		}
+		if (row.key === "artwork_theme_mode" && !settings.value(settings.dynamicThemeRow)) {
+			// select_fixed_brightness: the default theme of that brightness, no saved theme chosen.
+			if (value === settings.comboValue(row))
+				return true
+			settings.storeValue(row, value)
+			settings.storeValue(settings.rowOf("selected_color_theme"), "")
+			settings.setColors(Theme.fixedThemes[value])
+			return true
+		}
+		if (row.key === "selected_color_theme") {
+			const theme = Theme.savedThemes.find(saved => saved.id === value)
+			if (theme === undefined)
+				return false
+			settings.setColors(theme.colors)
+			settings.storeValue(settings.rowOf("artwork_theme_enabled"), false)
+			settings.storeValue(modeRow, settings.colorsBrightness())
+			settings.storeValue(row, value)
+			return true
+		}
+		return false
+	}
+	// current_theme_saved: the colours shown now are a saved theme's.
+	readonly property bool themeSaved: Theme.savedThemes.some(theme => Object.keys(Theme.colorKeys).every(role =>
+		Qt.colorEqual(theme.colors[Theme.colorKeys[role]], Theme[role])))
+	function actionText(row) {
+		if (row.action === "saveTheme")
+			return settings.themeSaved ? "Theme saved" : "Save"
+		return undefined
+	}
+	// theme_name_suggestion and unique_theme_name.
+	function themeNameSuggestion() {
+		return playback.album.title !== undefined ? playback.album.title : "Custom colors"
+	}
+	function uniqueThemeName(name) {
+		const names = new Set(Theme.savedThemes.map(theme => theme.name))
+		let candidate = name
+		for (let suffix = 2; names.has(candidate); ++suffix)
+			candidate = name + " (" + suffix + ")"
+		return candidate
+	}
+	// save_current_theme (capture_color_theme): the colours shown now under a new name, kept at once (as Python
+	// writes its theme files at once, whether the settings are then kept or not).
+	readonly property int themeIdLength: 32
+	readonly property int hexadecimal: 16
+	function saveCurrentTheme() {
+		let id = ""
+		while (id.length < settings.themeIdLength)
+			id += Math.floor(Math.random() * settings.hexadecimal).toString(settings.hexadecimal)
+		const colors = {}
+		for (const role in Theme.colorKeys)
+			colors[Theme.colorKeys[role]] = String(Theme[role])
+		const stored = Theme.savedThemes.filter(theme => !theme.id.startsWith(Theme.defaultThemePrefix))
+		stored.push({id: id, name: settings.uniqueThemeName(settings.themeNameSuggestion()), colors: colors})
+		appSettings.setValue("saved_color_themes", JSON.stringify(stored))
+	}
+	function actionEnabled(action) {
+		switch (action) {
+		case "saveTheme": return !settings.themeSaved
+		case "restartForScale": return settings.scalePending
+		case "restartForFrame": return settings.framePending
+		// The recap opens once there is something to show (show_recap).
+		case "showRecap": return false
+		}
+		return true
+	}
+	function runAction(action, row) {
+		if (action === "chooseLibrary")
+			settings.chooseLibrary()
+		else if (action === "saveTheme")
+			settings.saveCurrentTheme()
+		else if (action === "restoreTab")
+			settings.restoreTabDefaults(row.tab)
+		else
+			console.log("settings: " + action + " is not ported yet")
+	}
+
+	// restore_defaults, for one tab (the user's design): its rows back to their defaults. The album size is left as
+	// it is (the user's choice), and text scales without a row here are not touched (their rows are not ported).
+	// The colours of the system's theme are not ported yet.
+	function restoreTabDefaults(tabIndex) {
+		for (const section of settings.tabs[tabIndex]?.sections ?? [])
+			for (const row of section.rows) {
+				if (row.resettable && (row.fallback !== undefined || settings.swatchDefault(row) !== undefined))
+					settings.reset(row)
+				// restore_defaults: show_default_theme, no saved theme chosen.
+				else if (row.key === "selected_color_theme")
+					settings.storeValue(row, "")
+			}
+	}
+
+	RaisedButton {
+		id: backButton
+		objectName: "back"
+		visible: settings.backShown
+		x: settings.backLeft
+		y: settings.actionsTop
+		width: settings.backWidth
+		height: settings.buttonHeight
+		text: "Back"
+		textSize: settings.buttonTextSize
+		windowX: x
+		viewWidth: settings.width
+		onClicked: settings.showList()
+	}
 	RaisedButton {
 		id: cancelButton
 		objectName: "cancel"
+		visible: settings.cancelShown
 		readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily, Theme.buttonFontSize,
 			shapes.faceRect, false)
 		x: okButton.x - settings.actionSpacing - width
@@ -234,7 +935,7 @@ FramedWindow {
 			return
 		settings.picker = pickerComponent.createObject(null, {
 			appFrame: settings.appFrame,
-			transientParent: settings,
+			transientParent: settings.Window.window,
 			startFolder: folderListing.pickerStart(settings.libraryFolder)
 		})
 		settings.picker.show()

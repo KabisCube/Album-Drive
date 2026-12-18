@@ -2,6 +2,8 @@
 #include "tag_fields.h"
 
 #include <QDate>
+#include <QFile>
+#include <QTimeZone>
 #include <QFileInfo>
 #include <QImage>
 #include <QJsonArray>
@@ -1230,13 +1232,11 @@ TagReport readTags(const QString &path)
 	return report;
 }
 
-QString writeTags(const QString &path, const QMap<QString, QString> &fields, const QByteArray *artwork, QStringList *dropped)
+namespace {
+// set_field for every given field, in the file's family (an empty value deletes the field). Returns the first
+// field's error, as "field: reason", or an empty string.
+QString applyFields(const OpenFile &opened, const QMap<QString, QString> &fields)
 {
-	const OpenFile opened = openFile(path, true);
-	if (!opened.reference->file())
-		return QStringLiteral("TagLib cannot open the file");
-	if (opened.family == TagFamily::None)
-		return QStringLiteral("This audio format does not support writable tags.");
 	for (auto field = fields.cbegin(); field != fields.cend(); ++field) {
 		const FieldKeys *keys = fieldKeys(field.key());
 		if (!keys)
@@ -1252,23 +1252,45 @@ QString writeTags(const QString &path, const QMap<QString, QString> &fields, con
 		if (!error.isEmpty())
 			return QStringLiteral("%1: %2").arg(field.key(), error);
 	}
+	return {};
+}
+
+// metadata.write_metadata's cover check: only JPEG and PNG covers, at most MAX_ART_BYTES; empty bytes remove covers.
+QString coverFromBytes(const QByteArray &data, CoverImage *cover)
+{
+	cover->data = data;
+	if (data.isEmpty())
+		return {};
+	if (data.size() > kMaxArtBytes)
+		return QStringLiteral("Cover images must be 20 MB or smaller.");
+	const QImage image = QImage::fromData(data);
+	const bool png = data.startsWith("\x89PNG\r\n\x1a\n");
+	const bool jpeg = data.startsWith("\xff\xd8\xff");
+	if (image.isNull() || !(png || jpeg))
+		return QStringLiteral("Choose a JPEG or PNG cover image.");
+	cover->mime = png ? QStringLiteral("image/png") : QStringLiteral("image/jpeg");
+	cover->width = image.width();
+	cover->height = image.height();
+	cover->depth = image.hasAlphaChannel() ? kDepthWithAlpha : kDepthWithoutAlpha;
+	return {};
+}
+} // namespace
+
+QString writeTags(const QString &path, const QMap<QString, QString> &fields, const QByteArray *artwork, QStringList *dropped)
+{
+	const OpenFile opened = openFile(path, true);
+	if (!opened.reference->file())
+		return QStringLiteral("TagLib cannot open the file");
+	if (opened.family == TagFamily::None)
+		return QStringLiteral("This audio format does not support writable tags.");
+	const QString fieldError = applyFields(opened, fields);
+	if (!fieldError.isEmpty())
+		return fieldError;
 	if (artwork) {
-		// metadata.write_metadata: only JPEG and PNG covers, at most MAX_ART_BYTES.
 		CoverImage cover;
-		cover.data = *artwork;
-		if (!cover.data.isEmpty()) {
-			if (cover.data.size() > kMaxArtBytes)
-				return QStringLiteral("Cover images must be 20 MB or smaller.");
-			const QImage image = QImage::fromData(cover.data);
-			const bool png = cover.data.startsWith("\x89PNG\r\n\x1a\n");
-			const bool jpeg = cover.data.startsWith("\xff\xd8\xff");
-			if (image.isNull() || !(png || jpeg))
-				return QStringLiteral("Choose a JPEG or PNG cover image.");
-			cover.mime = png ? QStringLiteral("image/png") : QStringLiteral("image/jpeg");
-			cover.width = image.width();
-			cover.height = image.height();
-			cover.depth = image.hasAlphaChannel() ? kDepthWithAlpha : kDepthWithoutAlpha;
-		}
+		const QString coverError = coverFromBytes(*artwork, &cover);
+		if (!coverError.isEmpty())
+			return coverError;
 		replaceArtwork(opened, cover);
 	}
 	if (dropped)
@@ -1421,15 +1443,12 @@ PropertyReport readProperties(const QString &path)
 	return report;
 }
 
-QString writeProperties(const QString &path, const QMap<QString, QStringList> &changes, const QStringList &removeUnsupported,
-	QStringList *rejected, QStringList *dropped)
+namespace {
+// Applies the editor's changes on top of the family tag's current map (see writeProperties); what setProperties
+// could not store goes to rejected.
+void applyProperties(const OpenFile &opened, TagLib::Tag *tag, const QMap<QString, QStringList> &changes,
+	const QStringList &removeUnsupported, QStringList *rejected)
 {
-	const OpenFile opened = openFile(path, true);
-	if (!opened.reference->file())
-		return QStringLiteral("TagLib cannot open the file");
-	TagLib::Tag *tag = familyTag(opened);
-	if (!tag)
-		return QStringLiteral("This audio format does not support writable tags.");
 	if (opened.asf) {
 		// Only the names the editor changed are written (see asfProperties).
 		for (auto change = changes.cbegin(); change != changes.cend(); ++change)
@@ -1437,7 +1456,7 @@ QString writeProperties(const QString &path, const QMap<QString, QStringList> &c
 				rejected->append(change.key());
 		for (const QString &item : removeUnsupported)
 			opened.asf->tag()->removeItem(toTag(item));
-		return saveFile(opened) ? QString() : QStringLiteral("TagLib could not save the file");
+		return;
 	}
 	TagLib::PropertyMap map = tag->properties();
 	for (auto change = changes.cbegin(); change != changes.cend(); ++change) {
@@ -1453,6 +1472,128 @@ QString writeProperties(const QString &path, const QMap<QString, QStringList> &c
 	for (const QString &item : removeUnsupported)
 		unsupported.append(toTag(item));
 	tag->removeUnsupportedProperties(unsupported);
-	*dropped = framesDroppedOnSave(opened);
+}
+} // namespace
+
+QString writeProperties(const QString &path, const QMap<QString, QStringList> &changes, const QStringList &removeUnsupported,
+	QStringList *rejected, QStringList *dropped)
+{
+	const OpenFile opened = openFile(path, true);
+	if (!opened.reference->file())
+		return QStringLiteral("TagLib cannot open the file");
+	TagLib::Tag *tag = familyTag(opened);
+	if (!tag)
+		return QStringLiteral("This audio format does not support writable tags.");
+	applyProperties(opened, tag, changes, removeUnsupported, rejected);
+	if (!opened.asf)
+		*dropped = framesDroppedOnSave(opened);
 	return saveFile(opened) ? QString() : QStringLiteral("TagLib could not save the file");
+}
+
+// ---- The metadata editor: whole documents ----
+
+FileStamp fileStamp(const QString &path)
+{
+	const QFileInfo info(path);
+	FileStamp stamp;
+	if (!info.exists())
+		return stamp;
+	stamp.size = info.size();
+	stamp.modified = info.lastModified(QTimeZone::UTC);
+	stamp.changed = info.metadataChangeTime(QTimeZone::UTC);
+	return stamp;
+}
+
+MetadataDocument readDocument(const QString &path, QString *error)
+{
+	MetadataDocument document;
+	document.path = path;
+	const QString name = QFileInfo(path).fileName();
+	document.stamp = fileStamp(path);
+	const TagReport tags = readTags(path);
+	if (!tags.opened) {
+		*error = QStringLiteral("Unable to read metadata: %1").arg(name);
+		return document;
+	}
+	document.family = tags.family;
+	document.fields = tags.fields;
+	document.artwork = tags.artwork;
+	if (tags.family == TagFamily::None) {
+		document.reason = QStringLiteral("This audio format does not support writable tags.");
+	} else {
+		const PropertyReport properties = readProperties(path);
+		document.properties = properties.properties;
+		document.unsupported = properties.unsupported;
+		document.droppedOnSave = properties.droppedOnSave;
+		if (!QFileInfo(path).isWritable())
+			document.reason = QStringLiteral("Some selected audio files are read-only.");
+	}
+	document.writable = document.reason.isEmpty();
+	if (fileStamp(path) != document.stamp)
+		*error = QStringLiteral("%1 changed while its metadata was loading. Reopen the editor.").arg(name);
+	return document;
+}
+
+QString writeDocuments(const QVector<MetadataDocument> &documents, const MetadataChanges &changes, QStringList *saved,
+	QStringList *errors)
+{
+	CoverImage cover;
+	if (changes.replaceArtwork) {
+		const QString coverError = coverFromBytes(changes.artwork, &cover);
+		if (!coverError.isEmpty())
+			return coverError;
+	}
+	const bool propertiesChange = !changes.properties.isEmpty() || !changes.removeUnsupported.isEmpty();
+	// Every file is opened and changed in memory first; any problem stops the save before a file is written.
+	std::vector<OpenFile> prepared;
+	prepared.reserve(documents.size());
+	for (const MetadataDocument &document : documents) {
+		const QString name = QFileInfo(document.path).fileName();
+		if (!document.writable)
+			return document.reason;
+		if (fileStamp(document.path) != document.stamp)
+			return QStringLiteral("%1 changed outside the editor. Reopen metadata before saving.").arg(name);
+		OpenFile opened = openFile(document.path, true);
+		if (!opened.reference->file())
+			return QStringLiteral("Unable to read %1").arg(name);
+		TagLib::Tag *tag = familyTag(opened);
+		if (!tag)
+			return QStringLiteral("This audio format does not support writable tags.");
+		// write_metadata's order: the All tags changes, then the fields, which win where both name one tag.
+		// Only a save that changes All tags rewrites the family tag through its property map.
+		if (propertiesChange) {
+			QStringList rejected;
+			applyProperties(opened, tag, changes.properties, changes.removeUnsupported, &rejected);
+			if (!rejected.isEmpty())
+				return QStringLiteral("%1: these tags cannot be stored in this file: %2").arg(name, rejected.join(QStringLiteral(", ")));
+		}
+		const QString fieldError = applyFields(opened, changes.fields);
+		if (!fieldError.isEmpty())
+			return QStringLiteral("%1: %2").arg(name, fieldError);
+		if (changes.replaceArtwork)
+			replaceArtwork(opened, cover);
+		prepared.push_back(std::move(opened));
+	}
+	for (std::size_t index = 0; index < prepared.size(); ++index) {
+		const MetadataDocument &document = documents.at(qsizetype(index));
+		const QString name = QFileInfo(document.path).fileName();
+		if (!saveFile(prepared[index])) {
+			errors->append(QStringLiteral("%1: TagLib could not save the file").arg(name));
+			continue;
+		}
+		// Release the file before touching its times; the file goes before the stream it reads.
+		prepared[index].reference.reset();
+		prepared[index].stream.reset();
+		// A save inside the same clock tick would leave the modification time as it was, and whatever keys on it
+		// (the library) would miss the change: move it on, as write_metadata does.
+		const QDateTime modified = QFileInfo(document.path).lastModified(QTimeZone::UTC);
+		if (modified == document.stamp.modified) {
+			QFile file(document.path);
+			const QDateTime later = std::max(QDateTime::currentDateTimeUtc(), modified.addMSecs(1));
+			if (!file.open(QIODevice::ReadWrite) || !file.setFileTime(later, QFileDevice::FileModificationTime))
+				errors->append(QStringLiteral("%1: saved, but its modification time could not be moved on").arg(name));
+		}
+		saved->append(document.path);
+	}
+	return {};
 }

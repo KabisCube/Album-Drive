@@ -508,8 +508,12 @@ Cover majority(const Cover &cover, Side side)
 	return totalShare(*members) >= kMajorityShare ? *members : Cover{};
 }
 
-Side themeSide(const Cover &cover)
+Side themeSide(const Cover &cover, ArtworkThemeMode mode)
 {
+	if (mode == ArtworkThemeMode::Light)
+		return Side::Light;
+	if (mode == ArtworkThemeMode::Dark)
+		return Side::Dark;
 	for (Side side : {Side::Light, Side::Dark}) {
 		if (!majority(cover, side).isEmpty())
 			return side;
@@ -796,12 +800,21 @@ QColor pickBackgroundAccent(const Cover &cover, const QColor &background, const 
 
 }  // namespace
 
-std::optional<ThemeColors> artworkThemeColors(const QByteArray &artwork)
+ArtworkThemeMode artworkThemeMode(const QString &value)
+{
+	if (value == QStringLiteral("light"))
+		return ArtworkThemeMode::Light;
+	if (value == QStringLiteral("dark"))
+		return ArtworkThemeMode::Dark;
+	return ArtworkThemeMode::Any;
+}
+
+std::optional<ThemeColors> artworkThemeColors(const QByteArray &artwork, ArtworkThemeMode mode)
 {
 	const Cover cover = artwork.isEmpty() ? Cover{} : withoutRareSkin(coverColors(artwork));
 	if (cover.isEmpty())
 		return std::nullopt;
-	const Side side = themeSide(cover);
+	const Side side = themeSide(cover, mode);
 	const QColor background = pickBackground(cover, side);
 	const QColor text = pickText(cover, background);
 	const QColor accent = pickAccent(cover, background, text);

@@ -1,11 +1,22 @@
 #include "album_list_model.h"
 
 #include "case/tray_color.h"
+#include "library/folder_search.h"
 
 #include <QUrl>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
+
+namespace {
+// Each refreshed album's cover revision (see artworkUrl); albums never refreshed are at revision 0. Used on the
+// GUI thread only.
+QHash<QString, int> &artworkRevisions()
+{
+	static QHash<QString, int> revisions;
+	return revisions;
+}
+}
 
 void ArtworkStore::replace(const QHash<QString, QByteArray> &artworks)
 {
@@ -29,6 +40,7 @@ AlbumListModel::AlbumListModel(ArtworkStore *artworks, QObject *parent)
 	: QAbstractListModel(parent), m_artworks(artworks)
 {
 	connect(&m_watcher, &QFutureWatcher<QVector<ScannedAlbum>>::finished, this, &AlbumListModel::finished);
+	connect(&m_refreshWatcher, &QFutureWatcher<QVector<ScannedAlbum>>::finished, this, &AlbumListModel::refreshFinished);
 }
 
 AlbumListModel::~AlbumListModel()
@@ -36,33 +48,26 @@ AlbumListModel::~AlbumListModel()
 	if (m_cancel)
 		*m_cancel = true;
 	m_watcher.waitForFinished();
+	m_refreshWatcher.waitForFinished();
 }
 
 int AlbumListModel::rowCount(const QModelIndex &parent) const
 {
-	return parent.isValid() ? 0 : int(m_albums.size());
+	return parent.isValid() ? 0 : int(m_shown.size());
 }
 
 QVariant AlbumListModel::data(const QModelIndex &index, int role) const
 {
-	if (!index.isValid() || index.row() >= m_albums.size())
+	if (!index.isValid() || index.row() >= m_shown.size())
 		return {};
-	const ScannedAlbum &scanned = m_albums.at(index.row());
+	const ScannedAlbum &scanned = shownAlbum(index.row());
 	switch (role) {
 	case KeyRole: return scanned.album.folder;
 	case TitleRole: return scanned.album.title;
 	case ArtistRole: return scanned.album.artist;
 	case TrayColorRole: return scanned.tray.isValid() ? scanned.tray.name() : QString();
 	case ArtworkUrlRole: return scanned.album.artwork.isEmpty() ? QString() : artworkUrl(scanned.album.folder);
-	case TracksRole: {
-		QVariantList tracks;
-		for (const Track &track : scanned.album.tracks) {
-			tracks.append(QVariantMap{{QStringLiteral("path"), track.path}, {QStringLiteral("title"), track.title},
-				{QStringLiteral("artist"), track.artist}, {QStringLiteral("number"), track.number},
-				{QStringLiteral("disc"), track.disc}, {QStringLiteral("seconds"), track.seconds}});
-		}
-		return tracks;
-	}
+	case TracksRole: return trackList(scanned.album);
 	default: return {};
 	}
 }
@@ -75,7 +80,7 @@ QHash<int, QByteArray> AlbumListModel::roleNames() const
 
 int AlbumListModel::count() const
 {
-	return int(m_albums.size());
+	return int(m_shown.size());
 }
 
 bool AlbumListModel::scanning() const
@@ -113,6 +118,7 @@ void AlbumListModel::finished()
 	beginResetModel();
 	m_albums = m_watcher.result();
 	sortAlbums();
+	filterAlbums();
 	for (const ScannedAlbum &scanned : m_albums)
 		m_artworks->insert(scanned.album.folder, scanned.album.artwork);
 	endResetModel();
@@ -127,8 +133,31 @@ void AlbumListModel::setSortMode(const QString &mode)
 	m_sortMode = mode;
 	beginResetModel();
 	sortAlbums();
+	filterAlbums();
 	endResetModel();
 	emit sortModeChanged();
+}
+
+void AlbumListModel::setFilter(const QString &text)
+{
+	if (text == m_filter)
+		return;
+	m_filter = text;
+	beginResetModel();
+	filterAlbums();
+	endResetModel();
+	emit filterChanged();
+	emit countChanged();
+}
+
+void AlbumListModel::filterAlbums()
+{
+	m_shown.clear();
+	for (int index = 0; index < m_albums.size(); ++index) {
+		const Album &album = m_albums.at(index).album;
+		if (FolderSearch::textMatches(album.title, m_filter) || FolderSearch::textMatches(album.artist, m_filter))
+			m_shown.append(index);
+	}
 }
 
 void AlbumListModel::sortAlbums()
@@ -165,20 +194,81 @@ void AlbumListModel::sortAlbums()
 	});
 }
 
+QVariantList AlbumListModel::trackList(const Album &album)
+{
+	QVariantList tracks;
+	for (const Track &track : album.tracks) {
+		tracks.append(QVariantMap{{QStringLiteral("path"), track.path}, {QStringLiteral("title"), track.title},
+			{QStringLiteral("artist"), track.artist}, {QStringLiteral("number"), track.number},
+			{QStringLiteral("disc"), track.disc}, {QStringLiteral("seconds"), track.seconds}});
+	}
+	return tracks;
+}
+
+QVariantMap AlbumListModel::albumMap(const ScannedAlbum &scanned)
+{
+	return {{QStringLiteral("key"), scanned.album.folder}, {QStringLiteral("title"), scanned.album.title},
+		{QStringLiteral("artist"), scanned.album.artist},
+		{QStringLiteral("trayColor"), scanned.tray.isValid() ? scanned.tray.name() : QString()},
+		{QStringLiteral("artworkUrl"), scanned.album.artwork.isEmpty() ? QString() : artworkUrl(scanned.album.folder)},
+		{QStringLiteral("tracks"), trackList(scanned.album)}};
+}
+
 QVariantMap AlbumListModel::album(int row) const
 {
-	if (row < 0 || row >= m_albums.size())
+	if (row < 0 || row >= m_shown.size())
 		return {};
-	const QModelIndex at = index(row);
-	return {{QStringLiteral("key"), data(at, KeyRole)}, {QStringLiteral("title"), data(at, TitleRole)},
-		{QStringLiteral("artist"), data(at, ArtistRole)}, {QStringLiteral("trayColor"), data(at, TrayColorRole)},
-		{QStringLiteral("artworkUrl"), data(at, ArtworkUrlRole)}, {QStringLiteral("tracks"), data(at, TracksRole)}};
+	return albumMap(shownAlbum(row));
+}
+
+void AlbumListModel::refreshFolder(const QString &folder)
+{
+	m_refreshWatcher.waitForFinished();
+	m_refreshWatcher.setFuture(QtConcurrent::run([folder] {
+		QVector<ScannedAlbum> scanned;
+		for (const Album &album : scanLibrary(folder))
+			scanned.append({album, artworkTrayColor(album.artwork)});
+		return scanned;
+	}));
+}
+
+void AlbumListModel::refreshFinished()
+{
+	const QVector<ScannedAlbum> scanned = m_refreshWatcher.result();
+	QStringList keys;
+	bool shownChanged = false;
+	for (const ScannedAlbum &album : scanned) {
+		keys.append(album.album.folder);
+		++artworkRevisions()[album.album.folder];
+		m_refreshed.insert(album.album.folder, album);
+		m_artworks->insert(album.album.folder, album.album.artwork);
+		for (ScannedAlbum &existing : m_albums) {
+			if (existing.album.folder == album.album.folder) {
+				existing = album;
+				shownChanged = true;
+			}
+		}
+	}
+	if (shownChanged) {
+		beginResetModel();
+		sortAlbums();
+		filterAlbums();
+		endResetModel();
+		emit countChanged();
+	}
+	emit albumsRefreshed(keys);
+}
+
+QVariantMap AlbumListModel::refreshedAlbum(const QString &key) const
+{
+	const auto found = m_refreshed.constFind(key);
+	return found == m_refreshed.constEnd() ? QVariantMap() : albumMap(found.value());
 }
 
 int AlbumListModel::rowOf(const QString &key) const
 {
-	for (int row = 0; row < m_albums.size(); ++row) {
-		if (m_albums.at(row).album.folder == key)
+	for (int row = 0; row < m_shown.size(); ++row) {
+		if (shownAlbum(row).album.folder == key)
 			return row;
 	}
 	return -1;
@@ -186,5 +276,6 @@ int AlbumListModel::rowOf(const QString &key) const
 
 QString AlbumListModel::artworkUrl(const QString &key)
 {
-	return QStringLiteral("image://artwork/") + QString::fromLatin1(QUrl::toPercentEncoding(key));
+	return QStringLiteral("image://artwork/") + QString::fromLatin1(QUrl::toPercentEncoding(key))
+		+ QLatin1Char('/') + QString::number(artworkRevisions().value(key));
 }

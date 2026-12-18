@@ -17,6 +17,9 @@ class AppSettings : public QObject
 	// the folder last opened in it (folder, else the root).
 	Q_PROPERTY(QString libraryRoot READ libraryRoot WRITE setLibraryRoot NOTIFY libraryRootChanged)
 	Q_PROPERTY(QString lastFolder READ lastFolder WRITE setLastFolder NOTIFY lastFolderChanged)
+	// Changes whenever value() would give something new (setValue, remove): a binding that reads a setting through
+	// value() reads revision too, to be evaluated again.
+	Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
 
 public:
 	explicit AppSettings(QObject *parent = nullptr);
@@ -39,12 +42,27 @@ public:
 	// it are saved.
 	void overrideLibrary(const QString &folder);
 
+	// Any setting by the Python app's key (the settings window's rows): the saved value, or fallback when there is
+	// none. Setting or removing one emits settingChanged; the typed properties above are read once at start, so a
+	// change made this way to their keys shows after a restart (as the system border does in the Python app).
+	int revision() const { return m_revision; }
+	Q_INVOKABLE QVariant value(const QString &key, const QVariant &fallback = QVariant()) const;
+	Q_INVOKABLE bool contains(const QString &key) const;
+	Q_INVOKABLE void setValue(const QString &key, const QVariant &value);
+	Q_INVOKABLE void remove(const QString &key);
+	// The settings window's lists: the font families installed (QFontDatabase.families) and the audio outputs
+	// ({label, id}: QAudioDevice.description and the device id as hex, as refresh_audio_devices stores it).
+	Q_INVOKABLE QStringList fontFamilies() const;
+	Q_INVOKABLE QVariantList audioOutputs() const;
+
 signals:
 	void systemWindowFrameChanged();
 	void albumScaleChanged();
 	void albumSortChanged();
 	void libraryRootChanged();
 	void lastFolderChanged();
+	void settingChanged(const QString &key);
+	void revisionChanged();
 
 private:
 	QSettings m_store;
@@ -55,4 +73,5 @@ private:
 	QString m_libraryRoot;
 	QString m_lastFolder;
 	bool m_libraryOverridden = false;
+	int m_revision = 0;
 };

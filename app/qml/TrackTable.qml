@@ -17,9 +17,28 @@ Item {
 	// The table's left edge in the window, for the lean of the scroll bar's knob.
 	required property real windowX
 	signal trackChosen(int index)
+	// The open album's search (its right-click menu, user's design): only the tracks whose title holds this text show,
+	// each still known by its place in the album.
+	property string filter: ""
 
 	readonly property var tracks: table.album ? table.album.tracks : []
-	readonly property int rowCount: table.tracks.length
+	readonly property var shownTracks: {
+		const shown = []
+		for (let index = 0; index < table.tracks.length; ++index) {
+			if (folderSearch.textMatches(table.tracks[index].title, table.filter))
+				shown.push({track: table.tracks[index], index: index})
+		}
+		return shown
+	}
+	readonly property int rowCount: table.shownTracks.length
+	// The track (its place in the album) shown at a point in the window, or -1.
+	function trackAt(windowPoint) {
+		const point = rows.mapFromItem(null, windowPoint.x, windowPoint.y)
+		if (point.x < 0 || point.x >= rows.width || !viewport.contains(viewport.mapFromItem(null, windowPoint.x, windowPoint.y)))
+			return -1
+		const row = Math.floor((point.y - table.firstRowExtra) / table.section)
+		return row >= 0 && row < table.rowCount ? table.shownTracks[row].index : -1
+	}
 	readonly property int section: table.inside.section
 	readonly property int firstRowExtra: table.inside.firstRowExtra
 	readonly property int lineGap: table.inside.lineGap
@@ -102,44 +121,38 @@ Item {
 			y: -table.rowTop(table.topRow)
 			width: viewport.width
 			Repeater {
-				model: table.tracks
+				model: table.shownTracks
 				delegate: TrackRow {
 					required property var modelData
+					// The row's place in the list; trackIndex, the track's in the album.
 					required property int index
+					readonly property int trackIndex: modelData.index
 					// first_row_content: the first row's extra room is above its content, so every row's content is a
 					// section tall.
 					y: table.firstRowExtra + index * table.section
 					width: rows.width
 					height: table.section
-					number: String(modelData.number || index + 1)
-					title: modelData.title
+					number: String(modelData.track.number || trackIndex + 1)
+					title: modelData.track.title
 					numberWidth: table.inside.numberWidth
 					lineGap: table.lineGap
 					fontSize: table.inside.trackFontSize
 					color: table.textColor
-					selected: table.selectedRow === index
-					playing: table.playingRow === index
-					onClicked: table.selectedRow = index
-					onDoubleClicked: table.trackChosen(index)
+					selected: table.selectedRow === trackIndex
+					playing: table.playingRow === trackIndex
+					onClicked: table.selectedRow = trackIndex
+					onDoubleClicked: table.trackChosen(trackIndex)
 				}
 			}
 		}
 
 		// The mouse wheel scrolls three rows a notch (QApplication.wheelScrollLines), as Qt's scroll bar does.
-		WheelHandler {
-			readonly property int rowsPerNotch: 3
-			readonly property real fullNotch: 120
-			property real pending: 0
+		WheelSteps {
 			enabled: table.maximum > 0
-			onWheel: (event) => {
-				pending -= event.angleDelta.y / fullNotch * rowsPerNotch
-				const rows = Math.trunc(pending)
-				pending -= rows
-				const before = table.topRow
-				table.scrollTo(table.topRow + rows)
-				if (table.topRow === before)
-					pending = 0
-			}
+			value: table.topRow
+			maximum: table.maximum
+			pageStep: table.pageStep
+			onScrollRequested: (value) => table.scrollTo(value)
 		}
 	}
 

@@ -35,7 +35,7 @@ Item {
 	// Built once a frame, and only when its lean or size changes: scrolling moves the knob without reshaping it.
 	property var knob: ({faceRect: Qt.rect(0, 0, 0, 0)})
 	OncePerFrame {
-		inputs: [bar.windowX + bar.knobRect.x, bar.knobRect.width, bar.knobRect.height, Window.width]
+		inputs: [bar.windowX + bar.knobRect.x, bar.knobRect.width, bar.knobRect.height, Window.width, controls.revision]
 		onUpdate: bar.knob = controls.control(bar.windowX + bar.knobRect.x, bar.knobRect.width, bar.knobRect.height,
 			Window.width)
 	}
@@ -57,7 +57,7 @@ Item {
 		y: bar.railTop
 		width: bar.railWidth
 		height: Math.max(0, bar.splitY - bar.railTop)
-		radius: controls.grooveRadius(width, height)
+		radius: (controls.revision, controls.grooveRadius(width, height))
 		color: bar.railAccent
 	}
 	Rectangle {
@@ -65,7 +65,7 @@ Item {
 		y: bar.splitY
 		width: bar.railWidth
 		height: Math.max(0, bar.railBottom - bar.splitY)
-		radius: controls.grooveRadius(width, height)
+		radius: (controls.revision, controls.grooveRadius(width, height))
 		color: controls.darker(bar.accent, bar.grooveDarkerPercent)
 	}
 	Item {
@@ -77,7 +77,10 @@ Item {
 		FilledPath { pathData: bar.knob.face; fill: bar.accent }
 	}
 
+	// The knob or the track is being pressed.
+	readonly property bool held: pointer.pressed
 	MouseArea {
+		id: pointer
 		anchors.fill: parent
 		enabled: bar.maximum > 0
 		property real grabOffset: -1

@@ -24,3 +24,4 @@ public:
 	ScratchImages();
 	QImage requestImage(const QString &id, QSize *size, const QSize &requestedSize) override;
 };
+

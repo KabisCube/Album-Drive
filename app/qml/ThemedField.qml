@@ -7,15 +7,24 @@ Rectangle {
 	id: field
 	property alias text: input.text
 	property string placeholderText: ""
+	property alias readOnly: input.readOnly
 	signal accepted()
+	// Only the user's typing (QLineEdit.textEdited), not text set from outside.
+	signal textEdited()
 
 	// themes.FIELD_SHADE; QLineEdit { padding: 11px; border-radius: 6px }; QLineEditPrivate's horizontal margin.
 	readonly property int fieldDarkerPercent: 115
 	readonly property real padding: 11
 	readonly property real lineEditMargin: 2
-	// The placeholder's fade: not measured from the Python app (its picker never shows an empty field when it
-	// opens); half the text colour's opacity is an assumption.
-	readonly property real placeholderOpacity: 0.5
+	// QLineEdit.paintEvent: the line (a QFontMetrics height) starts in the padded rect less QLineEditPrivate's 1 px
+	// vertical margin, half the room left above it, rounded down.
+	readonly property real lineEditVerticalMargin: 1
+	readonly property var metrics: controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize)
+	readonly property real textTop: field.padding + field.lineEditVerticalMargin + Math.floor((field.height
+		- 2 * field.padding - 2 * field.lineEditVerticalMargin - field.metrics.height + 1) / 2)
+	// text_style: QLineEdit { placeholder-text-color: disabled_text_color(textColor) }, the text 120 % darker (the
+	// metadata editor's "Mixed values" placeholder measures so).
+	readonly property int placeholderDarkerPercent: 120
 
 	color: controls.darker(Theme.background, field.fieldDarkerPercent)
 	radius: 6
@@ -26,7 +35,7 @@ Rectangle {
 		id: input
 		x: field.padding + field.lineEditMargin
 		width: Math.max(0, field.width - 2 * x)
-		anchors.verticalCenter: parent.verticalCenter
+		y: field.textTop
 		clip: true
 		color: Theme.text
 		// themes: QLineEdit { selection-background-color: SELECTIONBG; selection-color: TEXT }.
@@ -37,11 +46,15 @@ Rectangle {
 		font.pixelSize: Theme.mainFontSize
 		font.bold: true
 		onAccepted: field.accepted()
+		// QLineEdit's focus: Tab moves on from it (it takes no Tab of its own).
+		activeFocusOnTab: true
+		Keys.onTabPressed: (event) => KeyboardFocus.handleTab(input, event)
+		Keys.onBacktabPressed: (event) => KeyboardFocus.handleTab(input, event)
+		onTextEdited: field.textEdited()
 		Text {
 			visible: input.text === ""
 			text: field.placeholderText
-			color: Theme.text
-			opacity: field.placeholderOpacity
+			color: controls.darker(Theme.text, field.placeholderDarkerPercent)
 			font: input.font
 			elide: Text.ElideRight
 			width: input.width

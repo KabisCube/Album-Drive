@@ -54,6 +54,20 @@ Window {
 			dialog.rejected()
 	}
 
+	// Holds the keyboard focus while no control has it, so Tab goes to KeyboardFocus (as the main window's).
+	Item {
+		id: keyCatcher
+		focus: true
+		Keys.onPressed: (event) => KeyboardFocus.handleTab(keyCatcher, event)
+	}
+	onActiveFocusItemChanged: {
+		if (dialog.activeFocusItem === null || dialog.activeFocusItem === dialog.contentItem)
+			Qt.callLater(() => {
+				if (dialog.activeFocusItem === null || dialog.activeFocusItem === dialog.contentItem)
+					keyCatcher.forceActiveFocus(Qt.OtherFocusReason)
+			})
+	}
+
 	Rectangle {
 		anchors.fill: parent
 		color: dialog.darkBase ? Theme.panel : Theme.background

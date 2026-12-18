@@ -13,7 +13,9 @@ Item {
 	readonly property int disabledDarkerPercent: 120
 
 	readonly property color faceColor: knob.enabled ? knob.color : controls.darker(knob.color, knob.disabledDarkerPercent)
-	readonly property var shapes: controls.knob(knob.windowX, knob.width, knob.height, knob.viewWidth)
+	property real maxDepth: Infinity
+	readonly property var shapes: (controls.revision, controls.knob(knob.windowX, knob.width, knob.height, knob.viewWidth,
+		knob.maxDepth))
 
 	FilledPath { pathData: knob.shapes.shadow; fill: controls.shadowColor(Theme.background) }
 	FilledPath { pathData: knob.shapes.body; fill: controls.darker(knob.faceColor, knob.bodyDarkerPercent) }

@@ -17,6 +17,10 @@ Playback::Playback(QObject *parent)
 	connect(&m_output, &QAudioOutput::volumeChanged, this, &Playback::volumeChanged);
 	connect(&m_player, &QMediaPlayer::seekableChanged, this, &Playback::seekableChanged);
 	connect(&m_player, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
+		if ((status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia) && m_pendingPositionMs >= 0) {
+			m_player.setPosition(m_pendingPositionMs);
+			m_pendingPositionMs = -1;
+		}
 		if (status != QMediaPlayer::EndOfMedia)
 			return;
 		if (m_trackIndex + 1 < tracks().size())
@@ -94,6 +98,7 @@ void Playback::play(int trackIndex)
 		return;
 	}
 	m_trackIndex = trackIndex;
+	m_pendingPositionMs = -1;
 	m_player.setSource(QUrl::fromLocalFile(list.at(trackIndex).toMap().value(QStringLiteral("path")).toString()));
 	m_player.play();
 	emit trackChanged();
@@ -138,4 +143,50 @@ void Playback::previous()
 void Playback::seek(qint64 positionMs)
 {
 	m_player.setPosition(positionMs);
+}
+
+void Playback::releaseForSave(const QStringList &paths)
+{
+	m_releasedPath.clear();
+	const QVariantList list = tracks();
+	if (m_trackIndex < 0 || m_trackIndex >= list.size() || m_player.source().isEmpty())
+		return;
+	const QString path = list.at(m_trackIndex).toMap().value(QStringLiteral("path")).toString();
+	if (!paths.contains(path))
+		return;
+	m_releasedPath = path;
+	m_releasedPositionMs = m_player.position();
+	m_releasedPlaying = playing();
+	m_player.pause();
+	m_player.setSource(QUrl());
+}
+
+void Playback::resumeAfterSave()
+{
+	const QString path = m_releasedPath;
+	m_releasedPath.clear();
+	const QVariantList list = tracks();
+	if (path.isEmpty() || m_trackIndex < 0 || m_trackIndex >= list.size()
+		|| list.at(m_trackIndex).toMap().value(QStringLiteral("path")).toString() != path)
+		return;
+	m_pendingPositionMs = m_releasedPositionMs;
+	m_player.setSource(QUrl::fromLocalFile(path));
+	if (m_releasedPlaying)
+		m_player.play();
+}
+
+void Playback::updateAlbum(const QVariantMap &album)
+{
+	if (album.isEmpty() || album.value(QStringLiteral("key")) != m_album.value(QStringLiteral("key")))
+		return;
+	const QVariantList list = tracks();
+	const QString currentPath = m_trackIndex >= 0 && m_trackIndex < list.size()
+		? list.at(m_trackIndex).toMap().value(QStringLiteral("path")).toString() : QString();
+	m_album = album;
+	const QVariantList updated = tracks();
+	for (int index = 0; index < updated.size(); ++index)
+		if (updated.at(index).toMap().value(QStringLiteral("path")).toString() == currentPath)
+			m_trackIndex = index;
+	emit albumChanged();
+	emit trackChanged();
 }

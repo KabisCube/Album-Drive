@@ -31,14 +31,14 @@ Item {
 	// app, whose frame is square.
 	readonly property real openingRadius: {
 		controls.cornerRoundness
-		return controls.cornerRadius(frame.frameRounding, frame.width, frame.height)
+		return (controls.revision, controls.cornerRadius(frame.frameRounding, frame.width, frame.height))
 	}
 	readonly property bool fillsScreen: frame.Window.window !== null
 		&& (frame.Window.window.visibility === Window.Maximized || frame.Window.window.visibility === Window.FullScreen)
 	readonly property real outerRadius: frame.fillsScreen ? 0 : frame.openingRadius
-	readonly property var shapes: controls.windowFrame(frame.width, frame.height, frame.titleHeight, frame.titleLeft,
+	readonly property var shapes: (controls.revision, controls.windowFrame(frame.width, frame.height, frame.titleHeight, frame.titleLeft,
 		frame.besideTop, frame.footerTop, controls.surfaceDepth(), frame.openingRadius, frame.leftColumnRight,
-		frame.rightColumnLeft, frame.outerRadius)
+		frame.rightColumnLeft, frame.outerRadius))
 
 	FilledPath { pathData: frame.shapes.body; fill: controls.darker(frame.faceColor, frame.bodyDarkerPercent) }
 	FilledPath { pathData: frame.shapes.face; fill: frame.faceColor }

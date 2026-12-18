@@ -8,6 +8,7 @@ import QtQuick
 // first; the count shows only while everything fits beside it. When the title bar wraps, the row takes a line of
 // its own and the scale icon moves up beside the window buttons (PlayerWindow.place_album_scale_icon).
 // (The overflow paging, with its arrows, for rows too wide even then, is not ported.)
+// Its slider and dropdown are no deeper than the window buttons (TitleBar's maxThickness, TITLE_BUTTON_MAX_DEPTH).
 Item {
 	id: header
 	// Set by the holder: where the header's left edge is in the window, and the window's width.
@@ -41,7 +42,14 @@ Item {
 	// The album_scale slider's range.
 	readonly property int smallestScale: 50
 	readonly property int largestScale: 150
-	height: 62
+	// update_button_sizes: the sort dropdown's face is as tall as the skip buttons', with its shadows and headroom;
+	// the row is as tall as it or the size slider under its headroom, whichever is taller (measured at button
+	// sizes 20, 44 and 72: 60, 62 and 82), and the dropdown is centred down it.
+	readonly property int buttonShadow: 9
+	readonly property real sortHeight: Theme.skipButtonFace + 2 * header.buttonShadow + header.controlHeadroom
+	// setMinimumWidth(160)
+	readonly property real sortMinimumWidth: 160
+	height: Math.max(header.sortHeight, header.controlHeadroom + header.sliderHeight)
 
 	// main: the count label's text, in its 'muted' style (the secondary font size, the text colour).
 	readonly property string countText: albums.scanning ? "Scanning folders…"
@@ -71,8 +79,17 @@ Item {
 	// does not depend on the wrap, so the wrap holds still. With the controls' gaps it is 8 px less than Python's.)
 	readonly property int smallestWidth: header.iconStep + sort.width - header.sliderUnderSort + header.flexibleMinimum
 	readonly property bool countShown: header.width >= header.rowWidth + header.countWidth + header.spacing
-	// The row is right-aligned (place_content), each control overlapping the one before it.
-	readonly property real sortX: header.width - sort.width
+	// The row's drawn part (the scale icon to the dropdown's face) is centred on centerX, set by the holder over the
+	// albums' area, as far as the header allows: past the count, and no further right than Python's right-aligned
+	// place (the user's choice; Python keeps it beside the window buttons). Wrapped, it stays right-aligned.
+	property real centerX: NaN
+	readonly property real rightmostLeft: header.width - header.rowWidth
+	readonly property real leftmostLeft: header.countShown ? header.countWidth + header.spacing : 0
+	readonly property real rowLeft: header.wrapped || isNaN(header.centerX) ? header.rightmostLeft
+		: Math.max(Math.min(header.leftmostLeft, header.rightmostLeft), Math.min(header.rightmostLeft,
+			Math.round(header.centerX - (header.rowWidth - header.controlHeadroom) / 2)))
+	// Each control overlaps the one before it.
+	readonly property real sortX: header.rowLeft + header.rowWidth - sort.width
 	readonly property real sliderX: header.sortX + header.sliderUnderSort - header.sliderWidth
 	readonly property real scaleX: header.sliderX - header.iconRoom
 
@@ -110,6 +127,7 @@ Item {
 		height: header.sliderHeight
 		windowX: header.windowX + x
 		viewWidth: header.viewWidth
+		maxDepth: controls.titleDepthCap
 		minimum: header.smallestScale
 		maximum: header.largestScale
 		value: appSettings.albumScale
@@ -122,10 +140,12 @@ Item {
 		layer.enabled: opacity < 1
 		interactive: header.interactive
 		x: header.sortX
-		y: 0
-		height: header.height
+		y: Math.floor((header.height - height) / 2)
+		height: header.sortHeight
+		minimumWidth: header.sortMinimumWidth
 		windowX: header.windowX + x
 		viewWidth: header.viewWidth
+		maxDepth: controls.titleDepthCap
 		// The sort modes in the Python app's order (PlayerWindow's sort_albums items).
 		options: [{label: "Alphabetical", mode: "alphabetical"}, {label: "Oldest", mode: "oldest"},
 			{label: "Newest", mode: "newest"}, {label: "Custom", mode: "custom"}]

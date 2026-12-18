@@ -30,6 +30,7 @@ add_library(album_drive_core STATIC
 	src/library/album_list_model.cpp src/library/album_list_model.h
 	src/library/folder_browser.cpp src/library/folder_browser.h
 	src/library/folder_listing.cpp src/library/folder_listing.h
+	src/library/folder_search.cpp src/library/folder_search.h
 	src/library/library_scan.cpp src/library/library_scan.h
 	src/settings/app_settings.cpp src/settings/app_settings.h
 	src/tags/tag_fields.cpp src/tags/tag_fields.h
@@ -38,7 +39,7 @@ add_library(album_drive_core STATIC
 	src/theme/theme_fade.cpp src/theme/theme_fade.h
 )
 target_include_directories(album_drive_core PUBLIC src)
-target_link_libraries(album_drive_core PUBLIC Qt6::Core Qt6::Gui Qt6::Quick Qt6::Concurrent TagLib::tag)
+target_link_libraries(album_drive_core PUBLIC Qt6::Core Qt6::Gui Qt6::Quick Qt6::Concurrent Qt6::Multimedia TagLib::tag)
 # The ports of Python arithmetic (case finish, tray and theme colours) must round after every multiply and add, as
 # Python does; a compiler may otherwise fuse a * b + c into one rounding (Clang does by default, and ARM phones have
 # the instruction).
@@ -66,23 +67,32 @@ target_link_libraries(library_scan_dump PRIVATE album_drive_core)
 
 qt_add_executable(album-drive src/main.cpp src/playback/playback.cpp src/playback/playback.h)
 target_link_libraries(album-drive PRIVATE album_drive_core Qt6::Quick Qt6::Multimedia)
+# The app's version (the settings' Updates row shows it), from project().
+target_compile_definitions(album-drive PRIVATE ALBUM_DRIVE_VERSION="${PROJECT_VERSION}")
 # The QML type registrations Qt generates include the QML_ELEMENT headers by name.
-target_include_directories(album-drive PRIVATE src/qml_support)
+target_include_directories(album-drive PRIVATE src/qml_support src/tags)
 set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/KeyboardFocus.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(album-drive
 	URI AlbumDrive
 	VERSION 1.0
 	QML_FILES
 		qml/Main.qml qml/Theme.qml qml/AlbumCase.qml qml/AlbumGrid.qml qml/AlbumView.qml qml/CaseStage.qml
 		qml/FolderTree.qml qml/NowPlaying.qml qml/TransportBar.qml qml/Drive.qml
-		qml/CaseItem.qml qml/CaseTexture.qml qml/FilledPath.qml qml/RaisedButton.qml qml/RaisedKnob.qml qml/Booklet.qml qml/TimelineSlider.qml qml/VolumeSlider.qml
+		qml/CaseItem.qml qml/CaseTexture.qml qml/FilledPath.qml qml/SplitGroove.qml qml/WheelSteps.qml qml/TopSnap.qml qml/WheelClicks.qml qml/RaisedButton.qml qml/RaisedKnob.qml qml/Booklet.qml qml/TimelineSlider.qml qml/VolumeSlider.qml
 		qml/TrackTable.qml qml/TrackRow.qml qml/TrackScrollBar.qml qml/EdgeFade.qml qml/CaseShadow.qml
 		qml/WindowFrame.qml qml/WindowEdges.qml qml/TitleButton.qml qml/Logo.qml
 		qml/MarqueeTitle.qml qml/AlbumHeader.qml qml/AlbumScaleIcon.qml qml/SortDropdown.qml qml/DropdownPopup.qml
-		qml/FramedWindow.qml qml/FolderPicker.qml qml/SettingsWindow.qml qml/ThemedField.qml
+		qml/FramedWindow.qml qml/FramedPage.qml qml/KeyboardFocus.qml qml/FocusUnderline.qml qml/FolderPicker.qml qml/SettingsWindow.qml qml/ThemedField.qml qml/SearchBar.qml qml/ContextMenu.qml qml/MenuPress.qml
+		qml/ChunkyTabBar.qml qml/ThemedTextArea.qml qml/TagTable.qml qml/TagValueDialog.qml qml/MetadataEditor.qml qml/ChunkyCheckBox.qml qml/SettingsForm.qml qml/SettingsCatalog.js
 	SOURCES
 		src/qml_support/once_per_frame.cpp src/qml_support/once_per_frame.h
+		src/qml_support/halftone_fade.cpp src/qml_support/halftone_fade.h
+		src/qml_support/key_presses.cpp src/qml_support/key_presses.h
+		src/tags/metadata_session.cpp src/tags/metadata_session.h
 )
 # A flying case tinted as the dimmed grid behind an open album is (AlbumCase.qml).
 qt_add_shaders(album-drive shaders PREFIX / FILES shaders/tint.frag)
-qt_add_resources(album-drive fonts PREFIX /fonts BASE ../assets/fonts FILES ../assets/fonts/AlbumRound-Bold.ttf)
+qt_add_resources(album-drive fonts PREFIX /fonts BASE ../assets/fonts FILES ../assets/fonts/AlbumRound-Bold.ttf
+	../assets/fonts/handwriting/AlbumMarker01-Regular.ttf ../assets/fonts/handwriting/AlbumMarker02-Regular.ttf
+	../assets/fonts/handwriting/AlbumMarker03-Regular.ttf)

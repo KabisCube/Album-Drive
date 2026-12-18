@@ -36,6 +36,9 @@ class AlbumListModel : public QAbstractListModel
 	Q_PROPERTY(QString folder READ folder NOTIFY folderChanged)
 	// PlayerWindow.apply_album_sort's modes: alphabetical, oldest, newest or custom.
 	Q_PROPERTY(QString sortMode READ sortMode WRITE setSortMode NOTIFY sortModeChanged)
+	// The album view's search (its right-click menu): only the albums whose title or artist holds this text show;
+	// empty shows them all. count is how many show.
+	Q_PROPERTY(QString filter READ filter WRITE setFilter NOTIFY filterChanged)
 
 public:
 	enum Role {
@@ -59,6 +62,8 @@ public:
 	QString folder() const;
 	QString sortMode() const { return m_sortMode; }
 	void setSortMode(const QString &mode);
+	QString filter() const { return m_filter; }
+	void setFilter(const QString &text);
 
 	// Scans folder and shows its albums; an older scan still running is cancelled and its result dropped.
 	Q_INVOKABLE void scan(const QString &folder);
@@ -67,7 +72,15 @@ public:
 	// The row of the album with this key, or -1.
 	Q_INVOKABLE int rowOf(const QString &key) const;
 
-	// The image provider's address for an album's cover.
+	// refresh_metadata: reads the albums in folder again (after their tags were saved) and puts them in place of
+	// the ones shown, in the sort's order; albumsRefreshed gives their keys, and refreshedAlbum their data even
+	// when they are not in the grid (the playing album may be from another folder).
+	Q_INVOKABLE void refreshFolder(const QString &folder);
+	Q_INVOKABLE QVariantMap refreshedAlbum(const QString &key) const;
+
+	// The image provider's address for an album's cover: the percent-encoded key, then "/" and the cover's
+	// revision, which refreshFolder raises, so that a cover changed by the tag editor gets a new address and no
+	// image cache keeps the old picture. ArtworkImages reads the key before the "/".
 	static QString artworkUrl(const QString &key);
 
 signals:
@@ -75,16 +88,29 @@ signals:
 	void scanningChanged();
 	void folderChanged();
 	void sortModeChanged();
+	void filterChanged();
+	void albumsRefreshed(const QStringList &keys);
 
 private:
 	void finished();
+	void refreshFinished();
+	static QVariantMap albumMap(const ScannedAlbum &scanned);
+	static QVariantList trackList(const Album &album);
 	// Puts m_albums in the sort mode's order (the model is reset around it by the caller).
 	void sortAlbums();
+	// Picks the rows that show (m_shown) from m_albums by the filter (the model is reset around it by the caller).
+	void filterAlbums();
+	const ScannedAlbum &shownAlbum(int row) const { return m_albums.at(m_shown.at(row)); }
 
 	ArtworkStore *m_artworks;
 	QVector<ScannedAlbum> m_albums;
+	// The rows that show: indexes into m_albums, in its order.
+	QVector<int> m_shown;
+	QString m_filter;
 	QString m_folder;
 	QString m_sortMode = QStringLiteral("newest");
 	QFutureWatcher<QVector<ScannedAlbum>> m_watcher;
+	QFutureWatcher<QVector<ScannedAlbum>> m_refreshWatcher;
+	QHash<QString, ScannedAlbum> m_refreshed;
 	std::shared_ptr<std::atomic_bool> m_cancel;
 };

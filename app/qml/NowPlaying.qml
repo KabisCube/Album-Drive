@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Shapes
 
 // The playing album's case under the file browser (main.NowPlayingPanel), with the NOW PLAYING heading above it and
 // the track's title below. Clicking the case opens the album. Its height follows from its width, as the Python
@@ -6,11 +7,25 @@ import QtQuick
 Item {
 	id: nowPlaying
 	signal caseClicked()
+	// The heading, the strip above the case and the case are a grip (ArtworkHeading and NowPlayingCover): dragging
+	// them up or down resizes the panel (dragged: the pointer's move down since the last), and letting go says how
+	// fast it was moving (dragFinished: px/s, 0 when it was held still first, release_velocity).
+	signal dragged(real delta)
+	signal dragFinished(real velocity)
+	// A right-click menu asked for on the case (show_playing_metadata_menu).
+	signal menuRequested(point windowPoint)
 	// Where its left edge is in the window, and the window's width (the case leans from the window's middle).
+	property alias headingItem: heading
 	required property real windowX
 	required property real viewWidth
+	// The cases' colours (factory.palette): the footprint's.
+	required property var caseColors
 	// The bottom of the file browser's sunken list, in this item (ArtworkHeading.gap starts there); none: its top.
 	property real browserBottom: -Infinity
+	// The heading sits this far from the list's bottom and from the case's face (user's choice: Python leaves about
+	// 19 px above the letters and 5 below them); the holder ends the list listGap above the case's face.
+	readonly property real headingMargin: 8
+	readonly property real listGap: 2 * nowPlaying.headingMargin + nowPlaying.headingMetrics.capHeight
 
 	// NowPlayingPanel's layout: setSpacing(2) between its three parts.
 	readonly property real spacing: 2
@@ -33,6 +48,8 @@ Item {
 	property bool resizable: false
 	// The case's widget: as tall as its width asks (NowPlayingCover.heightForWidth), or less while resizable.
 	readonly property real coverY: nowPlaying.headingHeight + nowPlaying.spacing
+	// The case's face top in this item (ArtworkHeading.gap rounds it in the cover's own coordinates).
+	readonly property real caseFaceTop: nowPlaying.coverY + Math.round(nowPlaying.cover.faceTop)
 	readonly property real fullCoverHeight: openLayout.nowPlayingCover(nowPlaying.windowX, nowPlaying.width, 0,
 		nowPlaying.viewWidth).height
 	readonly property var fullCover: openLayout.nowPlayingCover(nowPlaying.windowX, nowPlaying.width,
@@ -45,11 +62,15 @@ Item {
 	// now_playing_limits' least height: the title and heading, never under a touch target (MINIMUM_TOUCH_TARGET).
 	readonly property real minimumTouchTarget: 48
 	readonly property real leastHeight: Math.max(nowPlaying.minimumTouchTarget, nowPlaying.otherHeight)
+	// NowPlayingPanel.cover_limit: on the desktop the panel sizes itself to its content, so a drag there limits the
+	// case's height instead (Infinity: the full height its width asks).
+	property real coverLimit: Infinity
 	readonly property real coverHeight: nowPlaying.resizable
 		? Math.min(nowPlaying.fullCoverHeight, Math.max(0, nowPlaying.height - nowPlaying.otherHeight))
-		: nowPlaying.fullCoverHeight
-	readonly property var cover: nowPlaying.resizable ? openLayout.nowPlayingCover(nowPlaying.windowX, nowPlaying.width,
-		nowPlaying.coverHeight, nowPlaying.viewWidth) : nowPlaying.fullCover
+		: Math.min(nowPlaying.fullCoverHeight, Math.max(0, nowPlaying.coverLimit))
+	readonly property var cover: nowPlaying.coverHeight < nowPlaying.fullCoverHeight
+		? openLayout.nowPlayingCover(nowPlaying.windowX, nowPlaying.width, nowPlaying.coverHeight, nowPlaying.viewWidth)
+		: nowPlaying.fullCover
 	readonly property real titleY: nowPlaying.coverY + nowPlaying.coverHeight + nowPlaying.spacing
 	// MarqueeTitle.paintEvent: the text's baseline, the line centred in the title's height.
 	readonly property real titleBaseline: (nowPlaying.titleHeight - nowPlaying.titleMetrics.height) / 2 + nowPlaying.titleMetrics.ascent
@@ -61,7 +82,7 @@ Item {
 		const below = nowPlaying.titleHeight - (nowPlaying.titleBaseline + nowPlaying.titleMetrics.descent)
 		return Math.max(0, Math.trunc(above - below))
 	}
-	implicitHeight: nowPlaying.fullHeight
+	implicitHeight: nowPlaying.otherHeight + nowPlaying.coverHeight
 
 	// The holder interface the case stage uses: where the case rests, and taking it there.
 	property alias slot: caseSlot
@@ -85,8 +106,7 @@ Item {
 		height: nowPlaying.headingHeight
 		readonly property string text: "NOW PLAYING"
 		readonly property real gapTop: nowPlaying.browserBottom
-		// ArtworkHeading.gap rounds the face's top in the cover's own coordinates.
-		readonly property real gapBottom: nowPlaying.coverY + Math.round(nowPlaying.cover.faceTop)
+		readonly property real gapBottom: nowPlaying.caseFaceTop
 		readonly property real gapMiddle: heading.gapBottom > heading.gapTop ? (heading.gapTop + heading.gapBottom) / 2
 			: heading.height / 2
 		// The letters' tops and the dots never cut off: the middle stays half a capital and a pixel from the edges.
@@ -126,15 +146,107 @@ Item {
 		}
 	}
 
+	// NowPlayingCover.paintEvent: while the case is away (flying, or open in the album view) its slot shows the faint
+	// footprint it left (case_shell.paint_case_base: case_edge, the case's corner radius at its scale).
+	// case_geometry.CASE_WIDTH and CASE_HEIGHT, case_shell.CASE_RADIUS and CASE_EDGE_INSET.
+	readonly property real caseUnitsWide: 180
+	readonly property real caseUnitsHigh: nowPlaying.caseUnitsWide * 1050 / 1202
+	readonly property real caseRadius: 2.4
+	readonly property real caseEdgeInset: 0.4
+	Shape {
+		id: footprint
+		visible: !caseSlot.holdsCase
+		readonly property real scaleX: caseSlot.width / nowPlaying.caseUnitsWide
+		readonly property real scaleY: caseSlot.height / nowPlaying.caseUnitsHigh
+		readonly property real insetX: nowPlaying.caseEdgeInset * footprint.scaleX
+		readonly property real insetY: nowPlaying.caseEdgeInset * footprint.scaleY
+		x: caseSlot.x + footprint.insetX
+		y: caseSlot.y + footprint.insetY
+		preferredRendererType: Shape.CurveRenderer
+		ShapePath {
+			strokeWidth: -1
+			strokeColor: "transparent"
+			fillColor: nowPlaying.caseColors.footprint
+			PathRectangle {
+				width: Math.max(0, caseSlot.width - 2 * footprint.insetX)
+				height: Math.max(0, caseSlot.height - 2 * footprint.insetY)
+				radius: nowPlaying.caseRadius * Math.min(footprint.scaleX, footprint.scaleY)
+			}
+		}
+	}
+
 	Item {
 		id: caseSlot
 		x: nowPlaying.cover.caseRect.x
 		y: nowPlaying.coverY + nowPlaying.cover.caseRect.y
 		width: nowPlaying.cover.caseRect.width
 		height: nowPlaying.cover.caseRect.height
-		MouseArea {
-			anchors.fill: parent
-			onClicked: nowPlaying.caseClicked()
+		// Whether the playing album's case rests here (adoptCase), rather than flying or open.
+		property bool holdsCase: false
+		onChildrenChanged: caseSlot.holdsCase = Array.from(caseSlot.children).some(child => child.trayColor !== undefined)
+		MenuPress { onRequested: (windowPoint) => nowPlaying.menuRequested(windowPoint) }
+	}
+
+	// The grip: from the panel's top to the case's bottom edge (grip_bottom), the case clickable within it. On
+	// Android the whole panel drags by touch (add_touch), past the touch slop. A drag starts once the pointer has
+	// moved 3 px (the heading's threshold) or 6 px on the case.
+	readonly property bool touchDrags: Qt.platform.os === "android"
+	readonly property real headingDragThreshold: 3
+	readonly property real caseDragThreshold: 6
+	readonly property real touchSlop: 12
+	readonly property int flickHoldMs: 80
+	MouseArea {
+		id: grip
+		width: nowPlaying.width
+		height: nowPlaying.touchDrags ? nowPlaying.height : caseSlot.y + caseSlot.height
+		hoverEnabled: !nowPlaying.touchDrags
+		function onCase(x, y) {
+			return x >= caseSlot.x && x < caseSlot.x + caseSlot.width && y >= caseSlot.y && y < caseSlot.y + caseSlot.height
+		}
+		cursorShape: nowPlaying.touchDrags ? Qt.ArrowCursor
+			: grip.onCase(grip.mouseX, grip.mouseY) && !grip.dragging ? Qt.PointingHandCursor : Qt.SizeVerCursor
+		property bool pressedOnCase: false
+		property bool dragging: false
+		property real pressY: 0
+		property real lastY: 0
+		property real velocity: 0
+		property double lastMoveTime: 0
+		onPressed: (mouse) => {
+			const windowY = grip.mapToItem(null, mouse.x, mouse.y).y
+			grip.pressedOnCase = grip.onCase(mouse.x, mouse.y)
+			grip.dragging = false
+			grip.pressY = grip.lastY = windowY
+			grip.velocity = 0
+			grip.lastMoveTime = Date.now()
+		}
+		onPositionChanged: (mouse) => {
+			if (!grip.pressed)
+				return
+			const windowY = grip.mapToItem(null, mouse.x, mouse.y).y
+			const threshold = nowPlaying.touchDrags ? nowPlaying.touchSlop
+				: grip.pressedOnCase ? nowPlaying.caseDragThreshold : nowPlaying.headingDragThreshold
+			if (!grip.dragging && Math.abs(windowY - grip.pressY) >= threshold) {
+				grip.dragging = true
+				grip.lastY = grip.pressY
+			}
+			if (!grip.dragging)
+				return
+			const delta = windowY - grip.lastY
+			const now = Date.now()
+			grip.velocity = delta * 1000 / Math.max(1, now - grip.lastMoveTime)
+			grip.lastMoveTime = now
+			grip.lastY = windowY
+			if (delta !== 0)
+				nowPlaying.dragged(delta)
+		}
+		onReleased: (mouse) => {
+			if (grip.dragging) {
+				grip.dragging = false
+				const held = Date.now() - grip.lastMoveTime > nowPlaying.flickHoldMs
+				nowPlaying.dragFinished(held ? 0 : grip.velocity)
+			} else if (grip.pressedOnCase && grip.onCase(mouse.x, mouse.y)) {
+				nowPlaying.caseClicked()
+			}
 		}
 	}
 

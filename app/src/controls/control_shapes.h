@@ -10,31 +10,66 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <limits>
+
 class ControlShapes : public QObject
 {
 	Q_OBJECT
 	// themes' Corner roundness (corner_roundness, 0 to 100 percent): how round every control's corners are, and the
 	// window frame's. Shared by all ControlShapes; a binding that reads it follows it changing.
 	Q_PROPERTY(qreal cornerRoundness READ cornerRoundness WRITE setCornerRoundness NOTIFY cornerRoundnessChanged)
+	// The button thickness (ui_thickness, a percentage: 100 is 4 px of depth); and a number that changes whenever the
+	// roundness or the thickness does: the shapes built here depend on both, so a binding that builds one reads
+	// revision too, to be built again.
+	Q_PROPERTY(qreal thickness READ thickness WRITE setThickness NOTIFY thicknessChanged)
+	// themes.button_scale (the Button size setting over 44): the search bar's face and the check box's box take it.
+	Q_PROPERTY(qreal buttonScale READ buttonScale WRITE setButtonScale NOTIFY revisionChanged)
+	Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
+	// TITLE_BUTTON_MAX_DEPTH: the title bar's controls (the window buttons and the album header in it) are no deeper.
+	Q_PROPERTY(qreal titleDepthCap READ titleDepthCap CONSTANT)
+	// themes.ui_depth(): how far the controls stand out at this thickness, in pixels.
+	Q_PROPERTY(qreal depth READ depth NOTIFY revisionChanged)
+	// The file browser's empty room under its list (its style sheet's bottom padding).
+	Q_PROPERTY(qreal browserBottomPadding READ browserBottomPadding CONSTANT)
 
 public:
 	using QObject::QObject;
 
 	qreal cornerRoundness() const;
+	qreal thickness() const;
+	void setThickness(qreal percent);
+	qreal buttonScale() const;
+	void setButtonScale(qreal scale);
+	int revision() const { return m_revision; }
+	qreal titleDepthCap() const;
+	qreal depth() const;
+	qreal browserBottomPadding() const;
 	void setCornerRoundness(qreal percent);
 
 	// A ThemedButton's shapes. The widget is width x height with its top left at windowX in a window viewWidth wide
 	// (the body leans away from the window's middle, themes.control_offset). Returns, in the widget's coordinates:
 	// shadow, body (undefined when pressed) and face as {svg, fillRule}, and iconRect, the whole-pixel square an icon of
 	// iconSize is drawn in. centerFlatFace: the transport buttons' shorter paint rect (button_paint_rect).
+	// maxDepth: the depth is capped there (a parent's maxThickness in Python: titleDepthCap on the title bar).
 	Q_INVOKABLE QVariantMap button(qreal windowX, qreal width, qreal height, qreal viewWidth, bool pressed,
-		bool centerFlatFace, qreal iconSize) const;
+		bool centerFlatFace, qreal iconSize, qreal maxDepth = std::numeric_limits<qreal>::infinity()) const;
 	// A slider knob (KnobIcon.paint) in a handle of handleWidth x handleHeight whose left edge is at windowX:
 	// shadow, body and face as {svg, fillRule}, in the handle's coordinates.
-	Q_INVOKABLE QVariantMap knob(qreal windowX, qreal handleWidth, qreal handleHeight, qreal viewWidth) const;
+	Q_INVOKABLE QVariantMap knob(qreal windowX, qreal handleWidth, qreal handleHeight, qreal viewWidth,
+		qreal maxDepth = std::numeric_limits<qreal>::infinity()) const;
 	// A control painted by themes.paint_control in a rect of width x height whose left edge is at windowX, with the
 	// buttons' corner radius (the scroll bar's knob, live_scrollbars): shadow, body and face, and faceRect.
 	Q_INVOKABLE QVariantMap control(qreal windowX, qreal width, qreal height, qreal viewWidth) const;
+	// themes.paint_control in any rect of an item whose left edge is at windowX (the tab bar's tab faces): shadow,
+	// body (undefined when pressed) and face, and faceRect, in the item's coordinates.
+	Q_INVOKABLE QVariantMap controlIn(const QRectF &rect, qreal windowX, qreal viewWidth, bool pressed) const;
+	// The scroll bars in the window's side strips (SCROLLBAR_STYLE and the user's end gaps): width, grooveSide,
+	// grooveEnd, endGap (the knob's face to the end of the area it scrolls, at rest) and knobFaceInset (the bar's
+	// end to its knob's face).
+	Q_INVOKABLE QVariantMap scrollBarMetrics() const;
+	// themes.ChunkyCheckBox in a control height tall whose left edge is at windowX: shadow, body (undefined when
+	// pressed), face, faceRect and tick (the check mark's open path, drawn with a 3 px round pen).
+	Q_INVOKABLE QVariantMap checkBox(qreal windowX, qreal height, qreal viewWidth, bool pressed) const;
 	// QFontMetricsF::tightBoundingRect of text in family at pixelSize (normal weight), from its pen origin, as
 	// {x, y, width, height}, and the font's ascent and height (QFontMetricsF).
 	Q_INVOKABLE QVariantMap textInk(const QString &text, const QString &family, int pixelSize) const;
@@ -88,6 +123,9 @@ public:
 	// backgroundHeight (background_rect's); and originY, how far below the logo's top the pen origin sits
 	// (lettering_position's y). The lettering's x is the centre it is put on less bounds' middle.
 	Q_INVOKABLE QVariantMap logo(const QString &text, const QString &family, int pixelSize) const;
+	// How wide a one-line QLabel of text in the bold family at pixelSize asks to be (its sizeHint: QFontMetrics::
+	// boundingRect of the text, which rounds the ink's extent out to whole pixels).
+	Q_INVOKABLE int labelWidth(const QString &text, const QString &family, int pixelSize) const;
 	// QFontMetrics::horizontalAdvance of text in the bold family at pixelSize.
 	Q_INVOKABLE int textAdvance(const QString &text, const QString &family, int pixelSize) const;
 	// How tall text in the bold family at pixelSize is when word-wrapped to width (QFontMetrics::boundingRect with
@@ -111,21 +149,43 @@ public:
 		qreal centerY) const;
 
 	// main.FolderBrowser at the app's frame, a widget width x height with its left edge at windowX, in its own
-	// coordinates. topPadding is its top_padding (set_top_padding); the search bar is closed. Gives the padding's
-	// result: viewport (the folder rows' rect); well (well_rect), floor (floor_rect) and wellRadius; wall (the well's
-	// rounded rect, in WELL_WALL_SHADE) and floorShape (the floor's rounded rect clipped by it) as {svg, fillRule};
-	// searchRect (FolderSearchBar's geometry, place_overlays); and the folder scroll bar beside the list: sideBarRect,
-	// sideBarMaskWidth (setMask: only its left part shows), sideBarShown (tall enough to use), and its groove
-	// margins grooveSide and grooveEnd (the style sheet's margin); scrollBarEndGap, the gap at rest between a scroll
-	// bar's knob face and what is above or below the bar, and knobFaceInset, how far that face rests inside the bar's
-	// ends. edgeGap is how far the browser's resting left edge
-	// is from the window's edge: the search button and the scroll bar are centred between that edge and the list's
-	// rim, so their gaps to both are the same (the Python app centres them from the browser's own edge instead).
+	// coordinates. topPadding is its top_padding (set_top_padding). Gives the padding's result: viewport (the folder
+	// rows' rect); well (well_rect), floor (floor_rect) and wellRadius; wall (the well's rounded rect, in
+	// WELL_WALL_SHADE) and floorShape (the floor's rounded rect clipped by it) as {svg, fillRule}; and the folder
+	// scroll bar beside the list: sideBarRect, sideBarMaskWidth (setMask: only its part left of the list shows),
+	// sideBarShown (tall enough to use), and its groove margins grooveSide and grooveEnd (the style sheet's margin);
+	// scrollBarEndGap, the gap at rest between a scroll bar's knob face and the ends of what it scrolls, and
+	// knobFaceInset, how far that face rests inside the bar's ends.
+	// The scroll bar has a strip of its own left of the list only while the list scrolls (user's design; Python's
+	// strip is always there and holds the search button above the bar): stripShare 1 keeps the strip, 0 widens the
+	// list to the search button's left edge, and in between it slides. stripRight is where the list's rim rests with
+	// the strip. edgeGap is how far the browser's resting left edge is from the window's edge: the scroll bar is
+	// centred between that edge and the strip's rim, so its gaps to both are the same (the Python app centres it
+	// from the browser's own edge instead).
+	// The search bar (FolderSearchBar) rests beside the logo, where Python's settings button is (user's design):
+	// searchLeft is its left edge, centred like the scroll bar, searchFaceLeft its face's left edge, and searchWidth
+	// its width when open, unrolled over the logo to the list's right edge (BROWSER_PADDING from the browser's right
+	// edge, as Python's). listBottom is the list's resting bottom.
 	Q_INVOKABLE QVariantMap folderBrowser(qreal windowX, qreal width, qreal height, qreal viewWidth,
-		qreal topPadding, qreal edgeGap) const;
+		qreal topPadding, qreal edgeGap, qreal stripShare) const;
+	// FolderSearchBar unrolled to outerWidth (from the closed width to the open one), in a bar height tall: a button's
+	// face, body and shadow (see button), faceRect; iconRect and clearRect, the search or collapse icon's and the
+	// clear icon's rects, in the face's left and right squares iconCell and clearCell; fieldRect, the text field's rect
+	// (place_field) and innerWidth, the room between the squares; lineHeight, lineAscent and placeholderIndent, how
+	// QLineEdit sets out its line in the field's font.
+	Q_INVOKABLE QVariantMap searchBarParts(qreal windowX, qreal outerWidth, qreal height, qreal viewWidth, bool pressed,
+		const QString &fieldFamily, int fieldPixelSize) const;
+	// QFontMetrics::elidedText's advance: how wide the bold text is once elided at its right to fit the width.
+	Q_INVOKABLE int elidedTextAdvance(const QString &text, const QString &family, int pixelSize, int width) const;
+	// QFontMetrics::elidedText in the bold font, its middle left out to fit the width (QLabel's elided paths).
+	Q_INVOKABLE QString middleElidedText(const QString &text, const QString &family, int pixelSize, int width) const;
 	// FolderSearchBar: its face's height, the bar's height and the closed bar's width; search_icon_size for the face.
 	Q_INVOKABLE QVariantMap searchBar() const;
 
 signals:
 	void cornerRoundnessChanged();
+	void thicknessChanged();
+	void revisionChanged();
+private:
+	int m_revision = 0;
 };

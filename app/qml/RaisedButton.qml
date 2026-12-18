@@ -27,14 +27,43 @@ Item {
 	readonly property int bodyDarkerPercent: 125
 	readonly property int disabledDarkerPercent: 120
 
-	// QPushButton.isDown: held, with the pointer still over the button.
-	readonly property bool down: mouse.pressed && mouse.containsMouse
-	readonly property color faceColor: button.highlighted ? Theme.highlight : Theme.accent
+	// QPushButton.isDown: held, with the pointer still over the button, or by Space while it has the focus.
+	readonly property bool down: (mouse.pressed && mouse.containsMouse) || button.keyHeld
+	// QPushButton's focus (Qt.StrongFocus): Tab and a press both give it the focus; Space (and Enter) click it. The
+	// holder turns it off where Python's button takes no focus (Qt.NoFocus).
+	property bool takesFocus: true
+	activeFocusOnTab: button.takesFocus
+	property bool keyHeld: false
+	onActiveFocusChanged: if (!button.activeFocus) button.keyHeld = false
+	Keys.onPressed: (event) => {
+		KeyboardFocus.handleTab(button, event)
+		if (button.isClickKey(event.key) && !event.isAutoRepeat) {
+			button.keyHeld = true
+			event.accepted = true
+		}
+	}
+	Keys.onReleased: (event) => {
+		if (button.isClickKey(event.key) && !event.isAutoRepeat && button.keyHeld) {
+			button.keyHeld = false
+			event.accepted = true
+			button.clicked()
+		}
+	}
+	function isClickKey(key) {
+		return key === Qt.Key_Space || key === Qt.Key_Return || key === Qt.Key_Enter
+	}
+	// themes.ColorSwatch: a button whose face shows a colour (swatchColor), with no text; transparent for none.
+	property color swatchColor: "transparent"
+	readonly property bool isSwatch: button.swatchColor.a > 0
+	readonly property color faceColor: button.isSwatch ? button.swatchColor
+		: button.highlighted ? Theme.highlight : Theme.accent
 	readonly property color shownFaceColor: button.enabled ? button.faceColor
 		: controls.darker(button.faceColor, button.disabledDarkerPercent)
 	readonly property color iconColor: button.highlighted ? Theme.accent : Theme.backgroundAccent
-	readonly property var shapes: controls.button(button.windowX, button.width, button.height, button.viewWidth,
-		button.down, button.centerFlatFace, button.iconSize)
+	// The deepest the button may be (Python's maxThickness): no cap unless its holder sets one.
+	property real maxDepth: Infinity
+	readonly property var shapes: (controls.revision, controls.button(button.windowX, button.width, button.height, button.viewWidth,
+		button.down, button.centerFlatFace, button.iconSize, button.maxDepth))
 
 	FilledPath { pathData: button.shapes.shadow; fill: controls.shadowColor(Theme.background) }
 	FilledPath { pathData: button.shapes.body; fill: controls.darker(button.shownFaceColor, button.bodyDarkerPercent) }
@@ -72,15 +101,35 @@ Item {
 	// disabled one's darker, disabled_text_color); a highlighted button's in the accent (button_text_color with
 	// highlighted), darker too when disabled.
 	readonly property color textColor: button.highlighted ? Theme.accent : Theme.backgroundAccent
+	readonly property bool showsText: button.text !== "" && !button.isSwatch
+	readonly property var drawnText: button.showsText ? controls.buttonText(button.text, Theme.fontFamily, button.textSize,
+		button.shapes.faceRect, false) : null
 	FilledPath {
-		pathData: button.text !== "" ? controls.buttonText(button.text, Theme.fontFamily, button.textSize,
-			button.shapes.faceRect, false).path : undefined
+		pathData: button.drawnText !== null ? button.drawnText.path : undefined
 		fill: button.enabled ? button.textColor : controls.darker(button.textColor, button.disabledDarkerPercent)
+	}
+
+	// The keyboard focus: under the text, or under the icon (the swatch's face has neither: under its middle half).
+	readonly property real swatchUnderlineShare: 0.5
+	readonly property real faceBottomGap: 2
+	FocusUnderline {
+		visible: KeyboardFocus.shows(button)
+		readonly property rect face: button.shapes.faceRect
+		start: button.drawnText !== null ? button.drawnText.inkLeft
+			: button.iconName !== "" ? button.shapes.iconRect.x
+			: face.x + face.width * (1 - button.swatchUnderlineShare) / 2
+		span: button.drawnText !== null ? button.drawnText.inkWidth
+			: button.iconName !== "" ? button.shapes.iconRect.width : face.width * button.swatchUnderlineShare
+		lineBottom: button.drawnText !== null ? button.drawnText.lineBottom
+			: button.iconName !== "" ? button.shapes.iconRect.y + button.shapes.iconRect.height : Infinity
+		floor: face.y + face.height - button.faceBottomGap
+		color: button.isSwatch ? Theme.backgroundAccent : button.drawnText !== null ? button.textColor : button.iconColor
 	}
 
 	MouseArea {
 		id: mouse
 		anchors.fill: parent
+		onPressed: if (button.takesFocus) KeyboardFocus.press(button)
 		onClicked: button.clicked()
 	}
 }

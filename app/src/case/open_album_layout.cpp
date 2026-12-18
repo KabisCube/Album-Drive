@@ -23,8 +23,8 @@ constexpr double kCaseShadowDepth = 8.0;
 constexpr double kDefaultGridCaseWidth = 328.0 * 102 / 100;
 // themes
 constexpr double kControlHeadroom = 12.0;
-constexpr double kUiDepth = 4.0;
-constexpr double kSurfaceDepth = 4.0;
+constexpr double kDefaultUiDepth = 4.0;     // ui_depth() at the default thickness
+constexpr double kSurfaceMaxDepth = 4.0;    // SURFACE_MAX_DEPTH
 // open_case
 constexpr double kTrackListGap = 12.0;
 constexpr double kRoomyLandscapeWidth = 1000.0;
@@ -52,8 +52,15 @@ constexpr double kPortraitBottomRoom = 4.0;
 constexpr double kPortraitTuck = 28.0;
 constexpr double kLandscapeTuck = 16.0;
 // update_theme: themes.NUMERIC_DEFAULTS track_list_font_size and track_list_vertical_spacing, row heights.
-constexpr int kTrackFontSize = 16;
-constexpr int kTrackVerticalSpacing = -16;
+// themes.NUMERIC_DEFAULTS: the track list's text size and vertical spacing until the settings set them
+// (OpenAlbumLayout::trackFontSize, trackVerticalSpacing).
+constexpr int kDefaultTrackFontSize = 16;
+constexpr int kDefaultTrackVerticalSpacing = -16;
+int currentTrackFontSize = kDefaultTrackFontSize;
+int currentTrackVerticalSpacing = kDefaultTrackVerticalSpacing;
+// The controls' depth now (OpenAlbumLayout::uiDepth), and the raised surfaces' (surface_depth).
+double currentUiDepth = kDefaultUiDepth;
+double surfaceDepth() { return std::min(currentUiDepth, kSurfaceMaxDepth); }
 constexpr int kRowMinimum = 44;
 constexpr int kRowTextPadding = 12;
 constexpr int kSectionFloor = 20;
@@ -142,12 +149,12 @@ QFont trackFont(const QString &family, int pixelSize)
 // update_theme and fit_number_column
 TrackMetrics trackMetrics(const QString &family, const QStringList &numbers)
 {
-	const QFont font = trackFont(family, kTrackFontSize);
+	const QFont font = trackFont(family, currentTrackFontSize);
 	const QFontMetricsF metrics(font);
 	TrackMetrics result;
 	const int rowHeight = std::max(kRowMinimum, QFontMetrics(font).height() + kRowTextPadding);
 	const int minimum = std::max(kSectionFloor, int(metrics.tightBoundingRect(kSectionSample).height()) + kSectionTextPadding);
-	result.section = std::max(minimum, rowHeight + kTrackVerticalSpacing);
+	result.section = std::max(minimum, rowHeight + currentTrackVerticalSpacing);
 	result.lineGap = int(raised::pythonRound(result.section - metrics.capHeight()));
 	result.firstRowExtra = int(raised::pythonRound(result.lineGap / 2.0));
 	double widest = 0;
@@ -177,8 +184,8 @@ BookletInside bookletInside(const QRect &rect, double presentationX, double wind
 	// themes.button_paint_rect and control_face
 	const QRectF paint = QRectF(0, 0, rect.width(), rect.height()).adjusted(0, raised::kButtonShadow, 0, -raised::kButtonShadow);
 	inside.face = paint.adjusted(kControlHeadroom, kControlHeadroom, -kControlHeadroom, 0)
-		.translated(-controlOffset(windowCenter, windowWidth, kUiDepth));
-	const QPointF well = controlOffset(windowCenter, windowWidth, kSurfaceDepth);
+		.translated(-controlOffset(windowCenter, windowWidth, currentUiDepth));
+	const QPointF well = controlOffset(windowCenter, windowWidth, surfaceDepth());
 	inside.well = QPoint(int(raised::pythonRound(well.x())), int(raised::pythonRound(well.y())));
 	const bool titled = !title.isEmpty();
 	const QRectF &face = inside.face;
@@ -192,7 +199,7 @@ BookletInside bookletInside(const QRect &rect, double presentationX, double wind
 	int titleHeight = 0;
 	if (titled) {
 		// QLabel.heightForWidth with the title's contents margin of one pixel on the left.
-		QFont titleFont = trackFont(family, kTrackFontSize + kAlbumTitleFontBoost);
+		QFont titleFont = trackFont(family, currentTrackFontSize + kAlbumTitleFontBoost);
 		titleHeight = QFontMetrics(titleFont).boundingRect(QRect(0, 0, contentWidth - int(kTrackScrollBarGap), INT_MAX / 2),
 			Qt::AlignCenter | Qt::TextWordWrap, title).height();
 		inside.title = QRect(inside.left, y, contentWidth, titleHeight);
@@ -220,8 +227,8 @@ struct PaperFace
 {
 	double insetLeft = kControlHeadroom;
 	double insetRight = kControlHeadroom;
-	double top = raised::kButtonShadow + kControlHeadroom - kUiDepth;
-	double bottom = raised::kButtonShadow + kUiDepth;
+	double top = raised::kButtonShadow + kControlHeadroom - currentUiDepth;
+	double bottom = raised::kButtonShadow + currentUiDepth;
 };
 
 // AlbumPresentation.layout_rects with the case lifted (lift 1, as it is in flight and at rest).
@@ -430,8 +437,8 @@ QVariantMap OpenAlbumLayout::booklet(const QRectF &rect, qreal presentationX, qr
 		{QStringLiteral("lineGap"), gap},
 		{QStringLiteral("numberWidth"), rows.numberWidth},
 		{QStringLiteral("fittedHeight"), inside.fittedHeight},
-		{QStringLiteral("trackFontSize"), kTrackFontSize},
-		{QStringLiteral("titleFontSize"), kTrackFontSize + kAlbumTitleFontBoost},
+		{QStringLiteral("trackFontSize"), currentTrackFontSize},
+		{QStringLiteral("titleFontSize"), currentTrackFontSize + kAlbumTitleFontBoost},
 		{QStringLiteral("scrollBarWidth"), kScrollBarWidth},
 		{QStringLiteral("scrollBarSide"), kScrollBarSide},
 		{QStringLiteral("grooveTop"), gap - kGrooveTopBelowGap},
@@ -496,4 +503,46 @@ QVariantMap OpenAlbumLayout::nowPlayingCover(qreal coverX, qreal width, qreal co
 		{QStringLiteral("centerX"), caseRect.center().x() - shift},
 		{QStringLiteral("widestLeft"), widest.left() - widestShift},
 		{QStringLiteral("widestRight"), widest.right() - widestShift}};
+}
+
+int OpenAlbumLayout::trackFontSize() const
+{
+	return currentTrackFontSize;
+}
+
+void OpenAlbumLayout::setTrackFontSize(int pixelSize)
+{
+	if (pixelSize == currentTrackFontSize)
+		return;
+	currentTrackFontSize = pixelSize;
+	++m_revision;
+	emit revisionChanged();
+}
+
+qreal OpenAlbumLayout::uiDepth() const
+{
+	return currentUiDepth;
+}
+
+void OpenAlbumLayout::setUiDepth(qreal depth)
+{
+	if (depth == currentUiDepth)
+		return;
+	currentUiDepth = depth;
+	++m_revision;
+	emit revisionChanged();
+}
+
+int OpenAlbumLayout::trackVerticalSpacing() const
+{
+	return currentTrackVerticalSpacing;
+}
+
+void OpenAlbumLayout::setTrackVerticalSpacing(int spacing)
+{
+	if (spacing == currentTrackVerticalSpacing)
+		return;
+	currentTrackVerticalSpacing = spacing;
+	++m_revision;
+	emit revisionChanged();
 }

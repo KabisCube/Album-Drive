@@ -11,9 +11,25 @@
 class OpenAlbumLayout : public QObject
 {
 	Q_OBJECT
+	// The track list's text size and vertical spacing (the settings' Track list tab); revision changes with either,
+	// and a binding that lays out the booklet reads it too, to be laid out again.
+	Q_PROPERTY(int trackFontSize READ trackFontSize WRITE setTrackFontSize NOTIFY revisionChanged)
+	Q_PROPERTY(int trackVerticalSpacing READ trackVerticalSpacing WRITE setTrackVerticalSpacing NOTIFY revisionChanged)
+	// themes.ui_depth(): the booklet's thickness in pixels (ControlShapes::depth); its surfaces stand out at most
+	// SURFACE_MAX_DEPTH of it.
+	Q_PROPERTY(qreal uiDepth READ uiDepth WRITE setUiDepth NOTIFY revisionChanged)
+	Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
 
 public:
 	using QObject::QObject;
+
+	int trackFontSize() const;
+	void setTrackFontSize(int pixelSize);
+	int trackVerticalSpacing() const;
+	void setTrackVerticalSpacing(int spacing);
+	qreal uiDepth() const;
+	void setUiDepth(qreal depth);
+	int revision() const { return m_revision; }
 
 	// Where the case and the booklet go in the presentation (the open album's area, at presentationX in a window
 	// windowWidth wide), landscape and portrait, as AlbumPresentation.layout_rects places them at rest (the case
@@ -67,4 +83,10 @@ public:
 	// cellHeight. horizontalSpacing and verticalSpacing are the album spacing settings.
 	Q_INVOKABLE QVariantMap gridCell(int percent, qreal viewWidth, int horizontalSpacing, int verticalSpacing) const;
 	Q_INVOKABLE QVariantMap scrollKnob(int grooveLength, int value, int maximum, int pageStep) const;
+
+signals:
+	void revisionChanged();
+
+private:
+	int m_revision = 0;
 };

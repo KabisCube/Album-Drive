@@ -23,7 +23,7 @@ Item {
 	// album dims it (AlbumView's dimming) takes on the dimming step by step, so it never jumps when it lands or
 	// lifts off. A case in a grid cell is dimmed with the grid instead.
 	property real dimAmount: 0
-	property color dimColor: Theme.background
+	property color dimColor: Theme.panel
 	// Room around the case's rect for what is drawn outside it while tinted: its depth, its shadow (also floating),
 	// and the corners of a turned case. A quarter of its longer side covers a turn of up to 14 degrees.
 	readonly property real tintMarginShare: 0.25

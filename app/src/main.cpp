@@ -15,6 +15,7 @@
 #include "library/album_list_model.h"
 #include "library/folder_browser.h"
 #include "library/folder_listing.h"
+#include "library/folder_search.h"
 #include "playback/playback.h"
 #include "settings/app_settings.h"
 #include "theme/theme_fade.h"
@@ -29,12 +30,18 @@
 
 namespace {
 const QString kUiFontFile = QStringLiteral(":/fonts/AlbumRound-Bold.ttf");
+// The other bundled fonts the Font setting offers (main.load_fonts' catalog: the handwriting fonts; not the CJK
+// fallback), by their path under assets/fonts, which is the setting's value for them.
+const QStringList kBundledFontPaths{QStringLiteral("handwriting/AlbumMarker01-Regular.ttf"),
+	QStringLiteral("handwriting/AlbumMarker02-Regular.ttf"), QStringLiteral("handwriting/AlbumMarker03-Regular.ttf")};
+const QString kFontResourceFolder = QStringLiteral(":/fonts/");
 }
 
 int main(int argc, char **argv)
 {
 	QGuiApplication app(argc, argv);
 	QGuiApplication::setApplicationName(QStringLiteral("Album Drive"));
+	QGuiApplication::setApplicationVersion(QStringLiteral(ALBUM_DRIVE_VERSION));
 
 	QCommandLineParser parser;
 	parser.addHelpOption();
@@ -58,11 +65,25 @@ int main(int argc, char **argv)
 
 	if (QFontDatabase::addApplicationFont(kUiFontFile) < 0)
 		qWarning("Could not load %s", qPrintable(kUiFontFile));
+	// Each bundled font as {id, family}: a file with more than one family gives each its own id (path::family).
+	QVariantList bundledFonts;
+	for (const QString &path : kBundledFontPaths) {
+		const int loaded = QFontDatabase::addApplicationFont(kFontResourceFolder + path);
+		if (loaded < 0) {
+			qWarning("Could not load %s", qPrintable(path));
+			continue;
+		}
+		const QStringList families = QFontDatabase::applicationFontFamilies(loaded);
+		for (const QString &family : families)
+			bundledFonts.append(QVariantMap{{QStringLiteral("id"), families.size() > 1 ? path + QStringLiteral("::") + family : path},
+				{QStringLiteral("family"), family}});
+	}
 
 	ArtworkStore artworks;
 	AlbumListModel albums(&artworks);
 	FolderBrowser folders;
 	FolderListing folderListing;
+	FolderSearch folderSearch;
 	CaseFactory factory;
 	Playback playback;
 	ThemeFade themeColors(&artworks);
@@ -82,12 +103,14 @@ int main(int argc, char **argv)
 	engine.rootContext()->setContextProperty(QStringLiteral("albums"), &albums);
 	engine.rootContext()->setContextProperty(QStringLiteral("folders"), &folders);
 	engine.rootContext()->setContextProperty(QStringLiteral("folderListing"), &folderListing);
+	engine.rootContext()->setContextProperty(QStringLiteral("folderSearch"), &folderSearch);
 	engine.rootContext()->setContextProperty(QStringLiteral("factory"), &factory);
 	engine.rootContext()->setContextProperty(QStringLiteral("playback"), &playback);
 	engine.rootContext()->setContextProperty(QStringLiteral("themeColors"), &themeColors);
 	engine.rootContext()->setContextProperty(QStringLiteral("controls"), &controls);
 	engine.rootContext()->setContextProperty(QStringLiteral("appSettings"), &settings);
 	engine.rootContext()->setContextProperty(QStringLiteral("openLayout"), &openLayout);
+	engine.rootContext()->setContextProperty(QStringLiteral("bundledFonts"), bundledFonts);
 	engine.rootContext()->setContextProperty(QStringLiteral("driveFolder"), parser.value(driveOption));
 	engine.rootContext()->setContextProperty(QStringLiteral("driveFrames"), parser.isSet(framesOption));
 	engine.rootContext()->setContextProperty(QStringLiteral("driveRoute"), parser.value(routeOption));

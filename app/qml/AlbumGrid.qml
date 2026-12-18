@@ -8,6 +8,17 @@ Item {
 	required property CaseStage stage
 	required property var caseColors
 	signal albumClicked(int row)
+	// A right-click menu asked for on the grid, over an album (its row) whose case is in its cell, or -1
+	// (show_album_metadata_menu: itemAt, and not away_at).
+	signal menuRequested(point windowPoint, int row)
+	// PlayerWindow.reveal_album_in_grid: the album scrolled to the middle of the grid; false when it isn't shown.
+	function revealAlbum(key) {
+		const row = albums.rowOf(key)
+		if (row < 0)
+			return false
+		grid.positionViewAtIndex(row, GridView.Center)
+		return true
+	}
 	// For Drive.qml.
 	readonly property alias view: grid
 
@@ -22,8 +33,8 @@ Item {
 	// (NUMERIC_DEFAULTS album_horizontal_spacing and album_vertical_spacing). AlbumGrid.update_grid_size: the case is
 	// GRID_CASE_WIDTH at that percentage, shrunk to fit a narrow view, and the cell is the case and its room.
 	property int albumScale: 102
-	readonly property int horizontalSpacing: 5
-	readonly property int verticalSpacing: 5
+	readonly property int horizontalSpacing: Theme.albumHorizontalSpacing
+	readonly property int verticalSpacing: Theme.albumVerticalSpacing
 	readonly property var cellSize: openLayout.gridCell(albumGrid.albumScale, albumGrid.viewWidth,
 		albumGrid.horizontalSpacing, albumGrid.verticalSpacing)
 	readonly property real cellWidth: albumGrid.cellSize.cellWidth
@@ -46,6 +57,84 @@ Item {
 		- grid.height))
 	readonly property int scrollValue: Math.round(grid.contentY - albumGrid.scrollTop)
 	function scrollTo(value) { grid.contentY = albumGrid.scrollTop + value }
+	// A scroll bar elsewhere that scrolls these albums (add_outside_scroll_bar): while it is held the rows wait.
+	property bool scrollBarHeld: false
+
+	// AlbumGrid's whole rows: the top row always keeps the gap the first row has above it, except at the very bottom.
+	// row_snaps: every row pitch (the cell's height) down from the top, and the end.
+	function rowSnaps() {
+		const pitch = Math.max(1, albumGrid.cellHeight)
+		const snaps = []
+		for (let snap = 0; snap < albumGrid.scrollMaximum; snap += pitch)
+			snaps.push(snap)
+		snaps.push(albumGrid.scrollMaximum)
+		return snaps
+	}
+	function nearestRowSnap(value) {
+		return albumGrid.rowSnaps().reduce((best, snap) => Math.abs(snap - value) < Math.abs(best - value) ? snap : best)
+	}
+	// The scroll animation (240 ms, OutCubic) and ROW_SNAP_SETTLE_MS; a touchpad moves a row every PIXEL_ROW_STEP.
+	readonly property int rowGlideMs: 240
+	readonly property int rowSnapSettleMs: 180
+	readonly property real pixelRowStep: 80
+	property real rowGlidePosition: 0
+	property real rowGlideTarget: 0
+	property bool rowGliding: false
+	property real pixelRemainder: 0
+	function glideToRow(target) {
+		albumGrid.rowGlideTarget = target
+		rowGlide.stop()
+		rowGlide.from = albumGrid.scrollValue
+		rowGlide.to = target
+		rowGlide.start()
+	}
+	onRowGlidePositionChanged: {
+		if (rowGlide.running)
+			albumGrid.scrollTo(Math.round(albumGrid.rowGlidePosition))
+	}
+	NumberAnimation {
+		id: rowGlide
+		target: albumGrid
+		property: "rowGlidePosition"
+		duration: albumGrid.rowGlideMs
+		easing.type: Easing.OutCubic
+		onFinished: rowSettle.restart()
+	}
+	onScrollValueChanged: rowSettle.restart()
+	onScrollBarHeldChanged: if (!albumGrid.scrollBarHeld) rowSettle.restart()
+	// snap_to_row: once nothing holds or moves the albums, the nearest row glides to the top.
+	Timer {
+		id: rowSettle
+		interval: albumGrid.rowSnapSettleMs
+		onTriggered: {
+			if (!albumGrid.visible)
+				return
+			if (albumGrid.scrollBarHeld || rowGlide.running) {
+				rowSettle.restart()
+				return
+			}
+			const target = albumGrid.nearestRowSnap(albumGrid.scrollValue)
+			if (target !== albumGrid.scrollValue)
+				albumGrid.glideToRow(target)
+		}
+	}
+	WheelClicks { id: rowClicks }
+	// AlbumGrid.wheelEvent: a wheel click, or PIXEL_ROW_STEP of touchpad, moves a row from the nearest row.
+	function wheel(angleDelta, pixelDelta) {
+		let steps = 0
+		if (pixelDelta !== 0) {
+			albumGrid.pixelRemainder += pixelDelta
+			steps = Math.trunc(albumGrid.pixelRemainder / albumGrid.pixelRowStep)
+			albumGrid.pixelRemainder -= steps * albumGrid.pixelRowStep
+		} else if (angleDelta !== 0) {
+			steps = rowClicks.add(angleDelta)
+		}
+		if (steps === 0)
+			return
+		const base = albumGrid.nearestRowSnap(rowGlide.running ? albumGrid.rowGlideTarget : albumGrid.scrollValue)
+		albumGrid.glideToRow(albumGrid.nearestRowSnap(Math.max(0, Math.min(albumGrid.scrollMaximum,
+			base - steps * Math.max(1, albumGrid.cellHeight)))))
+	}
 
 	// The cell showing an album, or null; cells register themselves as they are made and dropped.
 	property var cells: ({})
@@ -224,5 +313,21 @@ Item {
 			}
 		}
 	}
+	}
+	// The albums take the wheel (and no sideways scroll): over the view, under nothing that clicks.
+	Item {
+		width: albumGrid.viewWidth
+		height: albumGrid.height
+		WheelHandler {
+			acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+			onWheel: (event) => albumGrid.wheel(event.angleDelta.y, event.pixelDelta.y)
+		}
+	}
+	MenuPress {
+		onRequested: (windowPoint) => {
+			const point = grid.mapFromItem(null, windowPoint.x, windowPoint.y)
+			const row = grid.indexAt(point.x + grid.contentX, point.y + grid.contentY)
+			albumGrid.menuRequested(windowPoint, row >= 0 && !albumGrid.stage.isAway(albums.album(row).key) ? row : -1)
+		}
 	}
 }

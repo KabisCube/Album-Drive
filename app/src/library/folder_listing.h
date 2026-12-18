@@ -21,6 +21,13 @@ public:
 	// readable is false when the folder cannot be listed. {readable, folders}
 	Q_INVOKABLE QVariantMap subfolders(const QString &folder) const;
 	Q_INVOKABLE bool isFolder(const QString &path) const;
+	// MusicFolderDialog.open_directory with file_suffixes (the cover image picker): the folder's files with one of
+	// the suffixes (lower case, with the dot), sorted like the folders: {readable, files}.
+	Q_INVOKABLE QVariantMap filesWithSuffixes(const QString &folder, const QStringList &suffixes) const;
+	// A file with one of the suffixes (go_to_typed_path's image check).
+	Q_INVOKABLE bool isFileWithSuffix(const QString &path, const QStringList &suffixes) const;
+	// choose_image_file: where the cover picker starts, the album's folder when it is there.
+	Q_INVOKABLE QString imagePickerStart(const QString &folder) const;
 	// The folder above, or the folder itself at the top of its drive (Path.parent).
 	Q_INVOKABLE QString parentFolder(const QString &folder) const;
 	// MusicFolderDialog.typed_path: ~ for the home folder, relative to the shown folder, tidied (os.path.normpath).
@@ -29,4 +36,12 @@ public:
 	Q_INVOKABLE QString pickerStart(const QString &current) const;
 	// The path as the picker's field and the settings show it (the system's separators).
 	Q_INVOKABLE QString shownPath(const QString &path) const;
+	// PlayerWindow.open_in_file_manager: the folder in the system's file manager; on Windows, Explorer with the file
+	// selected when one is given and still there. Gives "" or, when it fails, why (Python shows it on its status bar
+	// as "Unable to open folder: ...").
+	Q_INVOKABLE QString openInFileManager(const QString &folder, const QString &selectedFile = QString()) const;
+	// FILE_MANAGER_LABEL: the menu item's name.
+	Q_INVOKABLE QString fileManagerLabel() const;
+	// The Python app offers no file manager on Android (show_folder_menu, show_metadata_menu).
+	Q_INVOKABLE bool hasFileManager() const;
 };

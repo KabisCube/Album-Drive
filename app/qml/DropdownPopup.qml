@@ -31,7 +31,7 @@ Item {
 	readonly property int textSize: popup.dropdown !== null ? popup.dropdown.textSize : Theme.buttonFontSize
 	readonly property var metrics: controls.fontMetrics(Theme.fontFamily, popup.textSize)
 	readonly property int rowHeight: popup.metrics.height + popup.rowTextRoom
-	readonly property real depth: controls.surfaceDepth()
+	readonly property real depth: (controls.revision, controls.surfaceDepth())
 
 	// position_popup: as wide as the dropdown and tall enough for every row, below it unless there is more room
 	// above. (Python measures the room on the screen; here the popup stays inside the window.)
@@ -47,8 +47,8 @@ Item {
 	readonly property bool opensUp: popup.roomBelow < popup.desiredHeight && popup.roomBelow < popup.roomAbove
 	readonly property int panelHeight: Math.max(1, Math.min(popup.desiredHeight,
 		popup.opensUp ? popup.roomAbove : popup.roomBelow))
-	readonly property var shapes: controls.button(popup.origin.x, popup.panelWidth, popup.panelHeight, popup.width,
-		false, false, 0)
+	readonly property var shapes: (controls.revision, controls.button(popup.origin.x, popup.panelWidth, popup.panelHeight, popup.width,
+		false, false, 0))
 	readonly property rect panelFace: popup.shapes.faceRect
 	// The edge the panel drops out of: the dropdown's raised underside (so the panel's rounded top corners are never
 	// cut off), or its face's top when it opens upward; the panel's face meets it.
@@ -95,10 +95,39 @@ Item {
 		popup.dropVelocity = 0
 		popup.visible = true
 		spring.restart()
+		popup.forceActiveFocus(Qt.PopupFocusReason)
 	}
 	function hide() {
 		spring.stop()
 		popup.visible = false
+		// The focus goes back to the dropdown, as Qt gives it back to the combo box when its list closes.
+		if (popup.dropdown !== null && popup.activeFocus)
+			popup.dropdown.forceActiveFocus(Qt.PopupFocusReason)
+	}
+
+	// The list's keys (QListView in the combo's popup): Up and Down move the underline from the chosen option, Home
+	// and End to the ends; Enter, Return and Space choose; Escape, F4 and Alt+Up close it. Tab stays in the list.
+	Keys.onPressed: (event) => {
+		event.accepted = true
+		const last = popup.options.length - 1
+		const from = popup.hoveredRow >= 0 ? popup.hoveredRow : (popup.dropdown?.currentIndex ?? 0)
+		switch (event.key) {
+		case Qt.Key_Up:
+			if (event.modifiers & Qt.AltModifier)
+				popup.hide()
+			else
+				popup.hoveredRow = Math.max(0, from - 1)
+			break
+		case Qt.Key_Down: popup.hoveredRow = Math.min(last, from + 1); break
+		case Qt.Key_Home: case Qt.Key_PageUp: popup.hoveredRow = 0; break
+		case Qt.Key_End: case Qt.Key_PageDown: popup.hoveredRow = last; break
+		case Qt.Key_Return: case Qt.Key_Enter: case Qt.Key_Space:
+			popup.hide()
+			popup.chosen(from)
+			break
+		case Qt.Key_Escape: case Qt.Key_F4: popup.hide(); break
+		default: event.accepted = event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab
+		}
 	}
 
 	// SpringScroll.step with damping under 1: substeps of the elapsed time.
@@ -199,7 +228,7 @@ Item {
 							y: Math.round(lineY - popup.underlineThickness / 2)
 							width: Math.round(Math.min(row.textWidth, label.implicitWidth))
 							height: popup.underlineThickness
-							radius: controls.grooveRadius(width, height, popup.underlineRoundness)
+							radius: (controls.revision, controls.grooveRadius(width, height, popup.underlineRoundness))
 							color: Theme.accent
 						}
 					}

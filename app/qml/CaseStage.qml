@@ -22,7 +22,7 @@ Item {
 	// How dim the grid is behind an open album now, and the colour it is dimmed toward (AlbumView's dimming).
 	property real gridDimming: 0
 	property real gridDimmingTarget: 0
-	property color dimColor: Theme.background
+	property color dimColor: Theme.panel
 
 	// Where a flying case can be seen (window coordinates): the albums' area in the layer cut off there, otherwise
 	// the window; the parent is read so a binding follows the case changing layers.
@@ -101,7 +101,7 @@ Item {
 			property: "progress"
 			from: 0
 			to: 1
-			duration: Theme.caseFlightMs
+			duration: Theme.caseDuration(Theme.caseFlightMs)
 			onProgressChanged: {
 				const amount = factory.ease("Glide", flight.progress)
 				const albumCase = flight.albumCase
@@ -195,6 +195,18 @@ Item {
 	Connections {
 		target: albums
 		function onModelReset() { stage.dropParked() }
+		// Albums read again after a tag save: the cases out of the grid (now playing, the open album, in flight)
+		// take the new cover and tray colour; the grid's cells get theirs from the model.
+		function onAlbumsRefreshed(keys) {
+			for (const key of keys) {
+				const awayCase = stage.awayCases[key]
+				if (awayCase === undefined)
+					continue
+				const refreshed = albums.refreshedAlbum(key)
+				awayCase.trayColor = refreshed.trayColor
+				awayCase.artworkUrl = refreshed.artworkUrl
+			}
+		}
 	}
 
 	function windowRectOf(item) {

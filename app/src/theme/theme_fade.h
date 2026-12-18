@@ -1,6 +1,7 @@
-// The window's colours: the default theme, or the playing album's cover colours (artwork_theme.h), faded between as
-// PlayerWindow.theme_from_now_playing does: linearly over themes.NUMERIC_DEFAULTS['theme_fade_seconds'], from the
-// colours shown at that moment, each channel rounded. Cases keep the colours they had when a fade began until it
+// The window's colours: the saved theme (the chosen saved theme or the user's own colours, PlayerWindow.
+// saved_theme_colors), or with the dynamic theme on the playing album's cover colours (artwork_theme.h) in the theme
+// brightness, faded between as PlayerWindow.theme_from_now_playing does: linearly over the fade duration setting
+// (theme_fade_seconds; none at 0), from the colours shown at that moment, each channel rounded. Cases keep the colours they had when a fade began until it
 // ends (PlayerWindow.freeze_case_theme), so they are not redrawn on every step; settledBackground is what they use.
 #pragma once
 
@@ -40,9 +41,13 @@ public:
 	QColor well() const;
 	QColor settledBackground() const;
 
-	// Fades to the colours of the album with this key (its cover's, or the default theme's when it has none), or to
-	// the default theme for an empty key: nothing playing.
+	// Fades to the colours of the album with this key (its cover's, or the saved theme's when it has none or the
+	// dynamic theme is off), or to the saved theme for an empty key: nothing playing.
 	Q_INVOKABLE void follow(const QString &albumKey);
+	// The theme settings (the holder passes them in as they change): the saved theme's colours (a map of background,
+	// text, highlight, accent and backgroundAccent), whether the dynamic theme is on, its brightness ("any", "light"
+	// or "dark") and the fade's length. The window fades to what they give for the album it follows.
+	Q_INVOKABLE void configure(const QVariantMap &savedColors, bool dynamic, const QString &mode, double fadeSeconds);
 	// An album's colours without fading to them, for its open track list (PlayerWindow.album_paper_colors): a map of
 	// background, text, highlight, accent and backgroundAccent, and the paper the track list is printed on with the
 	// text on it (OpenAlbum.update_theme): paper and paperText.
@@ -54,12 +59,18 @@ signals:
 
 private:
 	ThemeColors colorsOf(const QString &albumKey);
+	ThemeColors artworkColorsOf(const QString &albumKey);
 	void show(const ThemeColors &colors);
 	void step(double amount);
 	void setSettledBackground(const QColor &color);
 
 	ArtworkStore *m_artworks;
-	QHash<QString, ThemeColors> m_albumColors;  // by album key; the default theme for covers without colours
+	QHash<QString, std::optional<ThemeColors>> m_albumColors;  // by album key, in m_mode; empty for covers without colours
+	ThemeColors m_saved;
+	bool m_dynamic = true;
+	ArtworkThemeMode m_mode = ArtworkThemeMode::Any;
+	QString m_followed;
+	bool m_configured = false;
 	ThemeColors m_shown;
 	ThemeColors m_start;
 	ThemeColors m_target;
