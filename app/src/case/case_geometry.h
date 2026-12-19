@@ -17,6 +17,16 @@
 QVariantMap buildCaseGeometry(const QRectF &rect, double angle, const QSizeF &view, const QColor &tray);
 // The same keys with nothing to draw: a case's first value, before it knows its size.
 QVariantMap emptyCaseGeometry();
+// case_shell.case_depth and case_shadow_depth: how deep a case of this width is, and how far its shadow falls.
+double caseDepth(double width);
+double caseShadowDepth(double width);
+// AlbumGrid.compute_case_geometry: a hovered case's rect in the album grid's view, lifted, grown and turned.
+// cell is its cell's rect and size its resting size; lift (0 to 1) grows it by growthPercent and raises it by
+// liftPixels; its turned bounds, with its depth (leaning as at its place across the window, the view starting
+// viewLeft into a window windowWidth wide) and its shadow, are kept inside the grid's content (contentTop and
+// contentHeight in the view's coordinates, viewWidth wide), shrunk to fit if they are bigger.
+QRectF hoverCaseRect(const QRectF &cell, const QSizeF &size, double lift, double growthPercent, double liftPixels,
+	double angle, double viewLeft, double viewWidth, double contentTop, double contentHeight, double windowWidth);
 
 // The scratches of one album (case_finish.scratch_overlay), in the 432-unit overlay square. Never changes.
 QVariantList scratchSegments(const QJsonArray &scratches);
@@ -39,6 +49,13 @@ CaseLight themeLight(const QSizeF &view);
 
 // The shell-and-artwork texture for one tray colour and artwork, in texture pixels.
 QVariantMap buildCaseTexture(const QColor &tray, const QString &artworkUrl);
+
+// The case texture's sleeve (case_geometry.sleeve_rect of the whole case) in case units, the texture's pixels per
+// case unit (CASE_PIXMAP_SIZE over CASE_WIDTH), and case_loader.SLEEVE_BOX: the sleeve grown out to whole texture
+// pixels and one more, under the rim, in texture pixels (where the art or the plain sleeve is pasted).
+QRectF textureSleeveRect();
+double texturePixelsPerUnit();
+QRectF textureSleeveBox();
 
 // The tray colour an artwork's case uses: its chosen colour, or the app's default when it has none.
 QColor trayOrDefault(const QString &trayColor);

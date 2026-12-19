@@ -14,6 +14,8 @@ Item {
 	required property color color
 	required property bool selected
 	required property bool playing
+	// The list's keyboard focus is on this track (TrackTable's keys, the user's addition): its title is underlined.
+	property bool keyFocus: false
 	signal clicked()
 	signal doubleClicked()
 
@@ -76,6 +78,7 @@ Item {
 	}
 	// TrackTitleDelegate: the rest of the row less half a line gap on the right, left-aligned, centred down.
 	Text {
+		id: titleText
 		x: row.numberWidth
 		width: Math.max(0, row.width - row.numberWidth - Math.round(row.lineGap / 2))
 		height: row.height
@@ -85,6 +88,18 @@ Item {
 		color: row.color
 		font.family: Theme.fontFamily
 		font.pixelSize: row.fontSize
+	}
+
+	// FolderNameDelegate.paint's gap: the underline's bottom stays this far above the row's.
+	readonly property int underlineBottomGap: 2
+	FocusUnderline {
+		visible: row.keyFocus
+		start: titleText.x
+		span: Math.min(titleText.width, controls.textAdvance(row.title, Theme.fontFamily, row.fontSize, false))
+		// The title's one line, centred down the row.
+		lineBottom: (row.height + titleText.contentHeight) / 2
+		floor: row.height - row.underlineBottomGap
+		color: row.color
 	}
 
 	MouseArea {

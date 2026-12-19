@@ -26,11 +26,58 @@ Item {
 	property int singleStep: 1
 	property int pageStep: 10
 	activeFocusOnTab: slider.interactive
+	// The edit mode (the user's design, 2026-12-19; set by the holder, the transport's volume): the arrows move the
+	// focus on to the next control (KeyboardFocus.toward) until Space, Return or Enter start an edit; then they move
+	// the knob, the value changing at once (the user's choice, so the volume is heard as it is set), and Escape,
+	// Space, Return or Enter go back. The slider keeps Space and Escape from the window's shortcuts (play and pause,
+	// back) for that.
+	property bool editToChange: false
+	// The arrows outside an edit, when the holder steps its own controls (the right-click menu's rows); else the
+	// focus moves on to the next control that way.
+	property var navigate: null
+	property bool editing: false
+	property int editValue: 0
+	readonly property int shownValue: slider.editing ? slider.editValue : slider.value
+	function finishEdit() {
+		slider.editing = false
+		if (slider.editValue !== slider.value)
+			slider.moved(slider.editValue)
+	}
+	function isEditKey(event) {
+		return event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+			|| (slider.editing && event.key === Qt.Key_Escape)
+	}
+	onActiveFocusChanged: if (!slider.activeFocus && slider.editing) slider.finishEdit()
+	Keys.onShortcutOverride: (event) => {
+		if (slider.editToChange && slider.isEditKey(event))
+			event.accepted = true
+	}
 	Keys.onPressed: (event) => {
 		KeyboardFocus.handleTab(slider, event)
 		if (event.accepted)
 			return
-		let wanted = slider.value
+		if (slider.editToChange) {
+			if (slider.isEditKey(event)) {
+				event.accepted = true
+				if (event.isAutoRepeat)
+					return
+				if (slider.editing) {
+					slider.finishEdit()
+				} else {
+					slider.editValue = slider.value
+					slider.editing = true
+				}
+				return
+			}
+			if (!slider.editing) {
+				if (slider.navigate !== null)
+					slider.navigate(event)
+				else
+					KeyboardFocus.toward(slider, event)
+				return
+			}
+		}
+		let wanted = slider.shownValue
 		switch (event.key) {
 		case Qt.Key_Left: case Qt.Key_Down: wanted -= slider.singleStep; break
 		case Qt.Key_Right: case Qt.Key_Up: wanted += slider.singleStep; break
@@ -42,6 +89,8 @@ Item {
 		}
 		event.accepted = true
 		wanted = Math.max(slider.minimum, Math.min(slider.maximum, wanted))
+		if (slider.editing)
+			slider.editValue = wanted
 		if (wanted !== slider.value)
 			slider.moved(wanted)
 	}
@@ -56,7 +105,7 @@ Item {
 	readonly property int disabledDarkerPercent: 120
 
 	readonly property int span: Math.max(1, slider.width - slider.handleWidth)
-	readonly property int handleX: controls.sliderPosition(slider.minimum, slider.maximum, slider.value,
+	readonly property int handleX: controls.sliderPosition(slider.minimum, slider.maximum, slider.shownValue,
 		slider.width - slider.handleWidth)
 	// QRect.center() of the handle: whole pixels, rounding down.
 	readonly property int handleCenter: slider.handleX + Math.floor((slider.handleWidth - 1) / 2)
@@ -98,8 +147,9 @@ Item {
 		color: Theme.accent
 	}
 
-	// The keyboard focus: across the middle half of the knob's face, near its bottom.
-	readonly property real knobUnderlineShare: 0.5
+	// The keyboard focus: across the middle half of the knob's face, near its bottom; across the whole face while
+	// editing.
+	readonly property real knobUnderlineShare: slider.editing ? 1 : 0.5
 	readonly property real faceBottomGap: 2
 	FocusUnderline {
 		visible: KeyboardFocus.shows(slider)
@@ -116,6 +166,8 @@ Item {
 		anchors.fill: parent
 		enabled: slider.interactive
 		onPressed: (mouse) => {
+			// A press takes over from an edit: the knob goes where the pointer is.
+			slider.editing = false
 			KeyboardFocus.press(slider)
 			slider.moveTo(mouse.x)
 		}

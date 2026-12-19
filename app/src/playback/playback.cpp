@@ -1,6 +1,10 @@
 #include "playback.h"
 
+#include "audio_devices.h"
+
 #include <QUrl>
+
+#include <algorithm>
 
 namespace {
 // PlayerWindow.previous_track: past this point Previous restarts the track instead of going back one.
@@ -10,7 +14,10 @@ constexpr qint64 kRestartTrackAfterMs = 3000;
 Playback::Playback(QObject *parent)
 	: QObject(parent)
 {
+	m_output.setDevice(selectedAudioOutput(m_outputDevice));
 	m_player.setAudioOutput(&m_output);
+	// PlayerWindow: the system's outputs changing (one plugged in or taken away) moves the music too.
+	connect(&m_devices, &QMediaDevices::audioOutputsChanged, this, &Playback::updateOutput, Qt::QueuedConnection);
 	connect(&m_player, &QMediaPlayer::playbackStateChanged, this, &Playback::playingChanged);
 	connect(&m_player, &QMediaPlayer::positionChanged, this, &Playback::positionChanged);
 	connect(&m_player, &QMediaPlayer::durationChanged, this, &Playback::durationChanged);
@@ -18,7 +25,8 @@ Playback::Playback(QObject *parent)
 	connect(&m_player, &QMediaPlayer::seekableChanged, this, &Playback::seekableChanged);
 	connect(&m_player, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
 		if ((status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia) && m_pendingPositionMs >= 0) {
-			m_player.setPosition(m_pendingPositionMs);
+			const qint64 lastMs = m_player.duration() - 1;
+			m_player.setPosition(lastMs >= 0 ? std::min(m_pendingPositionMs, lastMs) : m_pendingPositionMs);
 			m_pendingPositionMs = -1;
 		}
 		if (status != QMediaPlayer::EndOfMedia)
@@ -28,6 +36,29 @@ Playback::Playback(QObject *parent)
 		else
 			emit albumEnded(true);
 	});
+}
+
+void Playback::setOutputDevice(const QString &outputDevice)
+{
+	if (outputDevice == m_outputDevice)
+		return;
+	m_outputDevice = outputDevice;
+	emit outputDeviceChanged();
+	updateOutput();
+}
+
+void Playback::updateOutput()
+{
+	const QAudioDevice device = selectedAudioOutput(m_outputDevice);
+	if (device != m_output.device())
+		m_output.setDevice(device);
+}
+
+QVariantMap Playback::currentOutput() const
+{
+	const QAudioDevice device = m_output.device();
+	return {{QStringLiteral("id"), QString::fromLatin1(device.id().toHex())},
+		{QStringLiteral("label"), device.description()}};
 }
 
 QVariantMap Playback::album() const
@@ -90,6 +121,27 @@ void Playback::playAlbum(const QVariantMap &album, int trackIndex)
 	play(trackIndex);
 }
 
+void Playback::cueAlbum(const QVariantMap &album, int trackIndex, qint64 positionMs)
+{
+	const QVariantList list = album.value(QStringLiteral("tracks")).toList();
+	if (trackIndex < 0 || trackIndex >= list.size())
+		return;
+	const bool sameAlbum = m_album.value(QStringLiteral("key")) == album.value(QStringLiteral("key"));
+	m_album = album;
+	if (!sameAlbum)
+		emit albumChanged();
+	m_trackIndex = trackIndex;
+	m_pendingPositionMs = std::max<qint64>(0, positionMs);
+	m_player.setSource(QUrl::fromLocalFile(list.at(trackIndex).toMap().value(QStringLiteral("path")).toString()));
+	emit trackChanged();
+	emit trackStarted();
+}
+
+qint64 Playback::savedPositionMs() const
+{
+	return m_pendingPositionMs >= 0 ? m_pendingPositionMs : m_player.position();
+}
+
 void Playback::play(int trackIndex)
 {
 	const QVariantList list = tracks();
@@ -102,6 +154,7 @@ void Playback::play(int trackIndex)
 	m_player.setSource(QUrl::fromLocalFile(list.at(trackIndex).toMap().value(QStringLiteral("path")).toString()));
 	m_player.play();
 	emit trackChanged();
+	emit trackStarted();
 }
 
 void Playback::togglePlay()
@@ -111,6 +164,17 @@ void Playback::togglePlay()
 	if (playing())
 		m_player.pause();
 	else
+		m_player.play();
+}
+
+void Playback::pause()
+{
+	m_player.pause();
+}
+
+void Playback::resume()
+{
+	if (m_trackIndex >= 0)
 		m_player.play();
 }
 
@@ -130,6 +194,7 @@ void Playback::finish()
 	m_trackIndex = -1;
 	emit albumChanged();
 	emit trackChanged();
+	emit stopped();
 }
 
 void Playback::previous()

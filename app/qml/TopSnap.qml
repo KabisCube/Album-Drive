@@ -68,7 +68,11 @@ Item {
 			? option : best)
 	}
 
-	function glideTo(target) {
+	// True while scrollRequested comes from the settle's own glide (not the wheel), so a holder can tell the two apart.
+	property bool settleGliding: false
+	readonly property bool settling: snap.gliding && snap.settleGliding
+	function glideTo(target, fromSettle) {
+		snap.settleGliding = fromSettle === true
 		settle.stop()
 		glide.stop()
 		glide.from = snap.value
@@ -108,7 +112,7 @@ Item {
 			}
 			const target = snap.snapTarget()
 			if (target !== snap.value)
-				snap.glideTo(target)
+				snap.glideTo(target, true)
 		}
 	}
 

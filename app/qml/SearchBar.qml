@@ -52,7 +52,8 @@ Item {
 
 	readonly property real outerWidth: bar.sizes.collapsedWidth + (bar.width - bar.sizes.collapsedWidth) * bar.progress
 	readonly property var parts: (controls.revision, controls.searchBarParts(bar.windowX, bar.outerWidth, bar.height, bar.viewWidth,
-		bar.pressedPart === "icon" || bar.pressedPart === "clear", Theme.fontFamily, bar.fieldFontSize))
+		bar.pressedPart === "icon" || bar.pressedPart === "clear", Theme.fontFamily, bar.fieldFontSize,
+		Theme.interfaceBold))
 	readonly property rect face: bar.parts.faceRect
 	readonly property bool fieldShown: bar.progress > bar.fieldShownFrom && bar.parts.innerWidth > bar.fieldLeastWidth
 	readonly property color fill: Theme.accent
@@ -159,6 +160,8 @@ Item {
 				: input.text !== "" && inCell(bar.parts.clearCell, mouse) ? "clear" : "field"
 			if (bar.pressedPart === "field")
 				input.forceActiveFocus()
+			else
+				Sounds.button()
 		}
 		onReleased: (mouse) => {
 			const part = bar.pressedPart
@@ -200,7 +203,7 @@ Item {
 			selectByMouse: true
 			font.family: Theme.fontFamily
 			font.pixelSize: bar.fieldFontSize
-			font.bold: true
+			font.bold: Theme.interfaceBold
 			Accessible.name: "Search folders"
 			// QLineEdit's focus: Tab moves on from it (it takes no Tab of its own).
 			activeFocusOnTab: bar.expanded

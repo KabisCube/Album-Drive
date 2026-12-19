@@ -62,6 +62,120 @@ QtObject {
 		keyboardFocus.byKeys = false
 		item.forceActiveFocus(Qt.MouseFocusReason)
 	}
+	// The arrows between controls (the user's design, 2026-12-19; the Python app has none): an arrow a control has no
+	// use for (or one at the edge of a list or the grid) moves the focus to the nearest stop of the focus chain that
+	// way. A stop lined up with the focused part (its range across overlapping) comes first, then the nearest along;
+	// between equals, the one whose left (or top) edge lines up best, so Down from the file browser goes to the play
+	// button under its left edge. Left and Right go only to a stop lined up; Up and Down to one within 45 degrees,
+	// else to the nearest wholly that way. Inside a page or menu over the window (trap) only its own stops count
+	// (stopsBeside), and Left and Right fall back too. The right-click menu steps its rows itself (ContextMenu).
+	// sourceRect: the focused part (a row, an album), in the item's coordinates; the whole item when left out.
+	readonly property real crossWeight: 2
+	function arrowStep(event) {
+		const modifiers = Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier
+		if (event.modifiers & modifiers)
+			return null
+		switch (event.key) {
+		case Qt.Key_Left: return Qt.point(-1, 0)
+		case Qt.Key_Right: return Qt.point(1, 0)
+		case Qt.Key_Up: return Qt.point(0, -1)
+		case Qt.Key_Down: return Qt.point(0, 1)
+		}
+		return null
+	}
+	function isArrow(event) { return keyboardFocus.arrowStep(event) !== null }
+	function shownOnScreen(item) {
+		for (let ancestor = item; ancestor !== null; ancestor = ancestor.parent)
+			if (!ancestor.visible || ancestor.opacity === 0)
+				return false
+		return item.enabled
+	}
+	// The stops of the focus chain other than item (in its window, outside no trap).
+	function stopsBeside(item) {
+		const stops = []
+		let next = item
+		for (let step = 0; step < keyboardFocus.longestWalk; ++step) {
+			next = next.nextItemInFocusChain(true)
+			if (next === null || next === item)
+				break
+			if (keyboardFocus.topmost(next) === keyboardFocus.topmost(item) && !keyboardFocus.trapped(next)
+					&& keyboardFocus.shownOnScreen(next))
+				stops.push(next)
+		}
+		return stops
+	}
+	// How far apart two ranges are (0 when they overlap).
+	function rangeGap(start, length, otherStart, otherLength) {
+		return Math.max(0, otherStart - (start + length), start - (otherStart + otherLength))
+	}
+	function toward(item, event, sourceRect) {
+		const step = keyboardFocus.arrowStep(event)
+		if (step === null)
+			return false
+		// Inside a page over the window (the settings) its column of tabs sits beside its rows, so Left and Right may
+		// fall back as Up and Down do; in the window, where the bands are rows, they may not.
+		const inPage = keyboardFocus.trap !== null
+		const part = sourceRect ?? Qt.rect(0, 0, item.width, item.height)
+		const source = item.mapToItem(null, part.x, part.y, part.width, part.height)
+		const across = step.x !== 0
+		let best = null
+		let bestScore = null
+		// Up and Down's fallback, when nothing is lined up or within 45 degrees: the nearest stop wholly that way (the
+		// user's choice: with nothing playing, the greyed out media buttons take no focus and Down from the file
+		// browser goes to the volume slider). Left and Right have none: they stay in their band of the window.
+		let fallback = null
+		let fallbackScore = Infinity
+		for (const stop of keyboardFocus.stopsBeside(item)) {
+			const rect = stop.mapToItem(null, 0, 0, stop.width, stop.height)
+			// That way: the stop's middle is beyond the source's edge that way (a control's item reaches past its face,
+			// into its headroom and shadow, so its edge may overlap the source's a little). The gap along the arrow
+			// between the edges, 0 where they overlap.
+			const middleX = rect.x + rect.width / 2
+			const middleY = rect.y + rect.height / 2
+			const beyond = step.x > 0 ? middleX > source.x + source.width : step.x < 0 ? middleX < source.x
+				: step.y > 0 ? middleY > source.y + source.height : middleY < source.y
+			if (!beyond)
+				continue
+			const along = Math.max(0, step.x > 0 ? rect.x - (source.x + source.width)
+				: step.x < 0 ? source.x - (rect.x + rect.width)
+				: step.y > 0 ? rect.y - (source.y + source.height)
+				: source.y - (rect.y + rect.height))
+			const crossGap = across ? keyboardFocus.rangeGap(source.y, source.height, rect.y, rect.height)
+				: keyboardFocus.rangeGap(source.x, source.width, rect.x, rect.width)
+			// Left and Right go only to a stop lined up with the source (its band of the window: Right from the grid's
+			// top right album does not drop to the volume slider, nor Left from the volume slider rise to the file
+			// browser). Up and Down take one not lined up within 45 degrees of the arrow (no further across than along).
+			if (crossGap > (across ? 0 : along)) {
+				const wholly = step.y > 0 ? rect.y >= source.y + source.height
+					: step.y < 0 ? rect.y + rect.height <= source.y
+					: inPage && (step.x > 0 ? rect.x >= source.x + source.width : rect.x + rect.width <= source.x)
+				const distance = along + keyboardFocus.crossWeight * crossGap
+				if (wholly && distance < fallbackScore) {
+					fallback = stop
+					fallbackScore = distance
+				}
+				continue
+			}
+			const alignment = across ? Math.abs(rect.y - source.y) : Math.abs(rect.x - source.x)
+			const score = [crossGap > 0 ? 1 : 0, along + keyboardFocus.crossWeight * crossGap, alignment]
+			const better = bestScore === null || score[0] < bestScore[0]
+				|| (score[0] === bestScore[0] && (score[1] < bestScore[1]
+					|| (score[1] === bestScore[1] && score[2] < bestScore[2])))
+			if (better) {
+				best = stop
+				bestScore = score
+			}
+		}
+		if (best === null)
+			best = fallback
+		if (best === null)
+			return false
+		event.accepted = true
+		keyboardFocus.byKeys = true
+		best.forceActiveFocus(Qt.OtherFocusReason)
+		keyboardFocus.moved(best)
+		return true
+	}
 	// What every control (and the window's holder of last resort) does with Tab and Backtab. Backtab comes as
 	// Key_Backtab, with Shift held.
 	function handleTab(item, event) {

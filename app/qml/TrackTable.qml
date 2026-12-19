@@ -88,6 +88,75 @@ Item {
 	// update_track_markers: the play triangle shows only while the album plays.
 	readonly property int playingRow: table.albumPlaying && playback.playing ? playback.trackIndex : -1
 
+	// Keys (the user's addition, 2026-12-19: Python's event filter swallows them in its track list). Tab gives the list
+	// the focus; while it came by key (KeyboardFocus.shows) the current track's title is underlined. The current track
+	// is the selected one, or the top row while none shown is. Up and Down select the track above or below, Home and
+	// End the first and last, Page Up and Page Down a page's worth; the list scrolls a whole row at a time to keep it in
+	// sight. Return and Enter play it, as a double click does. A click gives the list the focus without showing it.
+	// Left and Right, Up on the first row and Down on the last go on to the next control that way
+	// (KeyboardFocus.toward, the user's design).
+	activeFocusOnTab: table.rowCount > 0 || table.activeFocus
+	function shownRowOf(trackIndex) { return table.shownTracks.findIndex(shown => shown.index === trackIndex) }
+	readonly property int currentRow: {
+		const selected = table.shownRowOf(table.selectedRow)
+		return selected >= 0 ? selected : table.rowCount > 0 ? table.topRow : -1
+	}
+	readonly property int focusTrack: KeyboardFocus.shows(table) && table.currentRow >= 0
+		? table.shownTracks[table.currentRow].index : -1
+	// The row a key moves the selection to, or undefined for a key the list has no use for.
+	function keyTarget(key) {
+		const last = table.rowCount - 1
+		const step = Math.max(1, table.pageStep)
+		switch (key) {
+		case Qt.Key_Up: return Math.max(0, table.currentRow - 1)
+		case Qt.Key_Down: return Math.min(last, table.currentRow + 1)
+		case Qt.Key_PageUp: return Math.max(0, table.currentRow - step)
+		case Qt.Key_PageDown: return Math.min(last, table.currentRow + step)
+		case Qt.Key_Home: return 0
+		case Qt.Key_End: return last
+		}
+		return undefined
+	}
+	// The current row, in the table's coordinates.
+	function currentRowRect() {
+		const row = Math.max(0, table.currentRow)
+		return rows.mapToItem(table, 0, table.firstRowExtra + row * table.section, rows.width, table.section)
+	}
+	// ScrollPerItem: a row above the top one becomes the top; one below the last whole one becomes the last whole one.
+	function revealRow(row) {
+		if (row < table.topRow) {
+			table.scrollTo(row)
+			return
+		}
+		let top = row
+		let filled = table.rowHeight(row)
+		while (top > 0 && filled + table.rowHeight(top - 1) <= table.viewportHeight)
+			filled += table.rowHeight(--top)
+		if (top > table.topRow)
+			table.scrollTo(top)
+	}
+	Keys.onPressed: (event) => {
+		KeyboardFocus.handleTab(table, event)
+		if (event.accepted || table.rowCount === 0)
+			return
+		if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+			event.accepted = true
+			const track = table.shownTracks[table.currentRow].index
+			table.selectedRow = track
+			table.trackChosen(track)
+			return
+		}
+		const target = table.keyTarget(event.key)
+		if (target === undefined || (target === table.currentRow && KeyboardFocus.isArrow(event))) {
+			KeyboardFocus.toward(table, event, table.currentRowRect())
+			return
+		}
+		event.accepted = true
+		KeyboardFocus.byKeys = true
+		table.selectedRow = table.shownTracks[target].index
+		table.revealRow(target)
+	}
+
 	Item {
 		id: viewport
 		x: table.leftWall
@@ -140,7 +209,11 @@ Item {
 					color: table.textColor
 					selected: table.selectedRow === trackIndex
 					playing: table.playingRow === trackIndex
-					onClicked: table.selectedRow = trackIndex
+					keyFocus: table.focusTrack === trackIndex
+					onClicked: {
+						KeyboardFocus.press(table)
+						table.selectedRow = trackIndex
+					}
 					onDoubleClicked: table.trackChosen(trackIndex)
 				}
 			}

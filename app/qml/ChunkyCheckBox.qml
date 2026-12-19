@@ -22,7 +22,7 @@ Item {
 	readonly property int buttonShadow: 9
 	implicitWidth: Theme.scaledButton(box.boxRoom) + 2 * box.controlHeadroom
 	implicitHeight: Math.max(Theme.scaledButton(box.boxHeight),
-		controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize).height + box.textRoom)
+		controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold).height + box.textRoom)
 		+ box.controlHeadroom + box.buttonShadow
 
 	// paint_control: the body is the face colour darker by this; a disabled box (and tick) darker by this.
@@ -37,9 +37,13 @@ Item {
 	onActiveFocusChanged: if (!box.activeFocus) box.keyHeld = false
 	Keys.onPressed: (event) => {
 		KeyboardFocus.handleTab(box, event)
+		if (!event.accepted)
+			KeyboardFocus.toward(box, event)
 		if (event.key === Qt.Key_Space && !event.isAutoRepeat) {
 			box.keyHeld = true
 			event.accepted = true
+			// QAbstractButton.pressed: ChunkyCheckBox clicks.
+			Sounds.button()
 		}
 	}
 	Keys.onReleased: (event) => {
@@ -84,7 +88,10 @@ Item {
 	MouseArea {
 		id: mouse
 		anchors.fill: parent
-		onPressed: KeyboardFocus.press(box)
+		onPressed: {
+			Sounds.button()
+			KeyboardFocus.press(box)
+		}
 		onClicked: box.toggled(!box.checked)
 	}
 }

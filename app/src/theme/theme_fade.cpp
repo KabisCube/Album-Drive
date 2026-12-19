@@ -76,16 +76,45 @@ ThemeColors ThemeFade::colorsOf(const QString &albumKey)
 	return m_dynamic ? artworkColorsOf(albumKey) : m_saved;
 }
 
+ThemeColors ThemeFade::colorsFrom(const QVariantMap &colors, const ThemeColors &fallback)
+{
+	auto colorOf = [&colors](const char *name, const QColor &fallbackColor) {
+		const QColor color(colors.value(QString::fromLatin1(name)).toString());
+		// simplify_theme_colors keeps each colour only as its #rrggbb name.
+		return color.isValid() ? QColor(color.name()) : fallbackColor;
+	};
+	return {colorOf("background", fallback.background), colorOf("text", fallback.text),
+		colorOf("highlight", fallback.highlight), colorOf("accent", fallback.accent),
+		colorOf("backgroundAccent", fallback.backgroundAccent)};
+}
+
+QVariantMap ThemeFade::shownColors() const
+{
+	return {{QStringLiteral("background"), m_shown.background.name()}, {QStringLiteral("text"), m_shown.text.name()},
+		{QStringLiteral("highlight"), m_shown.highlight.name()}, {QStringLiteral("accent"), m_shown.accent.name()},
+		{QStringLiteral("backgroundAccent"), m_shown.backgroundAccent.name()}};
+}
+
+void ThemeFade::showAtOnce(const QVariantMap &colors)
+{
+	m_fade.stop();
+	m_target = colorsFrom(colors, m_shown);
+	show(m_target);
+	setSettledBackground(m_shown.background);
+}
+
+void ThemeFade::followAtOnce(const QString &albumKey)
+{
+	m_followed = albumKey;
+	m_fade.stop();
+	m_target = colorsOf(albumKey);
+	show(m_target);
+	setSettledBackground(m_shown.background);
+}
+
 void ThemeFade::configure(const QVariantMap &savedColors, bool dynamic, const QString &mode, double fadeSeconds)
 {
-	auto colorOf = [&savedColors](const char *name, const QColor &fallback) {
-		const QColor color(savedColors.value(QString::fromLatin1(name)).toString());
-		// simplify_theme_colors keeps each colour only as its #rrggbb name.
-		return color.isValid() ? QColor(color.name()) : fallback;
-	};
-	const ThemeColors saved{colorOf("background", kDefaultColors.background), colorOf("text", kDefaultColors.text),
-		colorOf("highlight", kDefaultColors.highlight), colorOf("accent", kDefaultColors.accent),
-		colorOf("backgroundAccent", kDefaultColors.backgroundAccent)};
+	const ThemeColors saved = colorsFrom(savedColors, kDefaultColors);
 	const ArtworkThemeMode themeMode = artworkThemeMode(mode);
 	const int fadeMs = int(std::lround(std::clamp(fadeSeconds, 0.0, kFadeMaxSeconds) * kMillisecondsPerSecond));
 	const bool changed = !sameColors(saved, m_saved) || dynamic != m_dynamic || themeMode != m_mode;

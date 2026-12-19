@@ -6,16 +6,39 @@
 #include <QWheelEvent>
 #include <QWindow>
 
+// QtGui's shortcut try for a key that did not come from the system (exported for QTest, qtestkeyboard.h, and declared
+// so by Qt Quick's delivery agent too): true when a shortcut took the key.
+extern Q_GUI_EXPORT bool qt_sendShortcutOverrideEvent(QObject *o, ulong timestamp, int k, Qt::KeyboardModifiers mods,
+	const QString &text, bool autorep, ushort count);
+
 KeyPresses::KeyPresses(QObject *parent) : QObject(parent) {}
+
+namespace {
+// The character a printable key types (the Latin-1 keys from Space to the tilde), as a keyboard sends it.
+QString typedText(int key, Qt::KeyboardModifiers modifiers)
+{
+	if (key < Qt::Key_Space || key > Qt::Key_AsciiTilde || (modifiers & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)))
+		return {};
+	const QChar typed(key);
+	return modifiers & Qt::ShiftModifier ? QString(typed) : QString(typed).toLower();
+}
+}
 
 void KeyPresses::press(QWindow *window, int key, int modifiers) const
 {
 	if (window == nullptr)
 		return;
 	const auto keyModifiers = Qt::KeyboardModifiers(modifiers);
-	QKeyEvent down(QEvent::KeyPress, key, keyModifiers);
-	QCoreApplication::sendEvent(window, &down);
-	QKeyEvent up(QEvent::KeyRelease, key, keyModifiers);
+	const QString text = typedText(key, keyModifiers);
+	const bool notAutoRepeat = false;
+	const ushort onePress = 1;
+	const ulong noTimestamp = 0;
+	QObject *focused = window->focusObject() != nullptr ? window->focusObject() : window;
+	if (!qt_sendShortcutOverrideEvent(focused, noTimestamp, key, keyModifiers, text, notAutoRepeat, onePress)) {
+		QKeyEvent down(QEvent::KeyPress, key, keyModifiers, text);
+		QCoreApplication::sendEvent(window, &down);
+	}
+	QKeyEvent up(QEvent::KeyRelease, key, keyModifiers, text);
 	QCoreApplication::sendEvent(window, &up);
 }
 

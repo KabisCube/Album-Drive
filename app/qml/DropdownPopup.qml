@@ -29,7 +29,7 @@ Item {
 
 	readonly property var options: popup.dropdown !== null ? popup.dropdown.options : []
 	readonly property int textSize: popup.dropdown !== null ? popup.dropdown.textSize : Theme.buttonFontSize
-	readonly property var metrics: controls.fontMetrics(Theme.fontFamily, popup.textSize)
+	readonly property var metrics: controls.fontMetrics(Theme.fontFamily, popup.textSize, Theme.interfaceBold)
 	readonly property int rowHeight: popup.metrics.height + popup.rowTextRoom
 	readonly property real depth: (controls.revision, controls.surfaceDepth())
 
@@ -90,6 +90,9 @@ Item {
 	function show() {
 		if (popup.dropdown === null || popup.options.length === 0)
 			return
+		// ThemedComboBox.showPopup: the list opening clicks.
+		if (!popup.visible)
+			Sounds.button()
 		popup.hoveredRow = -1
 		popup.drop = 1
 		popup.dropVelocity = 0
@@ -107,6 +110,9 @@ Item {
 
 	// The list's keys (QListView in the combo's popup): Up and Down move the underline from the chosen option, Home
 	// and End to the ends; Enter, Return and Space choose; Escape, F4 and Alt+Up close it. Tab stays in the list.
+	// Every key goes to the open list first, as it does to Qt's popup: Escape and Space close or choose here and
+	// never reach the settings' Cancel shortcut or the main window's play/pause.
+	Keys.onShortcutOverride: (event) => event.accepted = true
 	Keys.onPressed: (event) => {
 		event.accepted = true
 		const last = popup.options.length - 1
@@ -214,7 +220,7 @@ Item {
 							color: Theme.text
 							font.family: Theme.fontFamily
 							font.pixelSize: popup.textSize
-							font.bold: true
+							font.bold: Theme.interfaceBold
 						}
 						// paint_underline at min(rect.bottom() - 3, rect.center().y() + font height / 2 + 1), on whole
 						// pixels (QRect's bottom and centre round down).

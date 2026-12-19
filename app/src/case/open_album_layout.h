@@ -55,6 +55,8 @@ public:
 
 	// QRectF::toRect(), which places the Python app's widgets: the rect on whole pixels.
 	Q_INVOKABLE QRectF wholeRect(const QRectF &rect) const { return QRectF(rect.toRect()); }
+	// case_shell.fitted_case_rect: the case as large as fits in rect, centred, or onFloor sat on its floor.
+	Q_INVOKABLE QRectF fittedCase(const QRectF &rect, bool onFloor) const;
 
 	// scroll_shadows.halftone_mask: the dots of a scrolled list's edge fade, width x height, fading away from the
 	// top edge (or the bottom one), as {svg, fillRule}.

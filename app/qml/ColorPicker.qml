@@ -45,14 +45,14 @@ FramedWindow {
 	readonly property real fadeHeight: 24
 
 	// QLabel's size hint, and QFormLayout's label height: no taller than 7/4 of its hint, at the row's top.
-	readonly property var metrics: controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize)
+	readonly property var metrics: controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold)
 	readonly property real labelHint: controls.wrappedTextHeight("Hue", Theme.fontFamily, Theme.mainFontSize,
-		picker.width)
+		picker.width, Theme.interfaceBold)
 	readonly property real formLabelHeight: Math.floor(picker.labelHint * 7 / 4)
 	readonly property var channels: [{key: "hue", label: "Hue", maximum: 359}, {key: "red", label: "Red", maximum: 255},
 		{key: "green", label: "Green", maximum: 255}, {key: "blue", label: "Blue", maximum: 255}]
 	readonly property real labelColumn: Math.max(...picker.channels.concat([{label: "Hex color"}])
-		.map(channel => controls.labelWidth(channel.label, Theme.fontFamily, Theme.mainFontSize)))
+		.map(channel => controls.labelWidth(channel.label, Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold)))
 	readonly property real formHeight: picker.channels.length * (picker.sliderHeight + picker.formSpacing)
 		+ picker.hexHeight
 	// The body's size hint: the previews' labels and swatches, the field at its least, the form.
@@ -229,7 +229,7 @@ FramedWindow {
 						color: Theme.text
 						font.family: Theme.fontFamily
 						font.pixelSize: Theme.mainFontSize
-						font.bold: true
+						font.bold: Theme.interfaceBold
 					}
 					RaisedButton {
 						objectName: "swatch-" + preview.index
@@ -246,6 +246,7 @@ FramedWindow {
 			}
 
 			ColorField {
+				id: colorField
 				objectName: "field"
 				x: body.innerLeft
 				y: body.fieldTop
@@ -255,6 +256,10 @@ FramedWindow {
 				saturation: picker.saturation
 				brightness: picker.brightness
 				onChanged: (saturation, brightness) => picker.chooseField(saturation, brightness)
+			}
+			ToolTipArea {
+				target: colorField
+				text: "Click or drag to choose saturation and brightness. Hue and RGB can also be adjusted with the keyboard."
 			}
 
 			Repeater {
@@ -269,7 +274,7 @@ FramedWindow {
 					readonly property int value: picker.channelValue(channelRow.modelData.key)
 					LabelBackground {
 						x: body.innerLeft
-						width: controls.labelWidth(channelRow.modelData.label, Theme.fontFamily, Theme.mainFontSize)
+						width: controls.labelWidth(channelRow.modelData.label, Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold)
 						height: picker.formLabelHeight
 					}
 					LabelBackground {
@@ -286,7 +291,7 @@ FramedWindow {
 						color: Theme.text
 						font.family: Theme.fontFamily
 						font.pixelSize: Theme.mainFontSize
-						font.bold: true
+						font.bold: Theme.interfaceBold
 					}
 					VolumeSlider {
 						objectName: "slider-" + channelRow.modelData.key
@@ -313,7 +318,7 @@ FramedWindow {
 						color: Theme.text
 						font.family: Theme.fontFamily
 						font.pixelSize: Theme.mainFontSize
-						font.bold: true
+						font.bold: Theme.interfaceBold
 					}
 				}
 			}
@@ -324,7 +329,7 @@ FramedWindow {
 				LabelBackground {
 					x: body.innerLeft
 					y: parent.rowTop
-					width: controls.labelWidth("Hex color", Theme.fontFamily, Theme.mainFontSize)
+					width: controls.labelWidth("Hex color", Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold)
 					height: picker.formLabelHeight
 				}
 				Text {
@@ -336,7 +341,7 @@ FramedWindow {
 					color: Theme.text
 					font.family: Theme.fontFamily
 					font.pixelSize: Theme.mainFontSize
-					font.bold: true
+					font.bold: Theme.interfaceBold
 				}
 				ThemedField {
 					id: hexField

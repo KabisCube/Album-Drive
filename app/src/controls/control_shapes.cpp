@@ -122,7 +122,6 @@ constexpr double kPaperRadiusShare = 0.5;
 // themes.SURFACE_MAX_DEPTH: raised surfaces (and the booklet's sunken well) are at most this deep.
 constexpr double kSurfaceMaxDepth = 4.0;
 // TimelineSlider.timestamp_path draws the time in the app font at this weight.
-constexpr int kTimeFontWeight = QFont::Bold;
 }  // namespace
 
 QVariantMap ControlShapes::button(qreal windowX, qreal width, qreal height, qreal viewWidth, bool pressed,
@@ -272,11 +271,11 @@ int ControlShapes::sliderValue(int minimum, int maximum, int position, int span)
 }
 
 QVariantMap ControlShapes::textPath(const QString &text, const QString &family, int pixelSize, qreal centerX,
-	qreal centerY) const
+	qreal centerY, bool bold) const
 {
 	QFont font(family);
 	font.setPixelSize(pixelSize);
-	font.setWeight(QFont::Weight(kTimeFontWeight));
+	font.setBold(bold);
 	QPainterPath path;
 	path.setFillRule(Qt::WindingFill);
 	path.addText(0, 0, font, text);
@@ -416,22 +415,22 @@ QVariantMap ControlShapes::logo(const QString &text, const QString &family, int 
 		{QStringLiteral("originY"), base - depth - bounds.center().y() + kLogoVerticalOffset}};
 }
 
-QVariantMap ControlShapes::fontMetrics(const QString &family, int pixelSize) const
+QVariantMap ControlShapes::fontMetrics(const QString &family, int pixelSize, bool bold) const
 {
 	QFont font(family);
 	font.setPixelSize(pixelSize);
-	font.setBold(true);
+	font.setBold(bold);
 	const QFontMetrics metrics(font);
 	return {{QStringLiteral("height"), metrics.height()}, {QStringLiteral("ascent"), metrics.ascent()},
 		{QStringLiteral("descent"), metrics.descent()}, {QStringLiteral("capHeight"), metrics.capHeight()}};
 }
 
 namespace {
-QFont boldFont(const QString &family, int pixelSize)
+QFont interfaceFont(const QString &family, int pixelSize, bool bold)
 {
 	QFont font(family);
 	font.setPixelSize(std::max(1, pixelSize));
-	font.setBold(true);
+	font.setBold(bold);
 	return font;
 }
 
@@ -464,37 +463,46 @@ QRectF buttonTextRect(const QRectF &face, bool dropdown)
 }
 }  // namespace
 
-int ControlShapes::textAdvance(const QString &text, const QString &family, int pixelSize) const
+int ControlShapes::textAdvance(const QString &text, const QString &family, int pixelSize, bool bold) const
 {
-	return QFontMetrics(boldFont(family, pixelSize)).horizontalAdvance(text);
+	return QFontMetrics(interfaceFont(family, pixelSize, bold)).horizontalAdvance(text);
 }
 
-int ControlShapes::labelWidth(const QString &text, const QString &family, int pixelSize) const
+int ControlShapes::labelWidth(const QString &text, const QString &family, int pixelSize, bool bold) const
 {
-	return QFontMetrics(boldFont(family, pixelSize)).boundingRect(QRect(), Qt::AlignLeft, text).width();
+	return QFontMetrics(interfaceFont(family, pixelSize, bold)).boundingRect(QRect(), Qt::AlignLeft, text).width();
 }
 
-int ControlShapes::wrappedTextHeight(const QString &text, const QString &family, int pixelSize, int width) const
+int ControlShapes::wrappedTextHeight(const QString &text, const QString &family, int pixelSize, int width,
+	bool bold) const
 {
 	// Taller than any text gets, so only the width limits it.
 	constexpr int kUnlimitedHeight = 1 << 20;
-	return QFontMetrics(boldFont(family, pixelSize))
+	return QFontMetrics(interfaceFont(family, pixelSize, bold))
 		.boundingRect(QRect(0, 0, std::max(1, width), kUnlimitedHeight), Qt::TextWordWrap, text).height();
 }
 
+int ControlShapes::wrappedTextWidth(const QString &text, const QString &family, int pixelSize, int width,
+	bool bold) const
+{
+	constexpr int kUnlimitedHeight = 1 << 20;
+	return QFontMetrics(interfaceFont(family, pixelSize, bold))
+		.boundingRect(QRect(0, 0, std::max(1, width), kUnlimitedHeight), Qt::TextWordWrap, text).width();
+}
+
 int ControlShapes::fittedButtonTextSize(const QString &text, const QString &family, int requested,
-	const QRectF &face, bool dropdown) const
+	const QRectF &face, bool dropdown, bool bold) const
 {
 	// ButtonTextSizing.refresh for one button's text: the largest size up to the requested one that fits.
 	const QRectF room = buttonTextRect(face, dropdown);
 	if (text.isEmpty() || room.width() <= 0 || room.height() <= 0)
 		return requested;
-	const QRectF bounds = textBounds(text, boldFont(family, requested));
+	const QRectF bounds = textBounds(text, interfaceFont(family, requested, bold));
 	const double scale = std::min({1.0, room.width() / std::max(1.0, bounds.width()),
 		room.height() / std::max(1.0, bounds.height())});
 	int size = std::max(1, std::min(requested, int(requested * scale)));
 	while (size > 1) {
-		const QRectF shrunk = textBounds(text, boldFont(family, size));
+		const QRectF shrunk = textBounds(text, interfaceFont(family, size, bold));
 		if (shrunk.width() <= room.width() && shrunk.height() <= room.height())
 			break;
 		--size;
@@ -503,11 +511,11 @@ int ControlShapes::fittedButtonTextSize(const QString &text, const QString &fami
 }
 
 QVariantMap ControlShapes::buttonText(const QString &text, const QString &family, int pixelSize, const QRectF &face,
-	bool dropdown) const
+	bool dropdown, bool bold) const
 {
 	// ThemedComboBox.paintEvent: readable_text, then draw_centered_text with fit (shrunk to the room if still wider).
 	const QRectF room = buttonTextRect(face, dropdown);
-	const QFont font = boldFont(family, pixelSize);
+	const QFont font = interfaceFont(family, pixelSize, bold);
 	QString shown = text;
 	if (dropdown && textBounds(text, font).width() * kDropdownMinimumTextScale > room.width())
 		shown = QFontMetrics(font).elidedText(text, Qt::ElideRight,
@@ -537,11 +545,11 @@ QVariantMap ControlShapes::buttonText(const QString &text, const QString &family
 }
 
 QVariantMap ControlShapes::centeredText(const QString &text, const QString &family, int pixelSize, qreal centerX,
-	qreal centerY) const
+	qreal centerY, bool bold) const
 {
 	QFont font(family);
 	font.setPixelSize(pixelSize);
-	font.setBold(true);
+	font.setBold(bold);
 	QPainterPath ink;
 	ink.setFillRule(Qt::WindingFill);
 	ink.addText(0, 0, font, text);
@@ -593,7 +601,7 @@ QVariantMap ControlShapes::searchBar() const
 }
 
 QVariantMap ControlShapes::searchBarParts(qreal windowX, qreal outerWidth, qreal height, qreal viewWidth, bool pressed,
-	const QString &fieldFamily, int fieldPixelSize) const
+	const QString &fieldFamily, int fieldPixelSize, bool fieldBold) const
 {
 	// FolderSearchBar.paintEvent: the face painted as a button's (paint_control in button_paint_rect, centerFlatFace)
 	// as wide as the bar has unrolled; the icon in the face's left square, the clear icon in its right one, each
@@ -614,7 +622,7 @@ QVariantMap ControlShapes::searchBarParts(qreal windowX, qreal outerWidth, qreal
 	result.insert(QStringLiteral("clearCell"), clearCell);
 	// place_field: the field between the two squares, lifted so the letters' middle (between the capitals' and the
 	// small letters' tops and the baseline) sits on the face's middle, on whole pixels.
-	QFont font = boldFont(fieldFamily, fieldPixelSize);
+	QFont font = interfaceFont(fieldFamily, fieldPixelSize, fieldBold);
 	const QFontMetricsF metrics(font);
 	const QRectF inner = face.adjusted(face.height(), 0, -face.height(), 0);
 	const double lift = (metrics.ascent() - metrics.descent()) / 2 - (metrics.capHeight() + metrics.xHeight()) / 4;
@@ -691,15 +699,17 @@ QVariantMap ControlShapes::folderBrowser(qreal windowX, qreal width, qreal heigh
 		{QStringLiteral("scrollBarEndGap"), kScrollBarEndGap}, {QStringLiteral("knobFaceInset"), knobFaceInset}};
 }
 
-int ControlShapes::elidedTextAdvance(const QString &text, const QString &family, int pixelSize, int width) const
+int ControlShapes::elidedTextAdvance(const QString &text, const QString &family, int pixelSize, int width,
+	bool bold) const
 {
-	const QFontMetrics metrics(boldFont(family, pixelSize));
+	const QFontMetrics metrics(interfaceFont(family, pixelSize, bold));
 	return metrics.horizontalAdvance(metrics.elidedText(text, Qt::ElideRight, width));
 }
 
-QString ControlShapes::middleElidedText(const QString &text, const QString &family, int pixelSize, int width) const
+QString ControlShapes::middleElidedText(const QString &text, const QString &family, int pixelSize, int width,
+	bool bold) const
 {
-	return QFontMetrics(boldFont(family, pixelSize)).elidedText(text, Qt::ElideMiddle, width);
+	return QFontMetrics(interfaceFont(family, pixelSize, bold)).elidedText(text, Qt::ElideMiddle, width);
 }
 
 QColor ControlShapes::shadowColor(const QColor &background) const

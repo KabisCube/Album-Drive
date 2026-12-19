@@ -15,7 +15,7 @@ Item {
 	readonly property string countText: albums.scanning ? "Scanning folders…"
 		: albums.folder === "" ? "No folder selected"
 		: albums.count > 0 ? albums.count + " albums" : "No music found."
-	readonly property int countWidth: controls.textAdvance(header.countText, Theme.fontFamily, Theme.mainFontSize)
+	readonly property int countWidth: controls.textAdvance(header.countText, Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold)
 	readonly property bool countShown: header.width >= header.countWidth
 	// The count's ink (its tight bounding box) is centred between the header's top and its bottom, so it sits in the
 	// middle of the bar the holder spans with it (the user's choice), whatever the font's line spacing.
@@ -37,6 +37,6 @@ Item {
 		color: Theme.text
 		font.family: Theme.fontFamily
 		font.pixelSize: Theme.mainFontSize
-		font.bold: true
+		font.bold: Theme.interfaceBold
 	}
 }

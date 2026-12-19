@@ -55,11 +55,31 @@ Item {
 		: driveRoute === "fontchoice" ? drive.fontChoiceSteps
 		: driveRoute === "settingsescape" ? drive.settingsEscapeSteps
 		: driveRoute === "colorpicker" ? drive.colorPickerSteps
+		: driveRoute === "restart" ? drive.restartSteps
+		: driveRoute === "stats" ? drive.statsSteps
+		: driveRoute === "recap" ? drive.recapSteps
 		: driveRoute === "restorerows" ? drive.restoreRowSteps
 		: driveRoute === "albummenu" ? drive.albumMenuSteps
 		: driveRoute === "sortjump" ? drive.sortJumpSteps
 		: driveRoute === "wheellog" ? drive.wheelLogSteps
 		: driveRoute === "edgefades" ? drive.edgeFadeSteps
+		: driveRoute === "hover" ? drive.hoverSteps
+		: driveRoute === "continuous" ? drive.continuousSteps
+		: driveRoute === "sounds" ? drive.soundSteps
+		: driveRoute === "settingsplace" ? drive.settingsPlaceSteps
+		: driveRoute === "gridkeys" ? drive.gridKeySteps
+		: driveRoute === "space" ? drive.spaceSteps
+		: driveRoute === "arrows" ? drive.arrowSteps
+		: driveRoute === "arrowshots" ? drive.arrowShotSteps
+		: driveRoute === "arrowsidle" ? drive.arrowIdleSteps
+		: driveRoute === "pagearrows" ? drive.pageArrowSteps
+		: driveRoute === "settingsquick" ? drive.settingsQuickSteps
+		: driveRoute === "outputs" ? drive.outputSteps
+		: driveRoute === "sleeves" ? drive.sleeveSteps
+		: driveRoute === "pickerfades" ? drive.pickerFadeSteps
+		: driveRoute === "session" ? drive.sessionSteps
+		: driveRoute === "mpris" ? drive.mprisSteps
+		: driveRoute === "tooltips" ? drive.toolTipSteps
 		: drive.caseSteps
 	// The window sizes dump_main_window.py ends up with (it asks for 1280 x 500, which the minimum height makes
 	// 1280 x 600; setting the size from here skips that minimum), with the album it opens (Copper Gardens): the open
@@ -654,6 +674,828 @@ Item {
 		[drive.settleMs, () => drive.logEdgeFades("end")],
 		[drive.stepMs, () => Qt.quit()]]
 
+	// The album grid's hover (route "hover", like reference-app/dump_hover.py, the random turn fixed at its
+	// largest): the first two albums at rest, the first hovered, the second, then the largest settings (45°, 20 %,
+	// 40 px) and each again ("hover {...}": each case's rect in the view, its angle and lift). Then a real pointer:
+	// moved onto the first album, the albums scrolled under it (it settles), and moved off the albums.
+	readonly property int hoverSettleMs: 600
+	function logHover(name) {
+		const grid = drive.window.albumGridItem
+		const corner = grid.mapToItem(null, 0, 0)
+		const cases = [0, 1].map(index => {
+			const cell = grid.cellOf(albums.album(index).key)
+			const rect = cell.caseRect
+			const round = (value) => Math.round(value * 1000) / 1000
+			return {index: index, rect: [round(rect.x), round(rect.y - grid.scrollValue), round(rect.width), round(rect.height)],
+				angle: round(cell.tilt), lift: round(cell.lift), z: cell.z}
+		})
+		console.log("hover " + JSON.stringify({name: name, grid: [corner.x, corner.y, grid.viewWidth, grid.height],
+			value: grid.scrollValue, maximum: grid.scrollMaximum, hoverKey: grid.hoverKey.split("/").pop(), cases: cases}))
+		drive.shot("hover-" + name)
+	}
+	readonly property var hoverSteps: {
+		const grid = () => drive.window.albumGridItem
+		const hover = (index) => grid().setHover(index < 0 ? "" : albums.album(index).key)
+		const casePoint = (index) => {
+			const cell = grid().cellOf(albums.album(index).key)
+			return cell.mapToItem(null, cell.caseX + cell.caseWidth / 2, cell.caseY + cell.caseHeight / 2)
+		}
+		return [[drive.settleMs, () => { grid().randomTurn = () => 1; drive.logHover("rest") }],
+			[0, () => hover(0)], [drive.hoverSettleMs, () => drive.logHover("0")],
+			[0, () => hover(1)], [drive.hoverSettleMs, () => drive.logHover("1")],
+			[0, () => hover(-1)], [drive.hoverSettleMs, () => drive.logHover("settled")],
+			[0, () => { appSettings.setValue("hover_rotation", 45); appSettings.setValue("hover_growth", 20)
+				appSettings.setValue("hover_lift", 40) }],
+			[drive.stepMs, () => hover(0)], [drive.hoverSettleMs, () => drive.logHover("big-0")],
+			[0, () => hover(1)], [drive.hoverSettleMs, () => drive.logHover("big-1")],
+			[0, () => { hover(-1); appSettings.setValue("hover_rotation", 2.0); appSettings.setValue("hover_growth", 1.9)
+				appSettings.setValue("hover_lift", 2) }],
+			[drive.hoverSettleMs, () => KeyPresses.move(drive.window, casePoint(0))],
+			[drive.hoverSettleMs, () => drive.logHover("pointer-0")],
+			[0, () => grid().scrollTo(grid().cellHeight)],
+			[drive.hoverSettleMs, () => drive.logHover("scrolled-under-pointer")],
+			[0, () => KeyPresses.move(drive.window, Qt.point(drive.window.width / 2, drive.window.height - 1))],
+			[drive.hoverSettleMs, () => drive.logHover("pointer-off")],
+			[drive.stepMs, () => Qt.quit()]]
+	}
+
+	// Continuous playback (route "continuous"): off, the first album's last track has Next disabled and playing it
+	// out ends playback; on, Next is enabled there and playing it out plays the second album ("continuous {...}").
+	function logContinuous(name) {
+		console.log("continuous " + JSON.stringify({name: name, setting: Theme.continuousPlayback,
+			album: playback.album.title ?? null, track: playback.trackIndex, playing: playback.playing,
+			next: drive.window.transportItem.nextEnabled}))
+	}
+	readonly property var continuousSteps: [
+		[drive.settleMs, () => appSettings.setValue("continuous_playback", false)],
+		[0, () => playback.playAlbum(albums.album(0), 0)],
+		[drive.stepMs, () => drive.playLastTrack()],
+		[drive.stepMs, () => drive.logContinuous("off, last track")],
+		[0, () => drive.seekNearEnd()],
+		[drive.settleMs, () => drive.logContinuous("off, played out")],
+		[0, () => appSettings.setValue("continuous_playback", true)],
+		[0, () => playback.playAlbum(albums.album(0), 0)],
+		[drive.stepMs, () => drive.playLastTrack()],
+		[drive.stepMs, () => drive.logContinuous("on, last track")],
+		[0, () => appSettings.setValue("continuous_playback", false)],
+		[0, () => drive.logContinuous("switched off on the last track")],
+		[0, () => appSettings.setValue("continuous_playback", true)],
+		[0, () => drive.seekNearEnd()],
+		[drive.settleMs, () => drive.logContinuous("on, played out")],
+		[drive.stepMs, () => Qt.quit()]]
+
+	// The interface's sounds (route "sounds"; silent in the checks, each logged as "sound {...}" with the step it
+	// came in): a press on the play button and Space on it; an album opened, another over it, closed; Thickness at
+	// 0 (no click) and 300 (the deepest click); the button volume at 50 %; the music muted (nothing); a press on a
+	// check box (the album menu's sort option); an album played out with Continuous off (the closing sound).
+	property string soundStep: ""
+	readonly property var soundLog: Connections {
+		target: interfaceSounds
+		function onPlayed(sound, gain, ready) {
+			console.log("sound " + JSON.stringify({step: drive.soundStep, sound: sound,
+				gain: Math.round(gain * 100000) / 100000, ready: ready}))
+		}
+	}
+	function soundAt(step, action) {
+		return [drive.stepMs, () => { drive.soundStep = step; console.log("sound step " + step); action() }]
+	}
+	readonly property var soundSteps: {
+		const press = (item) => KeyPresses.click(drive.window, item.mapToItem(null, item.width / 2, item.height / 2))
+		const playButton = () => drive.findNamed(drive.window.transportItem, "playButton")
+		return [[drive.settleMs, () => { playback.volume = 1; playback.playAlbum(albums.album(0), 0) }],
+			drive.soundAt("press play", () => press(playButton())),
+			drive.soundAt("space on play", () => { playButton().forceActiveFocus(Qt.TabFocusReason)
+				drive.pressKey(Qt.Key_Space) }),
+			drive.soundAt("open", () => drive.window.openAlbum(albums.album(1))),
+			drive.soundAt("open another", () => drive.window.openAlbum(albums.album(2))),
+			drive.soundAt("close", () => drive.window.closeAlbum()),
+			[0, () => appSettings.setValue("ui_thickness", 0)],
+			drive.soundAt("thickness 0", () => press(playButton())),
+			[0, () => appSettings.setValue("ui_thickness", 300)],
+			drive.soundAt("thickness 300", () => press(playButton())),
+			[0, () => { appSettings.setValue("ui_thickness", 100); appSettings.setValue("button_sound_volume", 50) }],
+			drive.soundAt("button volume 50", () => press(playButton())),
+			drive.soundAt("music muted", () => { playback.volume = 0; press(playButton()); drive.window.openAlbum(albums.album(1)) }),
+			drive.soundAt("music back", () => { playback.volume = 1; appSettings.setValue("button_sound_volume", 100)
+				drive.window.closeAlbum(); drive.window.showAlbumMenu(Qt.point(drive.window.albumGridItem.x
+					+ drive.menuPointInset, drive.window.albumGridItem.y + drive.menuPointInset), -1)
+				drive.window.contextMenuItem.openSortMenu(false) }),
+			drive.soundAt("press sort box", () => press(drive.findNamed(drive.window.contextMenuItem, "sortBox-oldest"))),
+			[drive.stepMs, () => { appSettings.setValue("continuous_playback", false); drive.window.contextMenuItem.close()
+				playback.playAlbum(albums.album(0), 0) }],
+			[drive.stepMs, () => drive.playLastTrack()],
+			drive.soundAt("played out", () => drive.seekNearEnd()),
+			[drive.settleMs, () => { drive.soundStep = "end"; Qt.quit() }]]
+	}
+
+	// The settings open where they were left (route "settingsplace", user's request): a first run shows what it
+	// opens at (the saved place from an earlier run, if any), then opens the Style tab, scrolls it down, scrolls the
+	// tab list, OK; open again (the same tab and scrolls); Cancel keeps it too; then compact (narrow), the list
+	// shown alone when it closed opens alone, a page shown when it closed opens on it ("settings place {...}").
+	readonly property int placeScroll: 400
+	readonly property int placeTabScroll: 30
+	function logSettingsPlace(name) {
+		const settings = drive.window.settingsWindow
+		const page = settings === null ? null : drive.findNamed(settings, "page")
+		console.log("settings place " + JSON.stringify({name: name, open: settings !== null && settings.visible,
+			tab: settings?.tabs[settings.currentTab]?.title ?? null, pageScroll: page?.scroll ?? null,
+			pageMaximum: page?.maximum ?? null, tabScroll: settings?.tabScroll ?? null,
+			tabScrollMaximum: settings?.tabScrollMaximum ?? null, compact: settings?.compact ?? null,
+			pageShown: settings?.pageShown ?? null, saved: String(appSettings.value("settings_place", ""))}))
+	}
+	readonly property var settingsPlaceSteps: {
+		const settings = () => drive.window.settingsWindow
+		const page = () => drive.findNamed(settings(), "page")
+		const styleIndex = () => settings().tabs.findIndex(tab => tab.title === "Style")
+		return [[drive.settleMs, () => drive.window.editSettings()],
+			[drive.settleMs, () => drive.logSettingsPlace("opened")],
+			[0, () => settings().openTab(styleIndex())],
+			[drive.settleMs, () => { page().scrollTo(drive.placeScroll); settings().scrollTabsTo(drive.placeTabScroll) }],
+			[drive.stepMs, () => drive.logSettingsPlace("style scrolled")],
+			[0, () => settings().accept()],
+			[drive.stepMs, () => drive.logSettingsPlace("after OK")],
+			[0, () => drive.window.editSettings()],
+			[drive.settleMs, () => { drive.logSettingsPlace("reopened"); drive.shot("settings-reopened") }],
+			[0, () => settings().reject()],
+			[drive.stepMs, () => drive.window.editSettings()],
+			[drive.settleMs, () => drive.logSettingsPlace("reopened after cancel")],
+			[0, () => settings().reject()],
+			[0, () => drive.resize(drive.narrowSettingsSize[0], drive.narrowSettingsSize[1])],
+			[drive.settleMs, () => drive.window.editSettings()],
+			[drive.settleMs, () => drive.logSettingsPlace("compact opened")],
+			[0, () => { settings().showList(); drive.resize(drive.narrowSettingsSize[0], drive.window.minimumHeight) }],
+			[drive.settleMs, () => { settings().scrollTabsTo(drive.placeTabScroll); drive.logSettingsPlace("compact list scrolled") }],
+			[drive.stepMs, () => settings().accept()],
+			[drive.stepMs, () => drive.window.editSettings()],
+			[drive.settleMs, () => drive.logSettingsPlace("compact reopened after list")],
+			[0, () => settings().reject()],
+			[0, () => drive.resize(drive.defaultSize[0], drive.defaultSize[1])],
+			[drive.settleMs, () => drive.logSettingsPlace("closed")],
+			[drive.stepMs, () => Qt.quit()]]
+	}
+
+	// The album grid's and the track list's keys (route "gridkeys", the user's addition; run alone, as keys need the
+	// window active): the root folder's albums, the grid given the focus as Tab gives it, then arrows, Page Down, End,
+	// Home, the pointer taking the hover back and a key taking it again, Return opening the focused album; in its track
+	// list Down, End, Home and Return ("grid keys {...}" and pictures).
+	readonly property int keyStepMs: 600
+	function logGridKeys(name) {
+		const grid = drive.window.albumGridItem
+		const open = drive.window.albumViewItem.album
+		const booklet = drive.window.albumViewItem.booklet
+		const table = booklet !== null ? drive.findNamed(booklet, "trackTable") : null
+		const focused = drive.window.activeFocusItem
+		console.log("grid keys " + JSON.stringify({name: name, count: albums.count, columns: grid.columns,
+			focusKey: grid.focusKey, focusIndex: albums.rowOf(grid.focusKey), hoverKey: grid.hoverKey,
+			keyHover: grid.keyHover, shows: grid.showsKeyFocus, scroll: grid.scrollValue, maximum: grid.scrollMaximum,
+			pitch: grid.cellHeight, gridFocused: grid.view.activeFocus, open: open !== null ? open.key : null,
+			tableFocused: table !== null ? table.activeFocus : null, selected: table?.selectedRow ?? null,
+			current: table?.currentRow ?? null, focusTrack: table?.focusTrack ?? null, topRow: table?.topRow ?? null,
+			tracks: table?.rowCount ?? null, playingKey: playback.album.key ?? null, playingTrack: playback.trackIndex,
+			focus: drive.describeFocus(focused)}))
+	}
+	readonly property var gridKeySteps: {
+		const grid = () => drive.window.albumGridItem
+		const press = (key, name) => [drive.keyStepMs, () => { drive.pressKey(key); drive.logGridKeys(name) }]
+		const settled = (name) => [drive.keyStepMs, () => { drive.logGridKeys(name); drive.shot("gridkeys-" + name) }]
+		const table = () => drive.findNamed(drive.window.albumViewItem.booklet, "trackTable")
+		return [[drive.settleMs, () => drive.window.openFolder(folders.rootPath)],
+			[drive.settleMs, () => drive.logGridKeys("start")],
+			[0, () => { KeyboardFocus.byKeys = true; grid().view.forceActiveFocus(Qt.TabFocusReason) }],
+			settled("tabbed"),
+			press(Qt.Key_Right, "right"), press(Qt.Key_Right, "right-2"), press(Qt.Key_Down, "down"),
+			settled("down-settled"),
+			press(Qt.Key_Left, "left"), press(Qt.Key_Up, "up"),
+			press(Qt.Key_PageDown, "page-down"), settled("page-down-settled"),
+			press(Qt.Key_End, "end"), settled("end-settled"),
+			press(Qt.Key_Up, "end-up"),
+			press(Qt.Key_Home, "home"), settled("home-settled"),
+			[0, () => KeyPresses.move(drive.window, grid().mapToItem(null, grid().width / 2, grid().height / 2))],
+			[drive.keyStepMs, () => drive.logGridKeys("pointer")],
+			press(Qt.Key_Right, "key-after-pointer"), press(Qt.Key_Left, "back-to-first"),
+			press(Qt.Key_Return, "return"),
+			[drive.settleMs, () => drive.logGridKeys("opened")],
+			[0, () => { KeyboardFocus.byKeys = true; table().forceActiveFocus(Qt.TabFocusReason) }],
+			settled("table-tabbed"),
+			press(Qt.Key_Down, "table-down"), press(Qt.Key_Down, "table-down-2"), settled("table-down-settled"),
+			press(Qt.Key_PageDown, "table-page-down"), settled("table-page-down-settled"),
+			press(Qt.Key_End, "table-end"), settled("table-end-settled"), press(Qt.Key_Up, "table-end-up"),
+			press(Qt.Key_Home, "table-home"), press(Qt.Key_Down, "table-down-3"),
+			press(Qt.Key_Return, "table-return"),
+			[drive.settleMs, () => drive.logGridKeys("playing")],
+			[drive.stepMs, () => Qt.quit()]]
+	}
+
+	// Space (route "space", Python's play_action; run alone, as keys need the window active): an album playing, then
+	// Space with the focus on the album grid, the play button, the file browser, a settings check box (no toggle: the
+	// box's) and the album menu's search field (it types) ("space {...}": the play toggles counted).
+	property int playToggles: 0
+	Connections {
+		target: driveRoute === "space" ? playback : null
+		function onPlayingChanged() { ++drive.playToggles }
+	}
+	function findTyped(item, typeName) {
+		if (String(item).startsWith(typeName + "(") || String(item).startsWith(typeName + "_QML"))
+			return item
+		for (const child of item.children) {
+			const found = drive.findTyped(child, typeName)
+			if (found !== null)
+				return found
+		}
+		return null
+	}
+	property int togglesBefore: 0
+	property var spaceTarget: null
+	function spaceOn(name, itemOf) {
+		return [[0, () => {
+			drive.spaceTarget = itemOf()
+			KeyboardFocus.byKeys = true
+			drive.spaceTarget?.forceActiveFocus(Qt.TabFocusReason)
+		}], [drive.keyStepMs, () => {
+			drive.togglesBefore = drive.playToggles
+			const box = drive.spaceTarget
+			const checked = box?.checked
+			drive.pressKey(Qt.Key_Space)
+			drive.logSpace(name, checked)
+		}]]
+	}
+	function logSpace(name, checkedBefore) {
+		const target = drive.spaceTarget
+		const field = drive.findTyped(drive.window.contextMenuItem, "QQuickTextInput")
+		Qt.callLater(() => console.log("space " + JSON.stringify({name: name, target: drive.describeFocus(target),
+			focus: drive.describeFocus(drive.window.activeFocusItem), toggles: drive.playToggles - drive.togglesBefore,
+			playing: playback.playing, trap: String(KeyboardFocus.trap), textFocused: drive.window.textFocused,
+			active: drive.window.active, boxToggled: checkedBefore === undefined ? null : target.checked !== checkedBefore,
+			menuText: field !== null ? field.text : null})))
+	}
+	readonly property var spaceSteps: {
+		const transportButton = () => drive.findNamed(drive.window.transportItem, "playButton")
+		const settingsBox = () => drive.findTyped(drive.window.settingsWindow, "ChunkyCheckBox")
+		const menuField = () => drive.findTyped(drive.window.contextMenuItem, "QQuickTextInput")
+		return [[drive.settleMs, () => playback.playAlbum(albums.album(0), 0)],
+			[drive.stepMs, () => console.log("space " + JSON.stringify({name: "start", playing: playback.playing}))]]
+			.concat(drive.spaceOn("grid", () => drive.window.albumGridItem.view))
+			.concat(drive.spaceOn("play button", transportButton))
+			.concat(drive.spaceOn("file browser", () => drive.window.folderTreeItem.view))
+			.concat(drive.spaceOn("play button again", transportButton))
+			.concat([[drive.keyStepMs, () => drive.window.editSettings()]])
+			.concat(drive.spaceOn("settings check box", settingsBox))
+			.concat([[drive.keyStepMs, () => drive.window.settingsWindow.reject()],
+				[drive.keyStepMs, () => drive.window.showAlbumMenu(Qt.point(drive.window.albumGridItem.x
+					+ drive.menuPointInset, drive.window.albumGridItem.y + drive.menuPointInset), -1)]])
+			.concat(drive.spaceOn("menu search field", menuField))
+			.concat([[drive.keyStepMs, () => drive.pressKey(Qt.Key_Escape)],
+				[drive.keyStepMs, () => drive.spaceOn("after menu", () => drive.window.albumGridItem.view)[0][1]()],
+				[drive.keyStepMs, () => { drive.togglesBefore = drive.playToggles; drive.pressKey(Qt.Key_Space)
+					drive.logSpace("after menu", undefined) }],
+				[drive.stepMs, () => Qt.quit()]])
+	}
+
+	// The arrows between controls (route "arrows", the user's design with their picture; run offscreen): Paper
+	// Lanterns open with an album playing and paused, the file browser given the focus as Tab gives it, then the
+	// arrows round the window, an edit of the timeline and of the volume ("arrows {...}": where the focus is).
+	function logArrows(name) {
+		const transport = drive.window.transportItem
+		const timeline = drive.findNamed(transport, "timeline")
+		const volume = drive.findNamed(transport, "volumeSlider")
+		console.log("arrows " + JSON.stringify({name: name, focus: drive.describeFocus(drive.window.activeFocusItem),
+			byKeys: KeyboardFocus.byKeys, folder: albums.folder.split("/").pop(),
+			gridFocus: albums.rowOf(drive.window.albumGridItem.focusKey), timelineEditing: timeline.editing,
+			timelineShown: timeline.shownValue, position: playback.positionMs, volumeEditing: volume.editing,
+			volumeShown: volume.shownValue, volume: Math.round(Math.sqrt(playback.volume) * 100),
+			playing: playback.playing, open: drive.window.albumViewItem.album !== null}))
+	}
+	readonly property var arrowSteps: {
+		const press = (key, name) => [drive.keyStepMs, () => { drive.pressKey(key); drive.logArrows(name) }]
+		const lanterns = () => folders.rootPath + "/Paper Lanterns"
+		const halfVolume = 0.25
+		return [[drive.settleMs, () => drive.window.openFolder(lanterns())],
+			[drive.stepMs, () => { playback.volume = halfVolume; playback.playAlbum(albums.album(0), 0) }],
+			[drive.stepMs, () => playback.togglePlay()],
+			[drive.stepMs, () => { KeyboardFocus.byKeys = true; drive.window.folderTreeItem.view.forceActiveFocus(Qt.TabFocusReason)
+				drive.logArrows("tree") }],
+			press(Qt.Key_Right, "tree right"), press(Qt.Key_Right, "grid right"), press(Qt.Key_Right, "grid right edge"),
+			press(Qt.Key_Down, "grid down"), press(Qt.Key_Down, "grid down edge"),
+			press(Qt.Key_Up, "timeline up"), press(Qt.Key_Left, "grid left"), press(Qt.Key_Left, "grid left edge"),
+			[drive.keyStepMs, () => drive.shot("arrows-tree")],
+			press(Qt.Key_Home, "tree home"), press(Qt.Key_Up, "tree up edge"), press(Qt.Key_Down, "settings down"),
+			press(Qt.Key_End, "tree end"), press(Qt.Key_Down, "tree down edge"),
+			press(Qt.Key_Right, "play right"), press(Qt.Key_Right, "previous right"), press(Qt.Key_Right, "timeline right"),
+			press(Qt.Key_Right, "next right"), press(Qt.Key_Right, "volume right edge"), press(Qt.Key_Left, "volume left"),
+			press(Qt.Key_Left, "next left"), [drive.keyStepMs, () => drive.shot("arrows-timeline")],
+			press(Qt.Key_Space, "timeline space"), press(Qt.Key_Right, "timeline edit right"),
+			press(Qt.Key_Right, "timeline edit right 2"), [drive.keyStepMs, () => drive.shot("arrows-timeline-editing")],
+			press(Qt.Key_Return, "timeline return"), [drive.stepMs, () => drive.logArrows("timeline applied")],
+			press(Qt.Key_Right, "timeline right again"), press(Qt.Key_Right, "next right again"),
+			press(Qt.Key_Enter, "volume enter"), press(Qt.Key_Down, "volume edit down"), press(Qt.Key_Down, "volume edit down 2"),
+			press(Qt.Key_Escape, "volume escape"), [drive.stepMs, () => drive.logArrows("volume applied")],
+			press(Qt.Key_Space, "volume space"), press(Qt.Key_Space, "volume space again"),
+			press(Qt.Key_Left, "volume left again"), press(Qt.Key_Left, "next left again"), press(Qt.Key_Left, "timeline left"),
+			press(Qt.Key_Left, "previous left"), press(Qt.Key_Left, "play left edge"), press(Qt.Key_Up, "play up"),
+			press(Qt.Key_Space, "tree space"),
+			[drive.stepMs, () => Qt.quit()]]
+	}
+
+	// The arrows in the settings and the right-click menu (route "pagearrows", offscreen; the user's design): the
+	// settings from their first tab, the tabs, into the page and down its rows, a dropdown, a slider's edit and a
+	// check box; then the album menu's rows round both ways and its album size's edit ("page arrows {...}").
+	function logPageArrows(name) {
+		const focused = drive.window.activeFocusItem
+		const settings = drive.window.settingsWindow
+		const page = settings !== null && settings.visible ? drive.findNamed(settings, "page") : null
+		const menu = drive.window.contextMenuItem
+		console.log("page arrows " + JSON.stringify({name: name, focus: drive.describeFocus(focused),
+			value: focused?.value ?? null, currentIndex: focused?.currentIndex ?? null, checked: focused?.checked ?? null,
+			rect: focused !== null ? drive.windowRect(focused) : null, editing: focused?.editing ?? null, popup: settings !== null && settings.visible ? drive.findTyped(settings.contentItem, "DropdownPopup")?.open ?? null : null,
+			tab: settings !== null && settings.visible ? settings.tabs[settings.currentTab]?.title : null,
+			pageScroll: page?.scroll ?? null, menuOpen: menu.visible, activeIndex: menu.activeIndex,
+			albumScale: appSettings.albumScale}))
+	}
+	readonly property var pageArrowSteps: {
+		const press = (key, name) => [drive.keyStepMs, () => { drive.pressKey(key); drive.logPageArrows(name) }]
+		const settings = () => drive.window.settingsWindow
+		const steps = [[drive.settleMs, () => drive.window.editSettings()],
+			[drive.stepMs, () => { KeyboardFocus.byKeys = true; drive.findNamed(settings(), "tab-General").forceActiveFocus(Qt.TabFocusReason)
+				drive.logPageArrows("first tab") }],
+			press(Qt.Key_Down, "tab down"), press(Qt.Key_Down, "tab down 2"), press(Qt.Key_Up, "tab up"),
+			press(Qt.Key_Return, "tab return"), press(Qt.Key_Right, "into page")]
+		const pageRows = 14
+		for (let row = 0; row < pageRows; ++row)
+			steps.push(press(Qt.Key_Down, "page down " + row))
+		steps.push(press(Qt.Key_Up, "page up"), press(Qt.Key_Left, "page left"), press(Qt.Key_Right, "page right"))
+		// A slider, a dropdown and a check box of the Style page, found by type, each given the focus as an arrow
+		// gives it.
+		const focusTyped = (typeName) => [drive.keyStepMs, () => {
+			KeyboardFocus.byKeys = true
+			drive.findTyped(drive.findNamed(settings(), "page"), typeName)?.forceActiveFocus(Qt.OtherFocusReason)
+			drive.logPageArrows("on " + typeName)
+		}]
+		steps.push(focusTyped("VolumeSlider"), press(Qt.Key_Space, "slider space"),
+			press(Qt.Key_Right, "slider edit right"), press(Qt.Key_Right, "slider edit right 2"),
+			press(Qt.Key_Escape, "slider escape"), press(Qt.Key_Right, "slider right"),
+			press(Qt.Key_Escape, "slider escape again"))
+		steps.push([drive.keyStepMs, () => drive.window.editSettings()],
+			focusTyped("SortDropdown"), press(Qt.Key_Down, "dropdown down"), press(Qt.Key_Up, "dropdown up"),
+			press(Qt.Key_Return, "dropdown return"), press(Qt.Key_Down, "list down"), press(Qt.Key_Escape, "dropdown escape"),
+			focusTyped("ChunkyCheckBox"), press(Qt.Key_Down, "box down"), press(Qt.Key_Up, "box up"),
+			press(Qt.Key_Left, "box left"), [0, () => settings().reject()])
+		steps.push([drive.keyStepMs, () => drive.window.showAlbumMenu(Qt.point(drive.window.albumGridItem.x
+				+ drive.menuPointInset, drive.window.albumGridItem.y + drive.menuPointInset), -1)],
+			[drive.keyStepMs, () => drive.logPageArrows("menu")])
+		const menuRows = 7
+		for (let row = 0; row < menuRows; ++row)
+			steps.push(press(Qt.Key_Down, "menu down " + row))
+		for (let row = 0; row < menuRows; ++row)
+			steps.push(press(Qt.Key_Up, "menu up " + row))
+		steps.push(press(Qt.Key_Down, "to zoom"), press(Qt.Key_Space, "zoom space"), press(Qt.Key_Right, "zoom edit right"),
+			press(Qt.Key_Escape, "zoom escape"), press(Qt.Key_Right, "zoom right"), press(Qt.Key_Down, "zoom down"),
+			press(Qt.Key_Escape, "menu escape"))
+		// The menu of the first album: its items' rows follow the sort row, round to the search field.
+		steps.push([drive.keyStepMs, () => drive.window.showAlbumMenu(Qt.point(drive.window.albumGridItem.x
+				+ drive.menuPointInset, drive.window.albumGridItem.y + drive.menuPointInset), 0)],
+			[drive.keyStepMs, () => drive.logPageArrows("album menu")])
+		const albumMenuRows = 12
+		for (let row = 0; row < albumMenuRows; ++row)
+			steps.push(press(Qt.Key_Down, "album menu down " + row))
+		steps.push(press(Qt.Key_Up, "album menu up"), press(Qt.Key_Escape, "album menu escape"),
+			[drive.stepMs, () => Qt.quit()])
+		return steps
+	}
+
+	// The settings closed soon after they open (route "settingsquick"), while the other tabs' pages may still be
+	// being made in the background: each delay in ms from opening to closing, logged as "settings quick <delay>".
+	readonly property var settingsQuickDelays: [0, 16, 33, 50, 100, 150, 200, 300, 400, 600]
+	readonly property var settingsQuickSteps: {
+		const steps = [[drive.settleMs, () => {}]]
+		for (const delay of drive.settingsQuickDelays) {
+			steps.push([drive.stepMs, () => drive.window.editSettings()])
+			steps.push([delay, () => { console.log("settings quick " + delay); drive.window.settingsWindow.reject() }])
+		}
+		steps.push([drive.stepMs, () => Qt.quit()])
+		return steps
+	}
+
+	// The music's output (route "outputs"): with a track playing, the audio_output_device setting set to each of the
+	// system's outputs, to one that is not there and back to the default; each logged ("outputs {...}") with the
+	// output the music is on, the track, its place and whether it plays.
+	function logOutput(name) {
+		console.log("outputs " + JSON.stringify({name: name, setting: String(appSettings.value("audio_output_device",
+			"")), output: playback.currentOutput(), track: playback.trackIndex, positionMs: playback.positionMs,
+			playing: playback.playing}))
+	}
+	readonly property string missingOutput: "6e6f2d737563682d646576696365"
+	readonly property var outputSteps: {
+		const steps = [[drive.settleMs, () => { console.log("outputs listed " + JSON.stringify(appSettings.audioOutputs()))
+				playback.playAlbum(albums.album(0), 0) }],
+			[drive.stepMs, () => drive.logOutput("default")]]
+		const choose = (name, id) => [drive.stepMs, () => { appSettings.setValue("audio_output_device", id)
+			drive.logOutput(name) }]
+		for (const output of appSettings.audioOutputs())
+			steps.push(choose(output.label, output.id))
+		steps.push(choose("missing", drive.missingOutput), choose("back to default", ""),
+			[drive.stepMs, () => { appSettings.remove("audio_output_device"); Qt.quit() }])
+		return steps
+	}
+
+	// The handwritten sleeves of albums without art (route "sleeves", on screen, a library with some): the grid, the
+	// grid after the marker colour changes, an album without art open, and the colour changed while it is open;
+	// each album's artwork address is logged ("sleeves {...}").
+	readonly property string sleeveTestInk: "#c03020"
+	function logSleeves(name) {
+		const urls = []
+		for (let row = 0; row < albums.count; ++row)
+			urls.push([albums.album(row).title, albums.album(row).artworkUrl])
+		console.log("sleeves " + JSON.stringify({name: name, ink: sleeves.ink, maximumSize: sleeves.maximumSize,
+			albums: urls}))
+		drive.shot("sleeves-" + name)
+	}
+	readonly property var sleeveSteps: {
+		const artless = () => {
+			for (let row = 0; row < albums.count; ++row)
+				if (albums.album(row).artworkUrl.startsWith("image://sleeve/"))
+					return albums.album(row)
+			return null
+		}
+		return [[drive.settleMs, () => drive.logSleeves("grid")],
+			[drive.settleMs, () => appSettings.setValue("marker_text_color", drive.sleeveTestInk)],
+			[drive.settleMs, () => drive.logSleeves("grid-red")],
+			[drive.settleMs, () => drive.window.openAlbum(artless())],
+			[drive.settleMs, () => drive.logSleeves("open-red")],
+			[drive.settleMs, () => appSettings.remove("marker_text_color")],
+			[drive.settleMs, () => drive.logSleeves("open-default")],
+			[drive.stepMs, () => Qt.quit()]]
+	}
+
+	// The tooltips (route "tooltips"): the pointer moved onto controls with one (KeyPresses.move, as a real pointer),
+	// what shows logged after it rests ("tooltip {...}": the text, the pointer and the label's rect) and pictured
+	// (tooltip-<name>): the volume before and after the wake-up, followed as it moves, gone off it and on a key; in
+	// the settings a dropdown's, a swatch's and a long one.
+	// The tooltip area showing this text; skipped: how many earlier ones to pass over (a check box's label repeats it).
+	function tipArea(text, skipped) {
+		let passed = 0
+		const search = (item) => {
+			if (item.target !== undefined && item.text === text && item.shown && item.target.width > 0 && passed++ === (skipped ?? 0))
+				return item
+			for (const child of item.children) {
+				const found = search(child)
+				if (found !== null)
+					return found
+			}
+			return null
+		}
+		return search(drive.tipWindow.contentItem)
+	}
+	function hoverTip(text, dx, skipped) {
+		const area = drive.tipArea(text, skipped)
+		if (area === null) {
+			console.log("tooltip missing " + JSON.stringify(text))
+			return
+		}
+		const corner = area.target.mapToItem(null, 0, 0)
+		console.log("tooltip area " + JSON.stringify({text: text, rect: drive.windowRect(area.target), window: [drive.tipWindow.width,
+			drive.tipWindow.height]}))
+		KeyPresses.move(drive.tipWindow, Qt.point(corner.x + area.target.width / 2 + (dx ?? 0), corner.y + area.target.height / 2))
+	}
+	function logTip(name, picture) {
+		const tip = drive.findTyped(drive.tipWindow.contentItem, "RaisedToolTip")
+		console.log("tooltip " + JSON.stringify({name: name, shown: tip.shown, text: ToolTips.owner !== null ? ToolTips.text : null,
+			point: [ToolTips.windowPoint.x, ToolTips.windowPoint.y], label: tip.shown ? [Math.round(tip.labelX),
+			Math.round(tip.labelY), tip.labelWidth, tip.labelHeight] : null, margins: [tip.leftMargin, tip.topMargin,
+			tip.rightMargin, tip.bottomMargin], depth: tip.depth}))
+		if (picture && drive.tipWindow === drive.window)
+			drive.shot("tooltip-" + name)
+		else if (picture)
+			drive.dialogShot(drive.tipWindow, "tooltip-" + name)
+	}
+	// The window the tooltip steps hover and log: the main window, or a dialog of it.
+	property Window tipWindow: drive.window
+	readonly property int beforeWakeMs: 300
+	readonly property int afterWakeMs: 900
+	readonly property int quickMs: 120
+	readonly property var toolTipSteps: [
+		[drive.settleMs, () => drive.hoverTip("0%")],
+		[drive.beforeWakeMs, () => drive.logTip("volume-early")],
+		[drive.afterWakeMs - drive.beforeWakeMs, () => drive.logTip("volume", true)],
+		[drive.stepMs, () => drive.hoverTip("0%", 20)],
+		[drive.quickMs, () => drive.logTip("volume-followed")],
+		[drive.stepMs, () => KeyPresses.move(drive.window, Qt.point(drive.window.width / 2, drive.window.height / 2))],
+		[drive.quickMs, () => drive.logTip("off", true)],
+		[drive.stepMs, () => drive.hoverTip("0%")],
+		[drive.afterWakeMs, () => { drive.logTip("volume-again"); KeyPresses.press(drive.window, Qt.Key_Shift) }],
+		[drive.quickMs, () => drive.logTip("after-key")],
+		// Tall enough for the Style tab's swatches to show.
+		[drive.stepMs, () => { drive.resize(1280, 1000); drive.window.editSettings() }],
+		[drive.stepMs, () => drive.window.settingsWindow.openTab(1)],
+		[drive.stepMs, () => drive.hoverTip("Choose the interface font.")],
+		[drive.afterWakeMs, () => drive.logTip("font", true)],
+		[drive.stepMs, () => drive.hoverTip("Choose accent color")],
+		[drive.afterWakeMs, () => drive.logTip("swatch", true)],
+		// The dynamic theme on: the swatches are disabled and say so.
+		[drive.stepMs, () => drive.window.settingsWindow.setValue(drive.window.settingsWindow.dynamicThemeRow, true)],
+		[drive.stepMs, () => drive.hoverTip("Set by dynamic theming", 10)],
+		[drive.afterWakeMs, () => drive.logTip("swatch-disabled", true)],
+		// A check box's label shows the check box's tip.
+		[drive.stepMs, () => drive.hoverTip("Match app colors to the playing album.")],
+		[drive.afterWakeMs, () => drive.logTip("check-box", false)],
+		[drive.stepMs, () => drive.hoverTip("Match app colors to the playing album.", 0, 1)],
+		[drive.afterWakeMs, () => drive.logTip("check-label", true)],
+		// A changed value's reset button.
+		[drive.stepMs, () => { const settings = drive.window.settingsWindow
+			settings.openTab(settings.tabs.findIndex(tab => tab.title === "Album list"))
+			settings.setValue(settings.rowOf("album_horizontal_spacing"), 20) }],
+		[drive.stepMs, () => drive.hoverTip(drive.window.settingsWindow.resetTip(null, "Horizontal spacing"))],
+		[drive.afterWakeMs, () => drive.logTip("reset", true)],
+		// The colour picker's field, in the picker's own window.
+		[drive.stepMs, () => { const settings = drive.window.settingsWindow
+			settings.openTab(1)
+			settings.setValue(drive.window.settingsWindow.dynamicThemeRow, false)
+			settings.chooseColor(settings.rowOf("theme_accent_color")) }],
+		[drive.stepMs, () => { drive.tipWindow = drive.window.settingsWindow.colorPicker
+			drive.hoverTip("Click or drag to choose saturation and brightness. Hue and RGB can also be adjusted with the keyboard.") }],
+		[drive.afterWakeMs, () => drive.logTip("picker", true)],
+		[drive.stepMs, () => { drive.tipWindow = drive.window; drive.window.settingsWindow.colorPicker.reject() }],
+		[drive.stepMs, () => drive.window.settingsWindow.openTab(0)],
+		[drive.stepMs, () => drive.hoverTip("Make everything larger or smaller. Works on top of your display scale, and applies after a restart.")],
+		[drive.afterWakeMs, () => drive.logTip("long", true)],
+		[drive.stepMs, () => Qt.quit()]]
+
+	// The settings' Restart now (route "restart"): a run at the normal scale picks 1.25x in the General tab, logs the
+	// note, and restarts; the new run (same arguments, so the same route) started at 1.25x logs its scale and quits.
+	readonly property real restartScale: 1.25
+	function logRestart(name) {
+		const settings = drive.window.settingsWindow
+		console.log("restart " + JSON.stringify({name: name, active: uiScale.active,
+			devicePixelRatio: drive.window.devicePixelRatio, saved: appSettings.value("ui_scale", null),
+			pending: settings !== null ? settings.scalePending : null,
+			note: settings !== null ? settings.rowText("scaleRestart") : null,
+			enabled: settings !== null ? settings.actionEnabled("restartForScale") : null,
+			requested: uiScale.restartRequested}))
+	}
+	readonly property var restartSteps: uiScale.active === drive.restartScale
+		? [[drive.settleMs, () => { drive.logRestart("restarted"); appSettings.setValue("ui_scale", 1.0) }],
+			[drive.stepMs, () => Qt.quit()]]
+		: [[drive.settleMs, () => drive.window.editSettings()],
+			[drive.stepMs, () => { drive.window.settingsWindow.openTab(0); drive.logRestart("settings opened") }],
+			[drive.stepMs, () => { const settings = drive.window.settingsWindow
+				settings.setValue(settings.rowOf("ui_scale"), drive.restartScale)
+				drive.logRestart("scale chosen") }],
+			[drive.stepMs, () => drive.window.settingsWindow.runAction("restartForScale", null)],
+			// Not reached: the window closes and the app restarts.
+			[drive.stepMs, () => drive.logRestart("still running")]]
+
+	// The listening stats (route "stats", with XDG_DATA_HOME set to a folder of its own): the Stats tab as it opens
+	// (with no plays, or the plays a check put there beforehand), Clear pressed once and twice; then an album of 20 s
+	// tracks played until its first counts (half of it), a jump forward that adds nothing, Next (the first play
+	// keeps its heard time) and the end of playback.
+	// An album of 20 s tracks: a play counts after 10 s.
+	readonly property string statsAlbum: "Mira Holt/Second Islands"
+	readonly property int statsCountedMs: 11000
+	// The recap (route "recap", with XDG_DATA_HOME holding reference-app's seeded stats file): last year's recap opens
+	// by itself at start; each page is logged as reference-app/dump_recap.py logs the Python app's (at its size) and
+	// pictured; Done fades out and closes. Then this year's from the settings, Back, Dismiss, and the close button.
+	readonly property size recapSize: Qt.size(500, 552)
+	readonly property int recapFadeMs: 2500
+	readonly property int recapCloseMs: 2500
+	// Drive runs are muted; the fades need a volume to show in.
+	readonly property real recapHostVolume: 0.2
+	function logRecap(name) {
+		const recap = drive.window.recapWindow
+		if (recap === null) {
+			console.log("recap " + JSON.stringify({name: name, open: false, pending: listeningStats.pendingRecap() !== null,
+				shownYear: appSettings.value("recap_shown_year", null), hostPlaying: playback.playing,
+				volume: playback.volume}))
+			return
+		}
+		const parts = []
+		const visit = (item) => {
+			if (item.objectName !== "" && item.visible && item.width > 0) {
+				const part = {name: item.objectName, rect: drive.windowRect(item)}
+				if (item.text !== undefined)
+					part.text = item.text
+				if (item.font !== undefined)
+					part.font = [item.font.pixelSize, item.font.bold]
+				if (item.color !== undefined)
+					part.color = String(item.color)
+				if (item.shownFaceColor !== undefined)
+					part.face = [String(item.shownFaceColor), String(item.textColor), item.enabled, item.textSize]
+				parts.push(part)
+			}
+			for (const child of item.children)
+				visit(child)
+		}
+		visit(recap.contentItem)
+		console.log("recap " + JSON.stringify({name: name, open: true, size: [recap.width, recap.height],
+			least: [recap.minimumWidth, recap.minimumHeight], title: recap.title, titleColor: String(recap.titleColor),
+			base: String(recap.baseColor), index: recap.pageIndex, count: recap.pages.length, music: recap.page.path,
+			pages: [recap.left, recap.top, recap.innerWidth, recap.pagesHeight], closing: recap.closing,
+			hostPlaying: playback.playing, hostVolume: playback.volume,
+			light: [recapLight.viewWidth, recapLight.viewHeight, recapLight.reflectionStart, recapLight.reflectionEnd],
+			view: [recapFactory.viewWidth, recapFactory.viewHeight], parts: parts}))
+		recap.contentItem.grabToImage(result => {
+			result.saveToFile(drive.folder + "/recap-" + name + ".png")
+			console.log("shot", name)
+		})
+	}
+	readonly property var recapSteps: {
+		const recap = () => drive.window.recapWindow
+		const pageSteps = (year) => {
+			const steps = [[drive.grabMs, () => { recap().width = drive.recapSize.width; recap().height = drive.recapSize.height }]]
+			for (let page = 0; page < 4; ++page) {
+				if (page > 0)
+					steps.push([drive.grabMs, () => recap().turn(1)])
+				steps.push([drive.stepMs, () => drive.logRecap(year + "-page" + page)])
+			}
+			return steps
+		}
+		return [[drive.settleMs, () => drive.logRecap("pending")],
+			...pageSteps(2025),
+			[drive.grabMs, () => recap().turn(1)],
+			[drive.grabMs, () => drive.logRecap("done-fading")],
+			[drive.recapCloseMs, () => drive.logRecap("done")],
+			[drive.grabMs, () => drive.window.showPendingRecap()],
+			[drive.grabMs, () => drive.logRecap("pending-again")],
+			// This year's, from the settings' Stats tab (shown_stats_period: this year).
+			[drive.grabMs, () => { playback.volume = drive.recapHostVolume; drive.playFolder(drive.statsAlbum) }],
+			[drive.stepMs, () => drive.window.editSettings()],
+			[drive.stepMs, () => drive.window.settingsWindow.runAction("showRecap", null)],
+			...pageSteps(2026),
+			[drive.recapFadeMs, () => drive.logRecap("2026-page3-music")],
+			[drive.grabMs, () => recap().turn(-1)],
+			[drive.grabMs, () => drive.logRecap("2026-back")],
+			[drive.grabMs, () => { recap().turn(-1); recap().turn(-1) }],
+			[drive.grabMs, () => recap().goBack()],
+			[drive.grabMs, () => drive.logRecap("dismiss-fading")],
+			[drive.recapCloseMs, () => drive.logRecap("dismissed")],
+			[drive.grabMs, () => drive.window.settingsWindow.runAction("showRecap", null)],
+			[drive.stepMs, () => recap().close()],
+			[drive.grabMs, () => drive.logRecap("close-fading")],
+			[drive.recapCloseMs, () => drive.logRecap("closed")],
+			[drive.grabMs, () => Qt.quit()]]
+	}
+	readonly property int statsJumpMs: 15000
+	readonly property int statsShortMs: 3000
+	function logStats(name) {
+		const settings = drive.window.settingsWindow
+		const summary = listeningStats.summary(null)
+		console.log("stats " + JSON.stringify({name: name, years: listeningStats.years(), allTime: {plays: summary.plays,
+			seconds: Math.round(summary.seconds), differentSongs: summary.differentSongs, songs: summary.songs,
+			albums: summary.albums, genres: summary.genres}, position: playback.positionMs,
+			tab: settings === null ? null : {periods: settings.statsPeriodOptions.map(option => option.label),
+				shown: settings.shownStatsPeriod, text: settings.rowText("stats"),
+				recap: settings.actionEnabled("showRecap"),
+				clear: settings.actionText({action: "clearStats"})}}))
+	}
+	readonly property var statsSteps: {
+		const settings = () => drive.window.settingsWindow
+		const statsTab = () => settings().tabs.findIndex(tab => tab.title === "Stats")
+		return [[drive.settleMs, () => drive.window.editSettings()],
+			[drive.stepMs, () => { settings().openTab(statsTab()); drive.logStats("opened")
+				for (const year of [null, 2026, 2025])
+					console.log("stats summary " + JSON.stringify(Object.assign(listeningStats.summary(year), {year: year}))) }],
+			[drive.stepMs, () => drive.shot("stats-opened")],
+			[drive.grabMs, () => { settings().setValue({optionsId: "statsPeriods"}, "all")
+				drive.logStats("all time") }],
+			[drive.stepMs, () => { settings().runAction("clearStats", null); drive.logStats("clear once") }],
+			[drive.stepMs, () => { settings().runAction("clearStats", null); drive.logStats("cleared") }],
+			[drive.stepMs, () => settings().accept()],
+			[drive.stepMs, () => { drive.playFolder(drive.statsAlbum); drive.logStats("playing") }],
+			[drive.statsCountedMs, () => drive.logStats("counted")],
+			[0, () => playback.seek(playback.positionMs + drive.statsJumpMs - drive.statsCountedMs)],
+			[drive.statsShortMs, () => drive.logStats("jumped")],
+			[0, () => playback.next()],
+			[drive.statsShortMs, () => drive.logStats("next")],
+			[0, () => playback.finish()],
+			[drive.stepMs, () => drive.logStats("finished")],
+			[0, () => { drive.window.editSettings(); settings().openTab(statsTab()) }],
+			[drive.stepMs, () => drive.logStats("reopened")],
+			[drive.stepMs, () => Qt.quit()]]
+	}
+
+	// The media controls (route "mpris", on screen, so the app joins the session bus): the first album plays, and what
+	// the app does is logged every tick ("mpris {...}") while a script outside calls its MPRIS methods with busctl.
+	readonly property int mprisTickMs: 250
+	readonly property int mprisRunMs: 16000
+	Timer {
+		running: driveRoute === "mpris"
+		repeat: true
+		interval: drive.mprisTickMs
+		onTriggered: console.log("mpris " + JSON.stringify({track: playback.trackIndex, playing: playback.playing,
+			position: playback.positionMs, volume: drive.window.transportItem.volumePercent,
+			active: drive.window.active, visibility: drive.window.visibility}))
+	}
+	readonly property var mprisSteps: [[drive.settleMs, () => playback.playAlbum(albums.album(0), 0)],
+		[drive.mprisRunMs, () => drive.window.close()]]
+
+	// The last run's session and place put back at start (route "session", as dump_session.py; the settings hold
+	// them): every tick for the first seconds, what is open, the track, its place, the colours, the albums' and
+	// folders' place ("session {...}"), and pictures at some moments (session-<ms>).
+	readonly property int sessionTickMs: 50
+	readonly property var sessionShots: [300, 600, 1000, 1500, 2000, 3000]
+	property double sessionStart: Date.now()
+	property var sessionShotsLeft: drive.sessionShots.slice()
+	function logSession() {
+		const elapsed = Date.now() - drive.sessionStart
+		const open = drive.window.albumViewItem.album
+		const booklet = drive.window.albumViewItem.booklet
+		const tree = drive.window.folderTreeItem
+		const grid = drive.window.albumGridItem
+		console.log("session " + JSON.stringify({ms: elapsed, viewed: open !== null ? open.key : null,
+			track: playback.trackIndex, playing: playback.playing, position: playback.positionMs,
+			duration: playback.durationMs, volume: drive.window.transportItem.volumePercent,
+			paper: booklet !== null ? booklet.paperAmount : null, background: String(themeColors.background),
+			focus: grid.focusKey, count: albums.count, gridScroll: grid.scrollValue, gridMax: grid.scrollMaximum,
+			folder: albums.folder, treeScroll: Math.round(tree.scrollValue), treeMax: tree.scrollMaximum,
+			namesHidden: tree.namesHidden, open: tree.openFolders(), place: [drive.window.x, drive.window.y,
+			drive.window.width, drive.window.height, drive.window.visibility]}))
+		while (drive.sessionShotsLeft.length > 0 && elapsed >= drive.sessionShotsLeft[0])
+			drive.shot("session-" + String(drive.sessionShotsLeft.shift()).padStart(5, "0"))
+	}
+	Timer {
+		running: driveRoute === "session"
+		repeat: true
+		interval: drive.sessionTickMs
+		triggeredOnStart: true
+		onTriggered: drive.logSession()
+	}
+	// drive/session_size in the settings (width and height): the window's size from the start, as dump_session.py's.
+	// The route ends by closing the window, which saves the session (onClosing).
+	function sizeForSession() {
+		const size = String(appSettings.value("drive/session_size", ""))
+		if (driveRoute === "session" && size !== "")
+			drive.resize(Number(size.split(" ")[0]), Number(size.split(" ")[1]))
+	}
+	// After the pictures, Play: the restored track goes on from its place (logged as it plays).
+	readonly property int sessionPlayMs: 3100
+	readonly property int sessionPlayedMs: 600
+	readonly property var sessionSteps: [[drive.sessionPlayMs, () => playback.togglePlay()],
+		[drive.sessionPlayedMs, () => drive.window.close()]]
+
+	// The music folder picker's edge fades (route "pickerfades", on screen, as dump_picker_fades.py): the picker over
+	// the settings on /usr/share, its list at the top, the middle and the end, each logged ("picker fades {...}") and
+	// pictured (picker-fade-<place>) once the fades have settled.
+	readonly property string pickerFadeFolder: "/usr/share"
+	readonly property int fadeSettleMs: 900
+	function logPickerFades(place) {
+		const picker = drive.window.settingsWindow.picker
+		const fades = ["topFade", "bottomFade"].map(name => {
+			const fade = drive.findNamed(picker.contentItem, name)
+			return {name: name, rect: drive.windowRect(fade), shown: fade.visible, opacity: fade.opacity}
+		})
+		console.log("picker fades " + JSON.stringify({place: place, dialog: [picker.width, picker.height],
+			list: drive.windowRect(drive.findNamed(picker.contentItem, "folderList")), topRow: picker.topRow,
+			maximum: picker.layout.maximum, fades: fades}))
+		drive.dialogShot(picker, "picker-fade-" + place)
+	}
+	readonly property var pickerFadeSteps: {
+		const picker = () => drive.window.settingsWindow.picker
+		const steps = [[drive.settleMs, () => drive.window.editSettings()],
+			[drive.grabMs, () => { drive.window.settingsWindow.chooseLibrary(); picker().openDirectory(drive.pickerFadeFolder) }],
+			[drive.settleMs, () => drive.logPickerFades("top")]]
+		for (const place of ["middle", "end"]) {
+			steps.push([drive.grabMs, () => picker().scrollTo(place === "middle" ? Math.floor(picker().layout.maximum / 2)
+				: picker().layout.maximum)])
+			steps.push([drive.fadeSettleMs, () => drive.logPickerFades(place)])
+		}
+		steps.push([drive.grabMs, () => Qt.quit()])
+		return steps
+	}
+
+	// The arrows with nothing playing (route "arrowsidle", offscreen): Down from the file browser's last folder.
+	readonly property var arrowIdleSteps: {
+		const press = (key, name) => [drive.keyStepMs, () => { drive.pressKey(key); drive.logArrows(name) }]
+		return [[drive.settleMs, () => drive.window.openFolder(folders.rootPath + "/Paper Lanterns")],
+			[drive.stepMs, () => { KeyboardFocus.byKeys = true; drive.window.folderTreeItem.view.forceActiveFocus(Qt.TabFocusReason)
+				drive.logArrows("tree") }],
+			press(Qt.Key_End, "tree end"), press(Qt.Key_Down, "tree down edge"), press(Qt.Key_Right, "right"),
+			press(Qt.Key_Down, "grid down"), press(Qt.Key_Down, "grid down edge"), press(Qt.Key_Up, "volume up"),
+			press(Qt.Key_Left, "grid left"), press(Qt.Key_Left, "grid left edge"), press(Qt.Key_Down, "tree down again"),
+			press(Qt.Key_Left, "volume left"), press(Qt.Key_Right, "volume right"),
+			[drive.stepMs, () => Qt.quit()]]
+	}
+
+	// Pictures of the sliders' focus and edit marks (route "arrowshots", on screen: pictures need it; no keys pressed,
+	// the focus and the edits set as the keys set them).
+	readonly property var arrowShotSteps: {
+		const transport = () => drive.window.transportItem
+		const timeline = () => drive.findNamed(transport(), "timeline")
+		const volume = () => drive.findNamed(transport(), "volumeSlider")
+		const focusOn = (item) => { KeyboardFocus.byKeys = true; item.forceActiveFocus(Qt.TabFocusReason) }
+		const halfVolume = 0.25
+		const editStepsMs = 20000
+		return [[drive.settleMs, () => drive.window.openFolder(folders.rootPath + "/Paper Lanterns")],
+			[drive.stepMs, () => { playback.volume = halfVolume; playback.playAlbum(albums.album(0), 0) }],
+			[drive.stepMs, () => playback.togglePlay()],
+			[drive.stepMs, () => focusOn(timeline())],
+			[drive.keyStepMs, () => drive.shot("arrowshots-timeline-focus")],
+			[0, () => { timeline().heldValue = timeline().value + editStepsMs; timeline().held = true; timeline().editing = true }],
+			[drive.keyStepMs, () => drive.shot("arrowshots-timeline-editing")],
+			[0, () => { timeline().editing = false; timeline().held = false; focusOn(volume()) }],
+			[drive.keyStepMs, () => drive.shot("arrowshots-volume-focus")],
+			[0, () => { volume().editValue = volume().value - 10; volume().editing = true }],
+			[drive.keyStepMs, () => drive.shot("arrowshots-volume-editing")],
+			[drive.stepMs, () => Qt.quit()]]
+	}
+
 	// A sort change (route "sortjump"): the cases glide from their old places to their new ones (user's choice),
 	// never from one shared place: a little after the change and again later ("sort jump {...}": the cells still
 	// moving, their largest offset, and how many cases share a shown place with another). Then a window resize,
@@ -761,8 +1603,9 @@ Item {
 				drive.pressKey(Qt.Key_Space) }],
 			[drive.stepMs, () => drive.logAlbumMenu("alphabetical by space")],
 			[0, () => openNearTop(0)],
+			// The album size changes once Space starts its edit (the user's design), and Space again ends it.
 			[drive.grabMs, () => { drive.findNamed(menu(), "menuZoom").forceActiveFocus(Qt.TabFocusReason)
-				drive.pressKey(Qt.Key_PageUp) }],
+				drive.pressKey(Qt.Key_Space); drive.pressKey(Qt.Key_PageUp); drive.pressKey(Qt.Key_Space) }],
 			[drive.stepMs, () => { drive.logAlbumMenu("zoom page up"); drive.shot("menu-zoomed") }],
 			[drive.grabMs, () => drive.pressKey(Qt.Key_Tab)],
 			[drive.grabMs, () => drive.logAlbumMenu("tab from zoom")],
@@ -1088,14 +1931,19 @@ Item {
 		const steps = [[drive.settleMs, () => albums.scan(folders.rootPath + "/" + drive.comparedFolder)],
 			[drive.settleMs, () => playback.playAlbum(drive.albumInFolder(drive.comparedAlbum), 0)],
 			[drive.stepMs, () => drive.logFocus("start")]]
-		// The folder tree's keys, from the first Tab (which reaches the tree first).
+		// The folder tree's keys, from the first Tab (which reaches the tree first). Right goes on to the albums and
+		// Left from their first column back (the arrows between controls, the user's design).
 		steps.push([drive.stepMs, () => drive.pressKey(Qt.Key_Tab)])
-		const treeKeys = [["down", Qt.Key_Down], ["down", Qt.Key_Down], ["right", Qt.Key_Right], ["right", Qt.Key_Right],
-			["down", Qt.Key_Down], ["left", Qt.Key_Left], ["left", Qt.Key_Left], ["end", Qt.Key_End], ["home", Qt.Key_Home]]
+		const treeKeys = [["down", Qt.Key_Down], ["down", Qt.Key_Down], ["right", Qt.Key_Right], ["left", Qt.Key_Left],
+			["return", Qt.Key_Return], ["down", Qt.Key_Down], ["space", Qt.Key_Space], ["left", Qt.Key_Left],
+			["enter", Qt.Key_Enter], ["space", Qt.Key_Space], ["end", Qt.Key_End], ["home", Qt.Key_Home]]
 		for (const [name, key] of treeKeys)
 			steps.push([drive.stepMs, () => {
 				drive.pressKey(key)
+				const tree = drive.window.folderTreeItem.view
+				const chosenRow = tree.rowAtIndex(folders.indexOf(albums.folder))
 				console.log("tree key " + JSON.stringify({key: name, folder: albums.folder.split("/Music")[1] ?? albums.folder,
+					open: chosenRow >= 0 ? tree.isExpanded(chosenRow) : null, playing: playback.playing,
 					focus: drive.describeFocus(drive.window.activeFocusItem)}))
 			}])
 		steps.push([drive.stepMs, () => drive.shot("focus-tree-keys")])
@@ -1346,8 +2194,11 @@ Item {
 		{name: "text-large", values: {main_font_size: 20, button_font_scale: 125, folder_font_scale: 125,
 			track_list_font_scale: 125, logo_font_scale: 125}},
 		{name: "spacing", values: {folder_vertical_spacing: 20, track_list_vertical_spacing: 10,
-			album_horizontal_spacing: 40, album_vertical_spacing: 40}}]
-	readonly property var styleKeys: ["ui_thickness", "corner_roundness", "main_font_size", "button_font_scale",
+			album_horizontal_spacing: 40, album_vertical_spacing: 40}},
+		// The Font setting: a system font with Regular and Bold faces, and a bundled marker font (only Regular).
+		{name: "font-system", values: {ui_font: "system:Liberation Sans"}},
+		{name: "font-marker", values: {ui_font: "handwriting/AlbumMarker01-Regular.ttf"}}]
+	readonly property var styleKeys: ["ui_font", "ui_thickness", "corner_roundness", "main_font_size", "button_font_scale",
 		"folder_font_scale", "track_list_font_scale", "logo_font_scale", "folder_vertical_spacing",
 		"track_list_vertical_spacing", "album_horizontal_spacing", "album_vertical_spacing"]
 	readonly property var styleSettingSteps: {
@@ -1728,6 +2579,7 @@ Item {
 		}
 	}
 	Component.onCompleted: {
+		drive.sizeForSession()
 		timer.interval = drive.steps[0][0]
 		timer.start()
 	}

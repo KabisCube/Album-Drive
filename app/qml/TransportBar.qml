@@ -79,8 +79,10 @@ Item {
 	// ThemedButton.sizeHint for text: its advance and 40, scaled, with the headroom on both sides.
 	readonly property real textRoom: 40
 	readonly property real backWidth: Theme.scaledButton(controls.textAdvance("Back", Theme.fontFamily,
-		Theme.defaultButtonFontSize) + transport.textRoom) + 2 * transport.controlHeadroom
+		Theme.defaultButtonFontSize, Theme.interfaceBold) + transport.textRoom) + 2 * transport.controlHeadroom
 	readonly property real percent: 100
+	// The volume slider's value: the music's gain through audio_levels.volume_gain's square-law taper, undone.
+	readonly property int volumePercent: Math.round(Math.sqrt(playback.volume) * transport.percent)
 
 	readonly property real desktopHeight: Math.max(transport.playHeight, transport.skipHeight, transport.seekHeight,
 		transport.volumeHeight)
@@ -190,23 +192,9 @@ Item {
 			transport.lastVolumeRect = transport.places.volumeRow
 	}
 
-	// Its transparent edge may sit under the buttons, so the timeline is first.
-	TimelineSlider {
-		id: timeline
-		x: transport.places.seek.x
-		y: transport.places.seek.y
-		width: transport.places.seek.width
-		height: transport.places.seek.height
-		grooveHeight: transport.grooveHeight
-		windowX: transport.windowX + x
-		viewWidth: transport.viewWidth
-		maximum: playback.durationMs
-		value: playback.positionMs
-		enabled: transport.seekEnabled
-		onSeekRequested: (value) => playback.seek(value)
-	}
 	RaisedButton {
 		id: playButton
+		objectName: "playButton"
 		x: transport.places.play.x
 		y: transport.places.play.y
 		width: transport.places.play.width
@@ -232,6 +220,24 @@ Item {
 		viewWidth: transport.viewWidth
 		onClicked: playback.previous()
 	}
+	TimelineSlider {
+		id: timeline
+		objectName: "timeline"
+		// Declared after the previous button so Tab reaches it in the row's order; painted under the buttons (z),
+		// as its transparent edge may sit under them.
+		z: -1
+		x: transport.places.seek.x
+		y: transport.places.seek.y
+		width: transport.places.seek.width
+		height: transport.places.seek.height
+		grooveHeight: transport.grooveHeight
+		windowX: transport.windowX + x
+		viewWidth: transport.viewWidth
+		maximum: playback.durationMs
+		value: playback.positionMs
+		enabled: transport.seekEnabled
+		onSeekRequested: (value) => playback.seek(value)
+	}
 	RaisedButton {
 		id: nextButton
 		x: transport.places.next.x
@@ -246,7 +252,15 @@ Item {
 		onClicked: playback.next()
 	}
 	// set_paint_opacity: while it shrinks away the volume fades with the compact layout.
+	// The volume's percentage as its tooltip (PlayerWindow: f'{value}%').
+	ToolTipArea {
+		target: volumeSlider
+		text: transport.volumePercent + "%"
+	}
 	VolumeSlider {
+		id: volumeSlider
+		objectName: "volumeSlider"
+		editToChange: true
 		visible: transport.places.volumeShown
 		opacity: transport.places.volumeOpacity
 		layer.enabled: opacity < 1
@@ -257,7 +271,7 @@ Item {
 		windowX: transport.windowX + x
 		viewWidth: transport.viewWidth
 		// audio_levels.volume_gain: the music plays at the square of the percentage shown.
-		value: Math.round(Math.sqrt(playback.volume) * transport.percent)
+		value: transport.volumePercent
 		onMoved: (value) => playback.volume = Math.pow(value / transport.percent, 2)
 	}
 	// The playing album's shortcut (openPlayingAlbum), fading in with the compact layout, over the others.

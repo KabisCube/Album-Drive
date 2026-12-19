@@ -37,9 +37,13 @@ Item {
 	onActiveFocusChanged: if (!button.activeFocus) button.keyHeld = false
 	Keys.onPressed: (event) => {
 		KeyboardFocus.handleTab(button, event)
+		if (!event.accepted)
+			KeyboardFocus.toward(button, event)
 		if (button.isClickKey(event.key) && !event.isAutoRepeat) {
 			button.keyHeld = true
 			event.accepted = true
+			// QAbstractButton.pressed (Space, and Enter's click): ThemedButton clicks.
+			Sounds.button()
 		}
 	}
 	Keys.onReleased: (event) => {
@@ -55,7 +59,14 @@ Item {
 	// themes.ColorSwatch: a button whose face shows a colour (swatchColor), with no text; transparent for none.
 	property color swatchColor: "transparent"
 	readonly property bool isSwatch: button.swatchColor.a > 0
+	// The button's own face and text colours (ThemedButton's faceColor and faceTextColor properties, as the recap
+	// sets them from its page's artwork); transparent for the theme's. A face of its own draws as highlighted.
+	property color ownFaceColor: "transparent"
+	property color ownTextColor: "transparent"
+	readonly property bool hasOwnFace: button.ownFaceColor.a > 0
+	readonly property bool hasOwnText: button.ownTextColor.a > 0
 	readonly property color faceColor: button.isSwatch ? button.swatchColor
+		: button.hasOwnFace ? button.ownFaceColor
 		: button.highlighted ? Theme.highlight : Theme.accent
 	readonly property color shownFaceColor: button.enabled ? button.faceColor
 		: controls.darker(button.faceColor, button.disabledDarkerPercent)
@@ -100,13 +111,16 @@ Item {
 	// ThemedButton.paintEvent's text: draw_centered_text in button_text_rect(face), in the button text colour (a
 	// disabled one's darker, disabled_text_color); a highlighted button's in the accent (button_text_color with
 	// highlighted), darker too when disabled.
-	readonly property color textColor: button.highlighted ? Theme.accent : Theme.backgroundAccent
+	// Text of its own is drawn as it is, also when disabled (QColor(face_text_color)).
+	readonly property color textColor: button.hasOwnText ? button.ownTextColor
+		: button.highlighted || button.hasOwnFace ? Theme.accent : Theme.backgroundAccent
 	readonly property bool showsText: button.text !== "" && !button.isSwatch
 	readonly property var drawnText: button.showsText ? controls.buttonText(button.text, Theme.fontFamily, button.textSize,
-		button.shapes.faceRect, false) : null
+		button.shapes.faceRect, false, Theme.interfaceBold) : null
 	FilledPath {
 		pathData: button.drawnText !== null ? button.drawnText.path : undefined
-		fill: button.enabled ? button.textColor : controls.darker(button.textColor, button.disabledDarkerPercent)
+		fill: button.enabled || button.hasOwnText ? button.textColor
+			: controls.darker(button.textColor, button.disabledDarkerPercent)
 	}
 
 	// The keyboard focus: under the text, or under the icon (the swatch's face has neither: under its middle half).
@@ -132,7 +146,11 @@ Item {
 		id: mouse
 		anchors.fill: parent
 		enabled: button.interactive
-		onPressed: if (button.takesFocus) KeyboardFocus.press(button)
+		onPressed: {
+			Sounds.button()
+			if (button.takesFocus)
+				KeyboardFocus.press(button)
+		}
 		onClicked: button.clicked()
 	}
 }

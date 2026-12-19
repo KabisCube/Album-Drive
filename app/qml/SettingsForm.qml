@@ -68,7 +68,7 @@ Item {
 	readonly property real labelBoxHeight: 36
 	readonly property int disabledDarkerPercent: 120
 
-	readonly property var metrics: controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize)
+	readonly property var metrics: controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold)
 	readonly property real sideMargin: form.narrow ? form.narrowSideMargin : form.margin
 	readonly property real labelLeft: form.sideMargin + (form.narrow ? 0 : form.indent)
 	// Narrow, every label is as wide as the form inside its margins (label_width) and the field starts under it.
@@ -87,8 +87,9 @@ Item {
 	// The space QFormLayout keeps between rows, and narrow between a label and its field.
 	readonly property real rowGap: Math.max(0, form.host.verticalSpacing)
 
-	function textHeight(text, size, width) {
-		return controls.wrappedTextHeight(text, Theme.fontFamily, size, width)
+	// bold: a heading's (SettingsSectionLabel's font-weight: bold); otherwise the interface font's weight.
+	function textHeight(text, size, width, bold) {
+		return controls.wrappedTextHeight(text, Theme.fontFamily, size, width, bold ?? Theme.interfaceBold)
 	}
 	function rowText(row) {
 		return form.host.rowText(row.textId, form.narrow ? form.textWidth : 0)
@@ -156,7 +157,7 @@ Item {
 		const gap = Math.max(0, spacing)
 		const items = form.entries.map(entry => {
 			const height = entry.type === "gap" ? form.sectionGap + gap
-				: entry.type === "heading" ? form.textHeight(entry.title, Theme.settingsHeadingFontSize, form.headingWidth)
+				: entry.type === "heading" ? form.textHeight(entry.title, Theme.settingsHeadingFontSize, form.headingWidth, true)
 				: form.rowHeight(entry.row)
 			return Object.assign({height: height}, entry)
 		})
@@ -300,7 +301,7 @@ Item {
 			color: Theme.text
 			font.family: Theme.fontFamily
 			font.pixelSize: Theme.mainFontSize
-			font.bold: true
+			font.bold: Theme.interfaceBold
 		}
 	}
 
@@ -325,6 +326,7 @@ Item {
 			readonly property real labelTextHeight: line.isNote ? form.textHeight(line.labelText, Theme.mainFontSize,
 				form.labelWidth) : form.metrics.height
 			Text {
+				id: rowLabel
 				x: form.labelLeft
 				y: form.narrow ? 0
 					: line.isNote ? line.controlTop + Math.floor((line.controlHeight - line.labelTextHeight) / 2)
@@ -338,12 +340,13 @@ Item {
 				color: dimmed ? controls.darker(Theme.text, form.disabledDarkerPercent) : Theme.text
 				font.family: Theme.fontFamily
 				font.pixelSize: Theme.mainFontSize
-				font.bold: true
+				font.bold: Theme.interfaceBold
 			}
 
 			// Each row makes only its own control (and its reset button when it has one), not every kind hidden.
 			// ThemedButton (buttons and the note's button): as wide as the field column allows, up to the most.
 			Loader {
+				id: buttonLoader
 				active: line.row.kind === "button" || line.row.kind === "note"
 				sourceComponent: Component {
 					RaisedButton {
@@ -363,6 +366,7 @@ Item {
 			}
 
 			Loader {
+				id: checkLoader
 				active: line.row.kind === "check"
 				sourceComponent: Component {
 					ChunkyCheckBox {
@@ -380,6 +384,7 @@ Item {
 
 			// NumericSlider: the ThemeSlider and its value label beside it, in the room the reset button leaves.
 			Loader {
+				id: sliderLoader
 				active: line.row.kind === "slider"
 				sourceComponent: Component {
 					Item {
@@ -399,6 +404,8 @@ Item {
 							maximum: parent.steps.maximum
 							value: parent.steps.position
 							singleStep: parent.steps.singleStep
+							// Space, Return or Enter to change it with the arrows (the user's design).
+							editToChange: true
 							windowX: form.windowX + form.fieldLeft
 							viewWidth: form.viewWidth
 							onMoved: (value) => form.host.setSliderPosition(line.row, value)
@@ -412,7 +419,7 @@ Item {
 							color: Theme.text
 							font.family: Theme.fontFamily
 							font.pixelSize: Theme.mainFontSize
-							font.bold: true
+							font.bold: Theme.interfaceBold
 						}
 					}
 				}
@@ -421,6 +428,7 @@ Item {
 			// ThemedComboBox: beside a reset button as wide as its text needs (narrow: fit_narrow_combo), else as wide
 			// as the field column allows; at most CONTROL_MAX_WIDTH.
 			Loader {
+				id: comboLoader
 				active: line.row.kind === "combo"
 				sourceComponent: Component {
 					SortDropdown {
@@ -455,6 +463,7 @@ Item {
 			}
 
 			Loader {
+				id: swatchLoader
 				active: line.row.kind === "swatch"
 				sourceComponent: Component {
 					RaisedButton {
@@ -474,6 +483,7 @@ Item {
 			// SettingResetButton: kept in its place while hidden (retainSizeWhenHidden), shown while its row is enabled
 			// and the value differs from its default (update_reset_buttons).
 			Loader {
+				id: resetLoader
 				active: line.row.resettable === true
 				sourceComponent: Component {
 					RaisedButton {
@@ -490,6 +500,16 @@ Item {
 					}
 				}
 			}
+
+			// The controls' tooltips (over them, so a disabled one still shows its own), a check box's on its label too.
+			readonly property string tip: form.host.rowTip(line.row)
+			ToolTipArea { target: buttonLoader.item; text: line.tip }
+			ToolTipArea { target: checkLoader.item; text: line.tip }
+			ToolTipArea { target: line.row.kind === "check" ? rowLabel : null; text: line.tip }
+			ToolTipArea { target: sliderLoader.item; text: line.tip }
+			ToolTipArea { target: comboLoader.item; text: line.tip }
+			ToolTipArea { target: swatchLoader.item; text: line.tip }
+			ToolTipArea { target: resetLoader.item; text: form.host.resetTip(line.row, line.labelText) }
 		}
 	}
 }

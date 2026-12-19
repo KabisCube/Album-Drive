@@ -42,5 +42,8 @@ QVector<Album> scanLibrary(const QString &root, const std::function<bool()> &can
 // library.folder_art: the album's front cover file, empty if none is readable.
 QByteArray folderArt(const QString &folder);
 
+// read_track's art: the track's first readable embedded image, empty if none or larger than library.MAX_ART_BYTES.
+QByteArray trackArt(const QString &path);
+
 // library.folder_artist: the folder's parent's name, unless that is a library container or temporary folder.
 QString folderArtist(const QString &folder);

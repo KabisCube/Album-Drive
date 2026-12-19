@@ -85,3 +85,10 @@ QString CaseFactory::scratchUrl(const QString &key) const
 {
 	return QStringLiteral("image://scratches/") + QString::fromLatin1(QUrl::toPercentEncoding(key));
 }
+
+QRectF CaseFactory::hoverCase(const QRectF &cell, const QSizeF &size, qreal lift, qreal growthPercent,
+	qreal liftPixels, qreal angle, qreal viewLeft, qreal viewWidth, qreal contentTop, qreal contentHeight) const
+{
+	return hoverCaseRect(cell, size, lift, growthPercent, liftPixels, angle, viewLeft, viewWidth, contentTop,
+		contentHeight, m_view.width());
+}

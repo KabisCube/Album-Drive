@@ -76,7 +76,7 @@ Item {
 			color: Theme.text
 			font.family: Theme.fontFamily
 			font.pixelSize: marquee.pixelSize
-			font.bold: true
+			font.bold: Theme.interfaceBold
 		}
 		Text {
 			visible: marquee.overflows

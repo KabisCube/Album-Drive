@@ -61,7 +61,7 @@ Item {
 	// TreeView keeps the row heights it asked rowHeightProvider for; a new height (the settings' text scale or
 	// spacing) lays the rows out again.
 	onRowHeightChanged: tree.forceLayout()
-	readonly property var metrics: controls.fontMetrics(Theme.fontFamily, Theme.folderFontSize)
+	readonly property var metrics: controls.fontMetrics(Theme.fontFamily, Theme.folderFontSize, Theme.interfaceBold)
 	readonly property int textBaseline: Math.floor((folderTree.rowHeight - folderTree.metrics.height) / 2)
 		+ folderTree.metrics.ascent
 	// FolderNameDelegate.paint: the chosen folder's underline starts 2 px into the name's rect, is no wider than the
@@ -96,6 +96,7 @@ Item {
 		clip: true
 		model: folders.model
 		rootIndex: folders.rootIndex
+		opacity: folderTree.namesHidden ? 0 : 1
 		boundsBehavior: Flickable.StopAtBounds
 		// The file browser never scrolls sideways (FolderBrowser: names are cut short instead); the wheel is TopSnap's.
 		flickableDirection: Flickable.VerticalFlick
@@ -107,20 +108,43 @@ Item {
 			&& !folderSearch.isKept(folders.pathOf(tree.index(rowNumber, 0))) ? 0 : folderTree.rowHeight
 
 		// QTreeView's keys (moveCursor), on the chosen folder: Up and Down to the folder above or below, Left closes
-		// it or goes to its parent, Right opens it or goes to its first sub-folder, Home and End to the first and
-		// last, Page Up and Page Down a viewport's worth of rows. Tab and a press give the tree the focus.
+		// it or goes to its parent, Home and End to the first and last, Page Up and Page Down a viewport's worth of
+		// rows. Right goes on to the albums (the user's choice, 2026-12-19: Python's Right opens the folder or goes
+		// to its first sub-folder). Tab and a press give the tree the focus.
 		activeFocusOnTab: true
 		keyNavigationEnabled: false
+		// Space is the tree's (opening the folder), not the window's play and pause.
+		Keys.onShortcutOverride: (event) => {
+			if (folderTree.isOpenKey(event))
+				event.accepted = true
+		}
 		Keys.onPressed: (event) => {
 			KeyboardFocus.handleTab(tree, event)
 			if (event.accepted)
 				return
+			// Enter, Return and Space open the chosen folder, or close it when open, as a double click does (the user's
+			// request, 2026-12-19; Python's tree swallows them, and its Space plays and pauses).
+			if (folderTree.isOpenKey(event)) {
+				event.accepted = true
+				if (!event.isAutoRepeat)
+					folderTree.toggleChosen()
+				return
+			}
+			// The arrows on to the next control (the user's design): Right always to the albums, Up past the top row
+			// and Down past the last one to whatever is that way.
+			if (event.key === Qt.Key_Right && KeyboardFocus.isArrow(event)) {
+				event.accepted = true
+				KeyboardFocus.toward(tree, event, folderTree.focusedRowRect())
+				return
+			}
 			const target = folderTree.keyTarget(event.key)
 			if (target === undefined)
 				return
 			event.accepted = true
 			if (target >= 0)
 				folderTree.selectRow(target)
+			else if (event.key === Qt.Key_Up || event.key === Qt.Key_Down)
+				KeyboardFocus.toward(tree, event, folderTree.focusedRowRect())
 		}
 
 		delegate: Item {
@@ -187,7 +211,7 @@ Item {
 				color: Theme.text
 				font.family: Theme.fontFamily
 				font.pixelSize: Theme.folderFontSize
-				font.bold: true
+				font.bold: Theme.interfaceBold
 			}
 			Rectangle {
 				visible: row.chosen
@@ -198,7 +222,7 @@ Item {
 				x: row.textLeft + folderTree.underlineInset
 				y: controls.pythonRound(lineY - folderTree.underlineThickness / 2)
 				width: controls.pythonRound(Math.min(row.nameRoom - 2 * folderTree.underlineInset,
-					controls.textAdvance(row.fileName, Theme.fontFamily, Theme.folderFontSize)))
+					controls.textAdvance(row.fileName, Theme.fontFamily, Theme.folderFontSize, Theme.interfaceBold)))
 				height: folderTree.underlineThickness
 				radius: (controls.revision, controls.grooveRadius(width, height, folderTree.underlineRoundness))
 				color: Theme.accent
@@ -210,7 +234,7 @@ Item {
 				preferredRendererType: Shape.CurveRenderer
 				readonly property int roomForEnd: row.nameRoom - 2 * folderTree.underlineInset
 				readonly property real nameEnd: row.textLeft + folderTree.underlineInset + Math.min(roomForEnd,
-					controls.elidedTextAdvance(row.fileName, Theme.fontFamily, Theme.folderFontSize, roomForEnd))
+					controls.elidedTextAdvance(row.fileName, Theme.fontFamily, Theme.folderFontSize, roomForEnd, Theme.interfaceBold))
 				readonly property real wiggleLeft: nameEnd + folderTree.wiggleGap
 				readonly property real wiggleMiddle: Math.floor((folderTree.rowHeight - 1) / 2) + folderTree.wiggleDrop
 				ShapePath {
@@ -254,8 +278,8 @@ Item {
 		}
 	}
 
-	// The tree's keys: the row a key moves the chosen folder to (-1 for none, the key used up: Left and Right open and
-	// close in place), or undefined for a key the tree has no use for.
+	// The tree's keys: the row a key moves the chosen folder to (-1 for none: Left closing in place, or Up and Down
+	// past the ends, which go on to the next control), or undefined for a key the tree has no use for.
 	function rowShown(rowNumber) {
 		return !folderTree.filtering || folderSearch.isKept(folders.pathOf(tree.index(rowNumber, 0)))
 	}
@@ -290,16 +314,27 @@ Item {
 				return -1
 			}
 			return chosen.parent.valid && chosen.parent !== folders.rootIndex ? tree.rowAtIndex(chosen.parent) : -1
-		case Qt.Key_Right:
-			if (current < 0 || !folders.hasSubfolders(chosen))
-				return -1
-			if (!tree.isExpanded(current)) {
-				tree.expand(current)
-				return -1
-			}
-			return folderTree.shownFrom(current + 1, 1)
 		}
 		return undefined
+	}
+	function isOpenKey(event) {
+		return (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)
+			&& !(event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+	}
+	// The chosen folder opens or closes, if it has sub-folders.
+	function toggleChosen() {
+		const chosen = folders.indexOf(albums.folder)
+		const rowNumber = chosen.valid ? tree.rowAtIndex(chosen) : -1
+		if (rowNumber >= 0 && folders.hasSubfolders(chosen))
+			tree.toggleExpanded(rowNumber)
+	}
+	// The chosen folder's row, in the view's coordinates (the whole view when it is not shown).
+	function focusedRowRect() {
+		const chosen = folders.indexOf(albums.folder)
+		const rowNumber = chosen.valid ? tree.rowAtIndex(chosen) : -1
+		const rowItem = rowNumber >= 0 ? tree.itemAtCell(Qt.point(0, rowNumber)) : null
+		return rowItem !== null ? rowItem.mapToItem(tree, 0, 0, rowItem.width, rowItem.height)
+			: Qt.rect(0, 0, tree.width, tree.height)
 	}
 	function selectRow(rowNumber) {
 		tree.positionViewAtRow(rowNumber, TableView.Contain)
@@ -325,6 +360,38 @@ Item {
 		}
 		return tree.rowAtIndex(target) >= 0
 	}
+	// PlayerWindow.save_browsing_state and restore_browsing_state: the open folders (each after its parent), one
+	// opened again when its row shows (false when it doesn't yet: its parent not open or not loaded), the scroll put
+	// back, and a folder scrolled into sight (QTreeView.scrollTo).
+	function openFolders() {
+		const paths = []
+		for (let rowNumber = 0; rowNumber < tree.rows; ++rowNumber)
+			if (tree.isExpanded(rowNumber))
+				paths.push(folders.pathOf(tree.index(rowNumber, 0)))
+		return paths
+	}
+	function openFolder(path) {
+		const index = folders.indexOf(path)
+		const rowNumber = index.valid ? tree.rowAtIndex(index) : -1
+		if (rowNumber < 0)
+			return false
+		if (!tree.isExpanded(rowNumber))
+			tree.expand(rowNumber)
+		return true
+	}
+	function scrollToValue(value) {
+		tree.contentY = tree.originY + Math.max(0, Math.min(folderTree.scrollMaximum, value))
+	}
+	function showFolder(path) {
+		const index = folders.indexOf(path)
+		const rowNumber = index.valid ? tree.rowAtIndex(index) : -1
+		if (rowNumber >= 0)
+			tree.positionViewAtRow(rowNumber, TableView.Contain)
+	}
+	// FolderBrowser.folders_hidden: while the last run's place is put back the names are not drawn, so the list
+	// doesn't jump about as the folders load (show_folders).
+	property bool namesHidden: false
+
 	// For Drive.qml: each shown row's name, its depth, its rect in the view and its arrow.
 	function rowRects() {
 		const rows = []

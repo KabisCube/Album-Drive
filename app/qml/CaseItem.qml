@@ -14,6 +14,8 @@ Item {
 	property string scratchImage: ""
 	required property var textureData
 	required property bool shellLayer
+	// What lights it: the window's case factory, whose view the light is fixed to.
+	property var caseFactory: factory
 	property real lightOriginX: 0
 	property real lightOriginY: 0
 	// The shadow moved this far across the window (not turned with the case), as an open album's floats lower.
@@ -88,10 +90,10 @@ Item {
 			strokeWidth: -1
 			strokeColor: "transparent"
 			fillGradient: LinearGradient {
-				x1: factory.reflectionStart.x - caseItem.lightOriginX
-				y1: factory.reflectionStart.y - caseItem.lightOriginY
-				x2: factory.reflectionEnd.x - caseItem.lightOriginX
-				y2: factory.reflectionEnd.y - caseItem.lightOriginY
+				x1: caseItem.caseFactory.reflectionStart.x - caseItem.lightOriginX
+				y1: caseItem.caseFactory.reflectionStart.y - caseItem.lightOriginY
+				x2: caseItem.caseFactory.reflectionEnd.x - caseItem.lightOriginX
+				y2: caseItem.caseFactory.reflectionEnd.y - caseItem.lightOriginY
 				stops: caseItem.reflectionStops
 			}
 			PathSvg { path: caseItem.geometry.finishPath }
@@ -100,10 +102,10 @@ Item {
 			strokeWidth: -1
 			strokeColor: "transparent"
 			fillGradient: LinearGradient {
-				x1: factory.shadeStart.x - caseItem.lightOriginX
-				y1: factory.shadeStart.y - caseItem.lightOriginY
-				x2: factory.shadeEnd.x - caseItem.lightOriginX
-				y2: factory.shadeEnd.y - caseItem.lightOriginY
+				x1: caseItem.caseFactory.shadeStart.x - caseItem.lightOriginX
+				y1: caseItem.caseFactory.shadeStart.y - caseItem.lightOriginY
+				x2: caseItem.caseFactory.shadeEnd.x - caseItem.lightOriginX
+				y2: caseItem.caseFactory.shadeEnd.y - caseItem.lightOriginY
 				stops: caseItem.shadeStops
 			}
 			PathSvg { path: caseItem.geometry.finishPath }

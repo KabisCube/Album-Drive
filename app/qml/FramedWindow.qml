@@ -11,6 +11,10 @@ Window {
 	// background; another dialog's frame is in the panel shade (FrameBackdrop.paintEvent) around content on the
 	// background.
 	property bool darkBase: false
+	// The content's background and the title's colour, which a dialog's own style sheet can change (the recap's
+	// pages: `#recap { background }` and `QLabel { color }`, which reaches the title bar's label too).
+	property color baseColor: dialog.darkBase ? Theme.panel : Theme.background
+	property color titleColor: Theme.text
 	// The frame's opening (WindowFrame): a footer the frame grows up around (set_footer), and the columns merged
 	// into its left and right bands (merge_side, merge_right).
 	property alias footerTop: frame.footerTop
@@ -37,8 +41,18 @@ Window {
 	// With the app's frame the window is see-through, so its rounded corners show the desktop past them.
 	color: "transparent"
 
+	// A dialog that ends in its own time (the recap fades its music out first, RecapDialog.done): accept, reject and
+	// closing the window only ask (finishAsked), and finishNow ends it.
+	property bool holdsFinish: false
+	signal finishAsked(bool accepted)
 	property bool finishing: false
 	function finish(accepted) {
+		if (dialog.holdsFinish)
+			dialog.finishAsked(accepted)
+		else
+			dialog.finishNow(accepted)
+	}
+	function finishNow(accepted) {
 		dialog.finishing = true
 		dialog.close()
 		dialog.finishing = false
@@ -49,9 +63,15 @@ Window {
 	}
 	function accept() { dialog.finish(true) }
 	function reject() { dialog.finish(false) }
-	onClosing: {
-		if (!dialog.finishing)
-			dialog.rejected()
+	onClosing: (close) => {
+		if (dialog.finishing)
+			return
+		if (dialog.holdsFinish) {
+			close.accepted = false
+			dialog.finishAsked(false)
+			return
+		}
+		dialog.rejected()
 	}
 
 	// Holds the keyboard focus while no control has it, so Tab goes to KeyboardFocus (as the main window's).
@@ -70,7 +90,7 @@ Window {
 
 	Rectangle {
 		anchors.fill: parent
-		color: dialog.darkBase ? Theme.panel : Theme.background
+		color: dialog.baseColor
 		radius: dialog.appFrame ? frame.outerRadius : 0
 	}
 	WindowFrame {
@@ -89,12 +109,12 @@ Window {
 	Text {
 		visible: dialog.appFrame
 		x: dialog.titleTextIndent
-		y: (dialog.titleBarHeight - controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize).height) / 2
+		y: (dialog.titleBarHeight - controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold).height) / 2
 		text: dialog.title
-		color: Theme.text
+		color: dialog.titleColor
 		font.family: Theme.fontFamily
 		font.pixelSize: Theme.mainFontSize
-		font.bold: true
+		font.bold: Theme.interfaceBold
 	}
 	Item {
 		id: body
@@ -106,4 +126,6 @@ Window {
 		frame: frame
 		closeOnly: true
 	}
+
+	RaisedToolTip {}
 }

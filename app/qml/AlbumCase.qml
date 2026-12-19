@@ -11,6 +11,13 @@ Item {
 	required property var caseColors
 	property real windowX: 0
 	property real windowY: 0
+	// What builds its shapes and lights it: the main window's (factory), or another window's own (the recap's).
+	property var caseFactory: factory
+	// The light's field and where the case is in it: the window's, unless the case is painted in a view of its own
+	// (the recap's CaseView: case_finish.paint_case_finish lights the painter's device, the widget painted).
+	property var lightFactory: albumCase.caseFactory
+	property real lightX: albumCase.windowX
+	property real lightY: albumCase.windowY
 	property real angle: 0
 	// Set by the case stage: the flight moving the case, and whether it is coming out of a folder name (fading in).
 	property var flight: null
@@ -36,9 +43,9 @@ Item {
 	// window's width (the depth follows the place across the window); a vertical move just shifts them, so y is left
 	// out and scrolling never rebuilds a case. The case stage rebuilds them itself after setting each flight step;
 	// otherwise they are rebuilt in Qt Quick's polish step, in the frame the change shows in.
-	property var geometry: factory.emptyGeometry()
+	property var geometry: albumCase.caseFactory.emptyGeometry()
 	readonly property var geometryInputs: [albumCase.trayColor, albumCase.windowX, albumCase.width, albumCase.height,
-		albumCase.angle, factory.viewWidth, factory.viewHeight]
+		albumCase.angle, albumCase.caseFactory.viewWidth, albumCase.caseFactory.viewHeight]
 	property var builtInputs: []
 	// Rebuilds the shapes now if anything they depend on changed.
 	function updateGeometry() {
@@ -46,7 +53,7 @@ Item {
 		if (inputs.every((input, index) => input === albumCase.builtInputs[index]))
 			return
 		albumCase.builtInputs = inputs
-		albumCase.geometry = factory.geometry(albumCase.trayColor, albumCase.windowX, 0, albumCase.width, albumCase.height,
+		albumCase.geometry = albumCase.caseFactory.geometry(albumCase.trayColor, albumCase.windowX, 0, albumCase.width, albumCase.height,
 			albumCase.angle)
 	}
 	OncePerFrame {
@@ -77,11 +84,12 @@ Item {
 			geometry: albumCase.geometry
 			caseColors: albumCase.caseColors
 			segments: []
-			scratchImage: factory.scratchUrl(albumCase.key)
-			textureData: factory.texture(albumCase.trayColor, albumCase.artworkUrl)
+			scratchImage: albumCase.caseFactory.scratchUrl(albumCase.key)
+			textureData: albumCase.caseFactory.texture(albumCase.trayColor, albumCase.artworkUrl)
 			shellLayer: false
-			lightOriginX: albumCase.windowX
-			lightOriginY: albumCase.windowY
+			caseFactory: albumCase.lightFactory
+			lightOriginX: albumCase.lightX
+			lightOriginY: albumCase.lightY
 			shadowShift: Qt.point(Theme.floatingShadowX * albumCase.floating, Theme.floatingShadowY * albumCase.floating)
 			shadowShown: albumCase.ownShadow
 		}

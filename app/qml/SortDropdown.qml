@@ -17,8 +17,10 @@ Item {
 	// A key chose another option (QComboBox.keyPressEvent): the holder makes it current, as the list's choice.
 	signal stepped(int index)
 
-	// QComboBox's keys: Up and Down choose the option before or after, Home and Page Up the first, End and Page Down
-	// the last; Space, F4 and Alt+Down open the list. Tab and a press give it the focus.
+	// QComboBox's keys: Home and Page Up choose the first option, End and Page Down the last; Space, F4 and Alt+Down
+	// open the list, and Return and Enter too. The arrows move the focus on to the next control (KeyboardFocus.toward,
+	// the user's design, 2026-12-19: QComboBox's Up and Down choose the option before or after), so an option is
+	// changed from the list. Tab and a press give it the focus.
 	activeFocusOnTab: dropdown.interactive
 	Keys.onPressed: (event) => {
 		KeyboardFocus.handleTab(dropdown, event)
@@ -26,15 +28,15 @@ Item {
 			return
 		const last = dropdown.options.length - 1
 		let wanted = dropdown.currentIndex
-		if (event.key === Qt.Key_Space || event.key === Qt.Key_F4
-				|| (event.key === Qt.Key_Down && (event.modifiers & Qt.AltModifier))) {
+		if (event.key === Qt.Key_Space || event.key === Qt.Key_F4 || event.key === Qt.Key_Return
+				|| event.key === Qt.Key_Enter || (event.key === Qt.Key_Down && (event.modifiers & Qt.AltModifier))) {
 			event.accepted = true
 			dropdown.popupRequested()
 			return
 		}
+		if (KeyboardFocus.toward(dropdown, event) || KeyboardFocus.isArrow(event))
+			return
 		switch (event.key) {
-		case Qt.Key_Up: wanted -= 1; break
-		case Qt.Key_Down: wanted += 1; break
 		case Qt.Key_Home: case Qt.Key_PageUp: wanted = 0; break
 		case Qt.Key_End: case Qt.Key_PageDown: wanted = last; break
 		default: return
@@ -73,10 +75,10 @@ Item {
 	// ButtonTextSizing: the button text size, shrunk until the text fits its room; the holder sets the size the
 	// text buttons share.
 	readonly property int fittedTextSize: controls.fittedButtonTextSize(dropdown.currentText, Theme.fontFamily,
-		Theme.buttonFontSize, dropdown.face, true)
+		Theme.buttonFontSize, dropdown.face, true, Theme.interfaceBold)
 	property int textSize: dropdown.fittedTextSize
 	readonly property var text: controls.buttonText(dropdown.currentText, Theme.fontFamily, dropdown.textSize,
-		dropdown.face, true)
+		dropdown.face, true, Theme.interfaceBold)
 	readonly property color inkColor: dropdown.enabled ? Theme.backgroundAccent
 		: controls.darker(Theme.backgroundAccent, dropdown.disabledDarkerPercent)
 	readonly property color faceColor: dropdown.enabled ? Theme.accent

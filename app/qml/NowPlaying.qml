@@ -37,8 +37,8 @@ Item {
 	readonly property real titleExtraHeight: 4
 
 	// Python's widgets measure in whole pixels (QFontMetrics), so these do too.
-	readonly property var headingMetrics: controls.fontMetrics(Theme.fontFamily, Theme.nowPlayingHeadingFontSize)
-	readonly property var titleMetrics: controls.fontMetrics(Theme.fontFamily, Theme.nowPlayingFontSize)
+	readonly property var headingMetrics: controls.fontMetrics(Theme.fontFamily, Theme.nowPlayingHeadingFontSize, Theme.interfaceBold)
+	readonly property var titleMetrics: controls.fontMetrics(Theme.fontFamily, Theme.nowPlayingFontSize, Theme.interfaceBold)
 
 	readonly property real headingHeight: Math.max(nowPlaying.headingMetrics.height,
 		Math.round((nowPlaying.headingMetrics.height + nowPlaying.headingTopRoom) * nowPlaying.headingFlatten))
@@ -114,7 +114,7 @@ Item {
 		readonly property real middleY: Math.min(Math.max(heading.gapMiddle, heading.edgeRoom), heading.height - heading.edgeRoom)
 		readonly property real middleX: nowPlaying.cover.centerX
 		readonly property var letters: controls.centeredText(heading.text, Theme.fontFamily,
-			Theme.nowPlayingHeadingFontSize, heading.middleX, heading.middleY)
+			Theme.nowPlayingHeadingFontSize, heading.middleX, heading.middleY, Theme.interfaceBold)
 		FilledPath { pathData: heading.letters.path; fill: Theme.text }
 
 		// paint_grips.

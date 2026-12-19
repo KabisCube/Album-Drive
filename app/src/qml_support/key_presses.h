@@ -15,7 +15,9 @@ class KeyPresses : public QObject
 public:
 	explicit KeyPresses(QObject *parent = nullptr);
 
-	// The key goes to the window's focused item, with these modifiers (Qt.ShiftModifier and so on).
+	// The key goes to the window as the system delivers one (QGuiApplicationPrivate::processKeyEvent): the window's
+	// shortcuts are tried first, and the key goes on to the focused item only if none took it. A printable key
+	// carries its character, so text fields type it. Modifiers as Qt.ShiftModifier and so on.
 	Q_INVOKABLE void press(QWindow *window, int key, int modifiers = 0) const;
 	// A left click at the point, in the window's coordinates.
 	Q_INVOKABLE void click(QWindow *window, const QPointF &point) const;

@@ -40,7 +40,7 @@ FramedWindow {
 		Theme.folderVerticalSpacing))
 	readonly property int rowHeight: Math.max(Theme.mainFontSize + picker.rowLeastRoom,
 		Math.max(picker.rowBaseHeight, Theme.mainFontSize * 2 + 1) + picker.rowSpacing)
-	readonly property var rowMetrics: controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize)
+	readonly property var rowMetrics: controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold)
 	readonly property real itemPaddingX: 8
 	readonly property real itemTextMargin: 3
 	readonly property int underlineInset: 2
@@ -209,7 +209,7 @@ FramedWindow {
 	// The status line, word-wrapped, between the list and the actions while it has something to say.
 	readonly property real actionsTop: picker.bottom - picker.buttonHeight
 	readonly property real statusHeight: picker.status === "" ? 0 : controls.wrappedTextHeight(picker.status,
-		Theme.fontFamily, Theme.mainFontSize, picker.innerWidth)
+		Theme.fontFamily, Theme.mainFontSize, picker.innerWidth, Theme.interfaceBold)
 	Text {
 		objectName: "status"
 		visible: picker.status !== ""
@@ -223,7 +223,7 @@ FramedWindow {
 		color: Theme.text
 		font.family: Theme.fontFamily
 		font.pixelSize: Theme.mainFontSize
-		font.bold: true
+		font.bold: Theme.interfaceBold
 	}
 
 	// The folder list (QListWidget, scrolled an item at a time).
@@ -281,7 +281,7 @@ FramedWindow {
 						color: Theme.text
 						font.family: Theme.fontFamily
 						font.pixelSize: Theme.mainFontSize
-						font.bold: true
+						font.bold: Theme.interfaceBold
 					}
 					Rectangle {
 						visible: itemMouse.containsMouse
@@ -292,7 +292,7 @@ FramedWindow {
 						x: item.textLeft + picker.underlineInset
 						y: controls.pythonRound(lineY - picker.underlineThickness / 2)
 						width: controls.pythonRound(Math.min(item.textWidth - 2 * picker.underlineInset,
-							controls.textAdvance(item.shownName, Theme.fontFamily, Theme.mainFontSize)))
+							controls.textAdvance(item.shownName, Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold)))
 						height: picker.underlineThickness
 						radius: (controls.revision, controls.grooveRadius(width, height, picker.underlineRoundness))
 						color: Theme.accent
@@ -317,7 +317,10 @@ FramedWindow {
 			pageStep: picker.layout.pageStep
 			onScrollRequested: (value) => picker.scrollTo(value)
 		}
+		// ScrollEdgeShadows' fades (background_only): painted on the list's background, under the rows' names.
 		EdgeFade {
+			objectName: "topFade"
+			z: -1
 			width: listView.width
 			height: Math.min(picker.fadeHeight, Math.floor(listView.height / 4))
 			atBottom: false
@@ -325,6 +328,8 @@ FramedWindow {
 			color: Theme.background
 		}
 		EdgeFade {
+			objectName: "bottomFade"
+			z: -1
 			readonly property real fadeHeight: Math.min(picker.fadeHeight, Math.floor(listView.height / 4))
 			y: listView.height - fadeHeight
 			width: listView.width

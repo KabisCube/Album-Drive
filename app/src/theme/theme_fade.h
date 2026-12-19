@@ -44,6 +44,12 @@ public:
 	// Fades to the colours of the album with this key (its cover's, or the saved theme's when it has none or the
 	// dynamic theme is off), or to the saved theme for an empty key: nothing playing.
 	Q_INVOKABLE void follow(const QString &albumKey);
+	// set_theme with instant colours: follows the album without a fade (restore_last_session's palette).
+	Q_INVOKABLE void followAtOnce(const QString &albumKey);
+	// The colours shown now, as configure's savedColors map (save_session_palette), and colours shown at once in their
+	// place until the window follows an album (load_session_palette: the window opens in the last run's colours).
+	Q_INVOKABLE QVariantMap shownColors() const;
+	Q_INVOKABLE void showAtOnce(const QVariantMap &colors);
 	// The theme settings (the holder passes them in as they change): the saved theme's colours (a map of background,
 	// text, highlight, accent and backgroundAccent), whether the dynamic theme is on, its brightness ("any", "light"
 	// or "dark") and the fade's length. The window fades to what they give for the album it follows.
@@ -59,6 +65,7 @@ signals:
 
 private:
 	ThemeColors colorsOf(const QString &albumKey);
+	static ThemeColors colorsFrom(const QVariantMap &colors, const ThemeColors &fallback);
 	ThemeColors artworkColorsOf(const QString &albumKey);
 	void show(const ThemeColors &colors);
 	void step(double amount);

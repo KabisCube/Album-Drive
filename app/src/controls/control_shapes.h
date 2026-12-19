@@ -70,6 +70,9 @@ public:
 	// themes.ChunkyCheckBox in a control height tall whose left edge is at windowX: shadow, body (undefined when
 	// pressed), face, faceRect and tick (the check mark's open path, drawn with a 3 px round pen).
 	Q_INVOKABLE QVariantMap checkBox(qreal windowX, qreal height, qreal viewWidth, bool pressed) const;
+	// The text functions below measure and draw in the family's bold face unless bold is false: the Python app's
+	// interface font is bold only when it is the default Album Round (apply_settings' interface_font, Theme's
+	// interfaceBold); its headings and the logo are bold whatever the font.
 	// QFontMetricsF::tightBoundingRect of text in family at pixelSize (normal weight), from its pen origin, as
 	// {x, y, width, height}, and the font's ascent and height (QFontMetricsF).
 	Q_INVOKABLE QVariantMap textInk(const QString &text, const QString &family, int pixelSize) const;
@@ -92,7 +95,7 @@ public:
 	// TimelineSlider.timestamp_path: text's outline in the bold app font at pixelSize, its bounds centred on
 	// (centerX, centerY), as {svg, fillRule}.
 	Q_INVOKABLE QVariantMap textPath(const QString &text, const QString &family, int pixelSize, qreal centerX,
-		qreal centerY) const;
+		qreal centerY, bool bold = true) const;
 	// main.transport_icon's drawing of an icon (play, pause, previous, next, ...) in its 32-unit square: pieces of
 	// {svg, fillRule, filled, strokeWidth}; strokeWidth is -1 for pieces that are only filled.
 	Q_INVOKABLE QVariantList icon(const QString &name) const;
@@ -125,28 +128,32 @@ public:
 	Q_INVOKABLE QVariantMap logo(const QString &text, const QString &family, int pixelSize) const;
 	// How wide a one-line QLabel of text in the bold family at pixelSize asks to be (its sizeHint: QFontMetrics::
 	// boundingRect of the text, which rounds the ink's extent out to whole pixels).
-	Q_INVOKABLE int labelWidth(const QString &text, const QString &family, int pixelSize) const;
+	Q_INVOKABLE int labelWidth(const QString &text, const QString &family, int pixelSize, bool bold = true) const;
 	// QFontMetrics::horizontalAdvance of text in the bold family at pixelSize.
-	Q_INVOKABLE int textAdvance(const QString &text, const QString &family, int pixelSize) const;
+	Q_INVOKABLE int textAdvance(const QString &text, const QString &family, int pixelSize, bool bold = true) const;
 	// How tall text in the bold family at pixelSize is when word-wrapped to width (QFontMetrics::boundingRect with
 	// Qt::TextWordWrap, as a word-wrapped QLabel or list item measures itself): whole lines of the font's height.
-	Q_INVOKABLE int wrappedTextHeight(const QString &text, const QString &family, int pixelSize, int width) const;
+	Q_INVOKABLE int wrappedTextHeight(const QString &text, const QString &family, int pixelSize, int width,
+		bool bold = true) const;
+	// How wide that text is, word-wrapped to width (the widest line: QFontMetrics::boundingRect's width).
+	Q_INVOKABLE int wrappedTextWidth(const QString &text, const QString &family, int pixelSize, int width,
+		bool bold = true) const;
 	// ButtonTextSizing for one button: the largest pixel size up to requested at which text fits its button_text_rect
 	// in face (dropdown: with the arrow's room). The window's text buttons all use the smallest of theirs.
 	Q_INVOKABLE int fittedButtonTextSize(const QString &text, const QString &family, int requested, const QRectF &face,
-		bool dropdown) const;
+		bool dropdown, bool bold = true) const;
 	// A text button's label (ThemedComboBox.paintEvent with draw_centered_text's fit): the outline in the bold family
 	// at pixelSize, centred in button_text_rect of face, elided or shrunk to fit; path ({svg, fillRule}) and textRect.
 	Q_INVOKABLE QVariantMap buttonText(const QString &text, const QString &family, int pixelSize, const QRectF &face,
-		bool dropdown) const;
+		bool dropdown, bool bold = true) const;
 	// A widget's whole-pixel font metrics (QWidget::fontMetrics, a QFontMetrics) of the bold UI font at a size:
 	// height, ascent, descent and capHeight, as the Python app's widgets measure their text.
-	Q_INVOKABLE QVariantMap fontMetrics(const QString &family, int pixelSize) const;
+	Q_INVOKABLE QVariantMap fontMetrics(const QString &family, int pixelSize, bool bold = true) const;
 	// themes.draw_centered_text: text's outline in the bold family at pixelSize, its letters centred across on
 	// centerX and its capitals' middle on centerY, as {svg, fillRule}; inkWidth, the letters' width; capHeight
 	// (QFontMetricsF::capHeight).
 	Q_INVOKABLE QVariantMap centeredText(const QString &text, const QString &family, int pixelSize, qreal centerX,
-		qreal centerY) const;
+		qreal centerY, bool bold = true) const;
 
 	// main.FolderBrowser at the app's frame, a widget width x height with its left edge at windowX, in its own
 	// coordinates. topPadding is its top_padding (set_top_padding). Gives the padding's result: viewport (the folder
@@ -174,11 +181,13 @@ public:
 	// (place_field) and innerWidth, the room between the squares; lineHeight, lineAscent and placeholderIndent, how
 	// QLineEdit sets out its line in the field's font.
 	Q_INVOKABLE QVariantMap searchBarParts(qreal windowX, qreal outerWidth, qreal height, qreal viewWidth, bool pressed,
-		const QString &fieldFamily, int fieldPixelSize) const;
+		const QString &fieldFamily, int fieldPixelSize, bool fieldBold = true) const;
 	// QFontMetrics::elidedText's advance: how wide the bold text is once elided at its right to fit the width.
-	Q_INVOKABLE int elidedTextAdvance(const QString &text, const QString &family, int pixelSize, int width) const;
+	Q_INVOKABLE int elidedTextAdvance(const QString &text, const QString &family, int pixelSize, int width,
+		bool bold = true) const;
 	// QFontMetrics::elidedText in the bold font, its middle left out to fit the width (QLabel's elided paths).
-	Q_INVOKABLE QString middleElidedText(const QString &text, const QString &family, int pixelSize, int width) const;
+	Q_INVOKABLE QString middleElidedText(const QString &text, const QString &family, int pixelSize, int width,
+		bool bold = true) const;
 	// FolderSearchBar: its face's height, the bar's height and the closed bar's width; search_icon_size for the face.
 	Q_INVOKABLE QVariantMap searchBar() const;
 

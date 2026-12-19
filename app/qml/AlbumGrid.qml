@@ -19,6 +19,12 @@ Item {
 		grid.positionViewAtIndex(row, GridView.Center)
 		return true
 	}
+	// QListWidget.scrollToItem: the album scrolled just into sight.
+	function showAlbum(key) {
+		const row = albums.rowOf(key)
+		if (row >= 0)
+			grid.positionViewAtIndex(row, GridView.Contain)
+	}
 	// For Drive.qml.
 	readonly property alias view: grid
 
@@ -100,7 +106,7 @@ Item {
 		easing.type: Easing.OutCubic
 		onFinished: rowSettle.restart()
 	}
-	onScrollValueChanged: rowSettle.restart()
+	onScrollValueChanged: { rowSettle.restart(); albumGrid.refreshHover() }
 	onScrollBarHeldChanged: if (!albumGrid.scrollBarHeld) rowSettle.restart()
 	// snap_to_row: once nothing holds or moves the albums, the nearest row glides to the top.
 	Timer {
@@ -160,6 +166,91 @@ Item {
 		const cell = albumGrid.cells[key]
 		return cell === undefined ? null : cell
 	}
+
+	// AlbumGrid.set_hover: the album under the pointer (its key, "" for none) lifts, grows and turns a random angle up
+	// to the Random rotation either way (Theme.hover*); the one it leaves settles back. Lifting takes liftMs
+	// (OutCubic), turning tiltMs (InOutCubic). A pointer over a case that is away (open or in now playing), off the
+	// cases, or the grid covered (hoverAllowed false: a menu or an open album over it, as Python's grid gets a
+	// leave event then) hovers nothing.
+	property string hoverKey: ""
+	property bool hoverAllowed: true
+	readonly property int liftMs: 180
+	readonly property int tiltMs: 180
+	// random.uniform(-1, 1) for the turn (Drive.qml fixes it to compare with the Python app).
+	property var randomTurn: () => 2 * Math.random() - 1
+	// The pointer's last place over the view, while it is there.
+	property point hoverPoint: Qt.point(NaN, NaN)
+	function setHover(key) {
+		if (key === albumGrid.hoverKey)
+			return
+		const left = albumGrid.cellOf(albumGrid.hoverKey)
+		if (left !== null) {
+			left.animateLift(0)
+			left.animateTilt(0)
+		}
+		albumGrid.hoverKey = key
+		const entered = albumGrid.cellOf(key)
+		if (entered !== null) {
+			entered.animateLift(1)
+			entered.animateTilt(Theme.hoverRotation * albumGrid.randomTurn())
+		}
+	}
+	// indexAt: the album whose cell (the last row's moved to centre it) holds the point, in the view's coordinates.
+	function keyAt(point) {
+		if (isNaN(point.x))
+			return ""
+		const contentPoint = Qt.point(point.x - grid.x, point.y + grid.contentY)
+		for (const key in albumGrid.cells) {
+			const cell = albumGrid.cells[key]
+			const left = cell.x + cell.rowShift
+			if (contentPoint.x >= left && contentPoint.x < left + grid.cellWidth && contentPoint.y >= cell.y
+					&& contentPoint.y < cell.y + grid.cellHeight)
+				return cell.albumCase !== null && !albumGrid.stage.isAway(key) ? key : ""
+		}
+		return ""
+	}
+	// mouseMoveEvent: a real move of the pointer picks the album under it.
+	function pointerMoved(point) {
+		if (point.x === albumGrid.hoverPoint.x && point.y === albumGrid.hoverPoint.y)
+			return
+		albumGrid.hoverPoint = point
+		albumGrid.keyHover = false
+		albumGrid.setHover(albumGrid.hoverAllowed ? albumGrid.keyAt(point) : "")
+	}
+	function pointerLeft() {
+		albumGrid.hoverPoint = Qt.point(NaN, NaN)
+		if (!albumGrid.keyHover)
+			albumGrid.setHover("")
+	}
+	// refresh_hover: when the albums move under a still pointer (a scroll) and another album comes under it, the
+	// hovered one settles and nothing new lifts until the pointer moves ("layout/settings updates must not create
+	// new tilts").
+	function refreshHover() {
+		if (albumGrid.keyHover)
+			return
+		if (albumGrid.hoverKey !== "" && albumGrid.keyAt(albumGrid.hoverPoint) !== albumGrid.hoverKey)
+			albumGrid.setHover("")
+	}
+	onHoverAllowedChanged: if (!albumGrid.hoverAllowed) albumGrid.setHover("")
+	// set_album_scale and hideEvent settle the hovered album.
+	onAlbumScaleChanged: {
+		albumGrid.setHover("")
+		if (albumGrid.keyHover)
+			Qt.callLater(albumGrid.showKeyFocus)
+	}
+	onVisibleChanged: if (!albumGrid.visible) albumGrid.setHover("")
+	// set_hover_options: a new Random rotation turns the turned cases in proportion, at once. A case still turning
+	// goes on to its target in proportion (Python stops it where it is, which can leave a settling case turned).
+	property real appliedRotation: Theme.hoverRotation
+	Connections {
+		target: Theme
+		function onHoverRotationChanged() {
+			const ratio = albumGrid.appliedRotation !== 0 ? Theme.hoverRotation / albumGrid.appliedRotation : 0
+			albumGrid.appliedRotation = Theme.hoverRotation
+			for (const key in albumGrid.cells)
+				albumGrid.cells[key].scaleTilt(ratio)
+		}
+	}
 	// Where each album's case was shown as the model was made again (the sort changed, or the folder was read
 	// again): the new cells' cases glide from there to their own places, as a reflow does. Kept for one reflow's
 	// time, so a cell made later (scrolled to) does not glide from an old place.
@@ -170,6 +261,8 @@ Item {
 	Connections {
 		target: albums
 		function onModelAboutToBeReset() {
+			// clear: the hover belongs to the old cells (a key focus lifts its album again once the new ones are in).
+			albumGrid.hoverKey = ""
 			const places = {}
 			for (const key in albumGrid.cells) {
 				const cell = albumGrid.cells[key]
@@ -179,6 +272,131 @@ Item {
 			albumGrid.placesBefore = places
 			placesExpiry.restart()
 		}
+		function onModelReset() {
+			if (albumGrid.keyHover)
+				Qt.callLater(albumGrid.showKeyFocus)
+		}
+	}
+
+	// Keys (the user's addition, 2026-12-19: Python's event filter swallows them in its grid). Tab gives the grid the
+	// focus; while it came by key (KeyboardFocus.shows) the focused album lifts and turns as a hovered one does, until
+	// the pointer moves. The arrows go to the album beside, above or below (the nearest across, as short rows are
+	// centred), Home and End to the first and last, Page Up and Page Down a view's worth of rows; the grid glides a
+	// whole row at a time to keep it in sight. Return and Enter open it as a click does. A click gives the grid the
+	// focus (on the clicked album) without showing it, as for every control. An arrow at the grid's edge (Left at a
+	// row's start, Right at its end, Up on the top row, Down on the last) goes on to the next control that way
+	// (KeyboardFocus.toward, the user's design).
+	property string focusKey: ""
+	// The hover shows the focused album, not the one under the pointer.
+	property bool keyHover: false
+	readonly property bool showsKeyFocus: KeyboardFocus.shows(grid) && albumGrid.hoverAllowed
+	onShowsKeyFocusChanged: {
+		if (albumGrid.showsKeyFocus) {
+			albumGrid.showKeyFocus()
+		} else if (albumGrid.keyHover) {
+			albumGrid.keyHover = false
+			albumGrid.setHover(albumGrid.hoverAllowed ? albumGrid.keyAt(albumGrid.hoverPoint) : "")
+		}
+	}
+	function rowCountOf(row) { return Math.min(albumGrid.columns, albums.count - row * albumGrid.columns) }
+	function rowShiftOf(row) { return (albumGrid.columns - albumGrid.rowCountOf(row)) * albumGrid.cellWidth / 2 }
+	// Rows in scroll coordinates: row r's cells start topInset + r rows down.
+	function rowTopOf(row) { return albumGrid.topInset + row * albumGrid.cellHeight }
+	function rowSeen(row) {
+		const top = albumGrid.rowTopOf(row)
+		return top + albumGrid.cellHeight > albumGrid.scrollValue && top < albumGrid.scrollValue + albumGrid.height
+	}
+	// The first album of the first row wholly in sight.
+	function firstSeenIndex() {
+		const pitch = Math.max(1, albumGrid.cellHeight)
+		const row = Math.max(0, Math.ceil((albumGrid.scrollValue - albumGrid.topInset) / pitch))
+		return Math.min(albums.count - 1, row * albumGrid.columns)
+	}
+	// The focused album, kept while it is in the folder and in sight; else the first one in sight.
+	function showKeyFocus() {
+		if (albums.count === 0 || !albumGrid.showsKeyFocus)
+			return
+		const index = albums.rowOf(albumGrid.focusKey)
+		if (index < 0 || !albumGrid.rowSeen(Math.floor(index / albumGrid.columns)))
+			albumGrid.focusKey = albums.album(albumGrid.firstSeenIndex()).key
+		albumGrid.keyHover = true
+		albumGrid.setHover(albumGrid.focusKey)
+	}
+	readonly property int pageRows: Math.max(1, Math.floor((albumGrid.height - albumGrid.topInset)
+		/ Math.max(1, albumGrid.cellHeight)))
+	// The album in row targetRow nearest across to the album at index.
+	function nearestInRow(index, targetRow) {
+		const columns = albumGrid.columns
+		const row = Math.floor(index / columns)
+		const middle = albumGrid.rowShiftOf(row) + (index % columns + 0.5) * albumGrid.cellWidth
+		const column = Math.round((middle - albumGrid.rowShiftOf(targetRow)) / albumGrid.cellWidth - 0.5)
+		return targetRow * columns + Math.max(0, Math.min(albumGrid.rowCountOf(targetRow) - 1, column))
+	}
+	// The album a key moves the focus to, or undefined for a key the grid has no use for.
+	function keyTarget(key, index) {
+		const last = albums.count - 1
+		const row = Math.floor(index / albumGrid.columns)
+		const lastRow = Math.floor(last / albumGrid.columns)
+		const toRow = (rowStep) => albumGrid.nearestInRow(index, Math.max(0, Math.min(lastRow, row + rowStep)))
+		switch (key) {
+		case Qt.Key_Left: return index % albumGrid.columns === 0 ? index : index - 1
+		case Qt.Key_Right: return index % albumGrid.columns === albumGrid.rowCountOf(row) - 1 ? index : index + 1
+		case Qt.Key_Up: return toRow(-1)
+		case Qt.Key_Down: return toRow(1)
+		case Qt.Key_PageUp: return toRow(-albumGrid.pageRows)
+		case Qt.Key_PageDown: return toRow(albumGrid.pageRows)
+		case Qt.Key_Home: return 0
+		case Qt.Key_End: return last
+		}
+		return undefined
+	}
+	// The album's case at rest, in the view's coordinates (its cell's place when the cell is not made).
+	function focusedCaseRect(index) {
+		const cell = albumGrid.cellOf(albums.album(index).key)
+		if (cell !== null)
+			return cell.mapToItem(grid, cell.caseX, cell.caseY, cell.caseWidth, cell.caseHeight)
+		const row = Math.floor(index / albumGrid.columns)
+		return Qt.rect(albumGrid.rowShiftOf(row) + index % albumGrid.columns * albumGrid.cellWidth,
+			albumGrid.rowTopOf(row) - albumGrid.scrollValue, albumGrid.cellWidth, albumGrid.cellHeight)
+	}
+	// The grid glides to the nearest whole row that shows the album's row whole.
+	function revealIndex(index) {
+		const row = Math.floor(index / albumGrid.columns)
+		const pitch = Math.max(1, albumGrid.cellHeight)
+		const base = rowGlide.running ? albumGrid.rowGlideTarget : albumGrid.scrollValue
+		let target = base
+		if (base > row * pitch)
+			target = row * pitch
+		else if (base < albumGrid.rowTopOf(row + 1) - albumGrid.height)
+			target = Math.ceil((albumGrid.rowTopOf(row + 1) - albumGrid.height) / pitch) * pitch
+		target = Math.max(0, Math.min(albumGrid.scrollMaximum, target))
+		if (target !== base)
+			albumGrid.glideToRow(target)
+	}
+	function handleKey(event) {
+		if (!albumGrid.hoverAllowed || albums.count === 0)
+			return
+		const shown = albums.rowOf(albumGrid.focusKey)
+		if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+			event.accepted = true
+			if (shown >= 0)
+				albumGrid.albumClicked(shown)
+			return
+		}
+		const index = shown >= 0 ? shown : albumGrid.firstSeenIndex()
+		const target = albumGrid.keyTarget(event.key, index)
+		if (target === undefined)
+			return
+		event.accepted = true
+		if (target === index && KeyboardFocus.isArrow(event)) {
+			KeyboardFocus.toward(grid, event, albumGrid.focusedCaseRect(index))
+			return
+		}
+		KeyboardFocus.byKeys = true
+		albumGrid.focusKey = albums.album(target).key
+		albumGrid.keyHover = true
+		albumGrid.setHover(albumGrid.focusKey)
+		albumGrid.revealIndex(target)
 	}
 	Timer {
 		id: placesExpiry
@@ -242,6 +460,14 @@ Item {
 		// Cases a little outside the view are made ahead (the grid tests' setting), so covers load before they show.
 		cacheBuffer: 1500
 		boundsBehavior: Flickable.StopAtBounds
+		// A focus stop while the albums show (and while it holds the focus: Qt refuses to drop the stop then).
+		activeFocusOnTab: (albumGrid.hoverAllowed && albums.count > 0) || grid.activeFocus
+		keyNavigationEnabled: false
+		Keys.onPressed: (event) => {
+			KeyboardFocus.handleTab(grid, event)
+			if (!event.accepted)
+				albumGrid.handleKey(event)
+		}
 
 		delegate: Item {
 			id: cell
@@ -262,6 +488,52 @@ Item {
 			readonly property real caseY: (cell.height - cell.caseHeight) / 2
 			readonly property bool onScreen: cell.y + cell.height > grid.contentY && cell.y < grid.contentY + grid.height
 			property var albumCase: null
+			// A new address for the cell's album (a handwritten sleeve restyled) goes to its case, unless the case is
+			// away (it then takes its own, CaseStage).
+			onArtworkUrlChanged: if (cell.albumCase !== null && !albumGrid.stage.isAway(cell.key))
+				cell.albumCase.artworkUrl = cell.artworkUrl
+
+			// The hover (AlbumGrid.lifts and tilts): how far the case is lifted (0 to 1) and turned (degrees). The
+			// hovered case is drawn over the others, and a settling one over the resting ones.
+			property real lift: 0
+			property real tilt: 0
+			readonly property bool hoverMoved: cell.lift !== 0 || cell.tilt !== 0
+			z: albumGrid.hoverKey === cell.key ? 2 : cell.hoverMoved ? 1 : 0
+			function animateLift(target) {
+				liftAnimation.stop()
+				liftAnimation.from = cell.lift
+				liftAnimation.to = target
+				liftAnimation.start()
+			}
+			function animateTilt(target) {
+				tiltAnimation.stop()
+				tiltAnimation.from = cell.tilt
+				tiltAnimation.to = target
+				tiltAnimation.start()
+			}
+			function scaleTilt(ratio) {
+				const turning = tiltAnimation.running
+				const target = tiltAnimation.to * ratio
+				tiltAnimation.stop()
+				cell.tilt = cell.tilt * ratio
+				if (turning)
+					cell.animateTilt(target)
+			}
+			NumberAnimation { id: liftAnimation; target: cell; property: "lift"; duration: albumGrid.liftMs; easing.type: Easing.OutCubic }
+			NumberAnimation { id: tiltAnimation; target: cell; property: "tilt"; duration: albumGrid.tiltMs; easing.type: Easing.InOutCubic }
+			// compute_case_geometry, in the content's coordinates (the content's top at 0), where it does not change
+			// as the albums scroll: the case grown and raised by the lift, kept inside the content with its turn,
+			// depth and shadow. Resting cases go through it too, as Python's do.
+			readonly property rect caseRect: {
+				const viewLeft = (albumGrid.x, albumGrid.mapToItem(null, 0, 0).x)
+				return factory.hoverCase(Qt.rect(grid.x + cell.x + cell.rowShift, cell.y - albumGrid.scrollTop,
+					grid.cellWidth, grid.cellHeight), Qt.size(cell.caseWidth, cell.caseHeight), cell.lift,
+					Theme.hoverGrowth, Theme.hoverLift, cell.tilt, viewLeft, albumGrid.viewWidth, 0,
+					albumGrid.scrollMaximum + albumGrid.height)
+			}
+			// Where the case is in the cell.
+			readonly property real shownCaseX: cell.caseRect.x - grid.x - cell.x
+			readonly property real shownCaseY: cell.caseRect.y - (cell.y - albumGrid.scrollTop)
 
 			// AlbumGrid.center_items and advance_reflow: when the grid lays out again with the same albums (the
 			// window resized), a case near the view moves from where it was to its new place, in whole pixels. The
@@ -296,6 +568,11 @@ Item {
 					}
 				}
 				albumGrid.cells[cell.key] = cell
+				// The focused album's cell made after the focus came to it (scrolled to, or the folder made again).
+				if (albumGrid.hoverKey === cell.key) {
+					cell.animateLift(1)
+					cell.animateTilt(Theme.hoverRotation * albumGrid.randomTurn())
+				}
 				if (!albumGrid.stage.isAway(cell.key))
 					cell.adoptCase(albumGrid.stage.gridCase({key: cell.key, trayColor: cell.trayColor, artworkUrl: cell.artworkUrl}))
 			}
@@ -337,16 +614,18 @@ Item {
 
 			function adoptCase(albumCase) {
 				albumCase.parent = shifted
-				albumCase.x = Qt.binding(() => cell.caseX)
-				albumCase.y = Qt.binding(() => cell.caseY)
-				albumCase.width = Qt.binding(() => cell.caseWidth)
-				albumCase.height = Qt.binding(() => cell.caseHeight)
-				albumCase.angle = 0
+				albumCase.x = Qt.binding(() => cell.shownCaseX)
+				albumCase.y = Qt.binding(() => cell.shownCaseY)
+				albumCase.width = Qt.binding(() => cell.caseRect.width)
+				albumCase.height = Qt.binding(() => cell.caseRect.height)
+				albumCase.angle = Qt.binding(() => cell.tilt)
 				albumCase.opacity = 1
 				// The case leans as at its cell's place even while a reflow carries it there: following it would rebuild
 				// every moving case's shapes each frame (about 1.5 ms a case), which made frames late.
-				albumCase.windowX = Qt.binding(() => { grid.contentX; grid.x; cell.x; albumGrid.x; return cell.windowX() })
-				albumCase.windowY = Qt.binding(() => { grid.contentY; cell.y; albumGrid.y; return cell.windowY() })
+				albumCase.windowX = Qt.binding(() => { grid.contentX; grid.x; cell.x; albumGrid.x
+					return cell.windowX() + cell.shownCaseX - cell.caseX })
+				albumCase.windowY = Qt.binding(() => { grid.contentY; cell.y; albumGrid.y
+					return cell.windowY() + cell.shownCaseY - cell.caseY })
 				cell.albumCase = albumCase
 			}
 			function releaseCase() {
@@ -403,7 +682,11 @@ Item {
 					x: cell.rowShift
 					width: cell.width
 					height: cell.height
-					onClicked: albumGrid.albumClicked(cell.index)
+					onClicked: {
+						albumGrid.focusKey = cell.key
+						KeyboardFocus.press(grid)
+						albumGrid.albumClicked(cell.index)
+					}
 				}
 			}
 		}
@@ -413,6 +696,12 @@ Item {
 	Item {
 		width: albumGrid.viewWidth
 		height: albumGrid.height
+		// mouseMoveEvent and leaveEvent: the pointer over the view picks the hovered album.
+		HoverHandler {
+			id: hoverTracker
+			onPointChanged: if (hoverTracker.hovered) albumGrid.pointerMoved(hoverTracker.point.position)
+			onHoveredChanged: if (!hoverTracker.hovered) albumGrid.pointerLeft()
+		}
 		WheelHandler {
 			acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
 			onWheel: (event) => albumGrid.wheel(event.angleDelta.y, event.pixelDelta.y, wheelLog.enabled ? {

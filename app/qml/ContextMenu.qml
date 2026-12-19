@@ -23,12 +23,12 @@ Item {
 	readonly property int itemPaddingY: 8
 	readonly property int itemPaddingX: 14
 	readonly property int textSize: Theme.buttonFontSize
-	readonly property var metrics: controls.fontMetrics(Theme.fontFamily, menu.textSize)
+	readonly property var metrics: controls.fontMetrics(Theme.fontFamily, menu.textSize, Theme.interfaceBold)
 	readonly property int itemHeight: menu.metrics.height + 2 * menu.itemPaddingY
 	// QMenu's item width past the text and its padding (Python's "Open in file manager" item is 212 px wide at 17 px,
 	// measured with reference-app/dump_menu.py).
 	readonly property int itemExtraWidth: 212 - 2 * menu.itemPaddingX
-		- controls.textAdvance("Open in file manager", Theme.fontFamily, 17)
+		- controls.textAdvance("Open in file manager", Theme.defaultFontFamily, 17)
 	// The panel's colour (ThemedMenu.paintEvent: the background 110% darker) and its body's (paint_control).
 	readonly property int panelDarkerPercent: 110
 	readonly property int bodyDarkerPercent: 125
@@ -49,14 +49,14 @@ Item {
 
 	// Every menu is at least as wide as Python's folder menu, so the search field has room in a menu with few items.
 	readonly property int contentWidth: {
-		let widest = controls.textAdvance(folderListing.fileManagerLabel(), Theme.fontFamily, menu.textSize)
+		let widest = controls.textAdvance(folderListing.fileManagerLabel(), Theme.fontFamily, menu.textSize, Theme.interfaceBold)
 		for (const item of menu.items)
-			widest = Math.max(widest, controls.textAdvance(item.text, Theme.fontFamily, menu.textSize))
+			widest = Math.max(widest, controls.textAdvance(item.text, Theme.fontFamily, menu.textSize, Theme.interfaceBold))
 		let room = widest + 2 * menu.itemPaddingX + menu.itemExtraWidth
 		// The sort order's row: its text, the arrow past it, and the padding at both ends.
 		if (menu.albumControls)
 			room = Math.max(room, 2 * menu.itemPaddingX + controls.textAdvance(menu.sortTitle, Theme.fontFamily,
-				menu.textSize) + menu.sortArrowGap + menu.sortArrowSize)
+				menu.textSize, Theme.interfaceBold) + menu.sortArrowGap + menu.sortArrowSize)
 		return room
 	}
 	readonly property var searchSizes: (controls.revision, controls.searchBar())
@@ -74,7 +74,7 @@ Item {
 	readonly property int checkTextRoom: 6
 	readonly property int checkBoxRoom: 42
 	readonly property int checkFaceHeight: Math.max(Theme.scaledButton(menu.checkBoxBase),
-		controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize).height + menu.checkTextRoom)
+		controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold).height + menu.checkTextRoom)
 	readonly property int optionTextLeft: Theme.scaledButton(menu.checkBoxRoom)
 	// From the content's top: the search bar's face, then (on the album grid) the size slider's knob, the controls'
 	// gap between them, and the sort order's row (user's order) the same gap below the knob; the items follow the
@@ -122,7 +122,7 @@ Item {
 	readonly property int sortMenuContentWidth: {
 		let widest = 0
 		for (const option of menu.sortOptions)
-			widest = Math.max(widest, controls.textAdvance(option.label, Theme.fontFamily, menu.textSize))
+			widest = Math.max(widest, controls.textAdvance(option.label, Theme.fontFamily, menu.textSize, Theme.interfaceBold))
 		return menu.optionTextLeft + widest + menu.itemPaddingX
 	}
 	readonly property int sortMenuContentHeight: menu.sortOptions.length * menu.optionPitch - menu.searchGap
@@ -190,12 +190,43 @@ Item {
 		if (item !== undefined && item.enabled !== false)
 			item.action()
 	}
+	// The arrows (the user's design, 2026-12-19): Up and Down go through the menu's rows in order, the search bar,
+	// the album size slider and the sort order's row (the album menu's), then the items, round from the last to the
+	// first as QMenu goes round its items. On an item the search bar keeps the focus, so typing still searches; the
+	// item is the active one (underlined), which Enter triggers.
+	function rowKeys() {
+		const keys = ["search"]
+		if (menu.albumControls)
+			keys.push("zoom", "sort")
+		for (let index = 0; index < menu.items.length; ++index)
+			keys.push(index)
+		return keys
+	}
+	function currentRowKey() {
+		if (zoomSlider.activeFocus)
+			return "zoom"
+		if (sortRow.activeFocus)
+			return "sort"
+		return menu.activeIndex >= 0 ? menu.activeIndex : "search"
+	}
 	function moveActive(step) {
-		const count = menu.items.length
-		if (count === 0)
+		const keys = menu.rowKeys()
+		const current = keys.indexOf(menu.currentRowKey())
+		const next = keys[(Math.max(0, current) + step + keys.length) % keys.length]
+		KeyboardFocus.byKeys = true
+		menu.activeIndex = typeof next === "number" ? next : -1
+		if (next === "zoom")
+			zoomSlider.forceActiveFocus(Qt.TabFocusReason)
+		else if (next === "sort")
+			sortRow.forceActiveFocus(Qt.TabFocusReason)
+		else
+			searchBar.field.forceActiveFocus(Qt.TabFocusReason)
+	}
+	function stepRowsByArrow(event) {
+		if (event.key !== Qt.Key_Up && event.key !== Qt.Key_Down)
 			return
-		menu.activeIndex = menu.activeIndex < 0 ? (step > 0 ? 0 : count - 1)
-			: (menu.activeIndex + step + count) % count
+		event.accepted = true
+		menu.moveActive(event.key === Qt.Key_Up ? -1 : 1)
 	}
 
 	MouseArea {
@@ -263,8 +294,27 @@ Item {
 			maximum: menu.largestScale
 			value: appSettings.albumScale
 			onMoved: (value) => appSettings.albumScale = value
-			Keys.onEscapePressed: menu.close()
+			// Space, Return or Enter to change it with the arrows (the user's design); Up and Down step the rows.
+			editToChange: true
+			navigate: (event) => menu.stepRowsByArrow(event)
+			// Keys' Escape handler runs before the slider's own keys: while it is being changed, Escape is passed on
+			// to end the change (VolumeSlider), and only otherwise closes the menu.
+			Keys.onEscapePressed: (event) => {
+				if (zoomSlider.editing)
+					event.accepted = false
+				else
+					menu.close()
+			}
 			HoverHandler { onHoveredChanged: if (hovered) menu.closeSortMenu() }
+		}
+		// The album size's tooltips (AlbumSizeIcon, change_album_size), moved here with the slider.
+		ToolTipArea {
+			target: zoomIcon
+			text: "Change album size"
+		}
+		ToolTipArea {
+			target: zoomSlider
+			text: "Album size: " + zoomSlider.value + "%"
 		}
 
 		// The sort order's row: its text, and the arrow at its right end; underlined as the menu's active row while its
@@ -288,6 +338,8 @@ Item {
 				} else if (event.key === Qt.Key_Escape) {
 					menu.close()
 					event.accepted = true
+				} else {
+					menu.stepRowsByArrow(event)
 				}
 			}
 			Text {
@@ -300,7 +352,7 @@ Item {
 				color: Theme.text
 				font.family: Theme.fontFamily
 				font.pixelSize: menu.textSize
-				font.bold: true
+				font.bold: Theme.interfaceBold
 			}
 			// The underline, as the items' active one.
 			Rectangle {
@@ -311,7 +363,7 @@ Item {
 					rectCenter + menu.metrics.height / 2 + 1)
 				x: menu.itemPaddingX
 				y: controls.pythonRound(lineY - menu.underlineThickness / 2)
-				width: Math.min(sortRow.textRoom, controls.textAdvance(menu.sortTitle, Theme.fontFamily, menu.textSize))
+				width: Math.min(sortRow.textRoom, controls.textAdvance(menu.sortTitle, Theme.fontFamily, menu.textSize, Theme.interfaceBold))
 				height: menu.underlineThickness
 				radius: (controls.revision, controls.grooveRadius(width, height, menu.underlineRoundness))
 				color: Theme.accent
@@ -451,7 +503,7 @@ Item {
 						color: Theme.text
 						font.family: Theme.fontFamily
 						font.pixelSize: menu.textSize
-						font.bold: true
+						font.bold: Theme.interfaceBold
 					}
 					// The hovered option's underline, as the menu's active item's, under its text.
 					Rectangle {
@@ -460,7 +512,7 @@ Item {
 						x: optionText.x
 						y: controls.pythonRound(lineBottom + 1 - menu.underlineThickness / 2)
 						width: Math.min(optionText.width, controls.textAdvance(option.modelData.label, Theme.fontFamily,
-							menu.textSize))
+							menu.textSize, Theme.interfaceBold))
 						height: menu.underlineThickness
 						radius: (controls.revision, controls.grooveRadius(width, height, menu.underlineRoundness))
 						color: Theme.accent
@@ -491,7 +543,7 @@ Item {
 					color: row.enabledItem ? Theme.text : controls.darker(Theme.text, 120)
 					font.family: Theme.fontFamily
 					font.pixelSize: menu.textSize
-					font.bold: true
+					font.bold: Theme.interfaceBold
 				}
 				// The active item's underline: as wide as its text, at most min(the rect's bottom - 3, its middle
 				// + half a line + 1).
@@ -503,7 +555,7 @@ Item {
 						rectCenter + menu.metrics.height / 2 + 1)
 					x: row.textLeft
 					y: controls.pythonRound(lineY - menu.underlineThickness / 2)
-					width: Math.min(row.textRoom, controls.textAdvance(row.modelData.text, Theme.fontFamily, menu.textSize))
+					width: Math.min(row.textRoom, controls.textAdvance(row.modelData.text, Theme.fontFamily, menu.textSize, Theme.interfaceBold))
 					height: menu.underlineThickness
 					radius: (controls.revision, controls.grooveRadius(width, height, menu.underlineRoundness))
 					color: Theme.accent

@@ -62,6 +62,8 @@ Item {
 	MouseArea {
 		id: mouse
 		anchors.fill: parent
+		// window_frame's title buttons click on a press.
+		onPressed: Sounds.button()
 		onClicked: button.clicked()
 	}
 }

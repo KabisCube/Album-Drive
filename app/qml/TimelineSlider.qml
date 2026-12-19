@@ -31,6 +31,65 @@ Item {
 
 	property bool held: false
 	property int heldValue: 0
+
+	// The keyboard (the user's design, 2026-12-19; Python's timeline takes the focus, and its arrows only move the
+	// knob shown): a stop of the focus chain while there is a track. The arrows move the focus on to the next control
+	// (KeyboardFocus.toward) until Space, Return or Enter start an edit; then Left and Right (and Down and Up) move the
+	// knob seekStepMs, Page Up and Page Down seekPageMs, Home and End to the ends, and Escape, Space, Return or Enter
+	// seek there and go back. The bar keeps Space and Escape from the window's shortcuts (play and pause, back) for
+	// that. Leaving it (Tab, a press elsewhere) seeks too.
+	activeFocusOnTab: timeline.maximum > 0 || timeline.activeFocus
+	readonly property int seekStepMs: 5000
+	readonly property int seekPageMs: 30000
+	property bool editing: false
+	function finishEdit() {
+		timeline.editing = false
+		timeline.seekRequested(timeline.heldValue)
+		timeline.held = false
+	}
+	function isEditKey(event) {
+		return event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+			|| (timeline.editing && event.key === Qt.Key_Escape)
+	}
+	onActiveFocusChanged: if (!timeline.activeFocus && timeline.editing) timeline.finishEdit()
+	Keys.onShortcutOverride: (event) => {
+		if (timeline.isEditKey(event))
+			event.accepted = true
+	}
+	Keys.onPressed: (event) => {
+		KeyboardFocus.handleTab(timeline, event)
+		if (event.accepted)
+			return
+		if (timeline.isEditKey(event)) {
+			event.accepted = true
+			if (event.isAutoRepeat)
+				return
+			if (timeline.editing) {
+				timeline.finishEdit()
+			} else {
+				timeline.heldValue = timeline.value
+				timeline.held = true
+				timeline.editing = true
+			}
+			return
+		}
+		if (!timeline.editing) {
+			KeyboardFocus.toward(timeline, event)
+			return
+		}
+		let wanted = timeline.heldValue
+		switch (event.key) {
+		case Qt.Key_Left: case Qt.Key_Down: wanted -= timeline.seekStepMs; break
+		case Qt.Key_Right: case Qt.Key_Up: wanted += timeline.seekStepMs; break
+		case Qt.Key_PageDown: wanted -= timeline.seekPageMs; break
+		case Qt.Key_PageUp: wanted += timeline.seekPageMs; break
+		case Qt.Key_Home: wanted = timeline.minimum; break
+		case Qt.Key_End: wanted = timeline.maximum; break
+		default: return
+		}
+		event.accepted = true
+		timeline.heldValue = Math.max(timeline.minimum, Math.min(timeline.maximum, wanted))
+	}
 	readonly property int shownValue: timeline.held ? timeline.heldValue : timeline.value
 	readonly property int span: Math.max(1, timeline.width - timeline.handleWidth)
 	readonly property int handleX: controls.sliderPosition(timeline.minimum, timeline.maximum, timeline.shownValue,
@@ -62,7 +121,7 @@ Item {
 		return hours > 0 ? hours + ":" + twoDigits(minutes) + ":" + twoDigits(rest) : minutes + ":" + twoDigits(rest)
 	}
 	readonly property var timePath: controls.textPath(timeline.timeText(timeline.shownValue), Theme.fontFamily,
-		Theme.timelineFontSize, timeline.width / 2, timeline.height / 2)
+		Theme.timelineFontSize, timeline.width / 2, timeline.height / 2, Theme.interfaceBold)
 
 	// seek_to_point
 	function valueAt(pointX) {
@@ -108,6 +167,7 @@ Item {
 	}
 
 	RaisedKnob {
+		id: knob
 		x: timeline.handleX
 		y: timeline.groove.y - timeline.handleAboveGroove
 		width: timeline.handleWidth
@@ -117,9 +177,26 @@ Item {
 		color: Theme.accent
 	}
 
+	// The keyboard focus: across the middle half of the knob's face, near its bottom (as the volume's); across the
+	// whole face while editing.
+	readonly property real knobUnderlineShare: timeline.editing ? 1 : 0.5
+	readonly property real faceBottomGap: 2
+	FocusUnderline {
+		visible: KeyboardFocus.shows(timeline)
+		readonly property rect face: knob.shapes.faceRect
+		start: knob.x + face.x + face.width * (1 - timeline.knobUnderlineShare) / 2
+		span: face.width * timeline.knobUnderlineShare
+		lineBottom: Infinity
+		floor: knob.y + face.y + face.height - timeline.faceBottomGap
+		color: Theme.backgroundAccent
+	}
+
 	MouseArea {
 		anchors.fill: parent
 		onPressed: (mouse) => {
+			// A press takes over from an edit, and gives the bar the focus without showing it.
+			timeline.editing = false
+			KeyboardFocus.press(timeline)
 			timeline.heldValue = timeline.valueAt(mouse.x)
 			timeline.held = true
 			timeline.seekRequested(timeline.heldValue)

@@ -192,6 +192,14 @@ Item {
 		interval: stage.parkedMs
 		onTriggered: stage.dropParked()
 	}
+	// A new ink or size for the handwritten sleeves: the cases out of the grid take their sleeve's new address.
+	Connections {
+		target: sleeves
+		function onRestyled() {
+			for (const key in stage.awayCases)
+				stage.awayCases[key].artworkUrl = sleeves.restyledUrl(stage.awayCases[key].artworkUrl)
+		}
+	}
 	Connections {
 		target: albums
 		function onModelReset() { stage.dropParked() }
@@ -274,6 +282,20 @@ Item {
 		// A case already flying stays in its layer; one resting in the open album or now playing comes up here.
 		if (!stage.inFlight(albumCase))
 			stage.lift(albumCase)
+		return albumCase
+	}
+
+	// The album's case made where holder keeps it (AlbumPresentation.reveal with no origin: an album neither in the
+	// grid nor in now playing appears in its place), as one away from the grid.
+	function caseInPlace(album, holder) {
+		const place = stage.windowRectOf(holder.slot)
+		const albumCase = stage.makeCase({
+			key: album.key, trayColor: album.trayColor, artworkUrl: album.artworkUrl,
+			caseColors: Qt.binding(() => stage.caseColors), floating: holder.caseFloating ?? 0,
+			x: place.x, y: place.y, width: place.width, height: place.height
+		})
+		stage.awayCases[album.key] = albumCase
+		stage.awayRevision += 1
 		return albumCase
 	}
 

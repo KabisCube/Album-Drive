@@ -17,6 +17,15 @@ QtObject {
 	readonly property string defaultFontFamily: "Album Round"
 	readonly property string defaultFontId: "AlbumRound-Bold.ttf"
 	readonly property string systemFontPrefix: "system:"
+	// apply_settings' interface_font: the default Album Round in its Bold style, any other font in its own default
+	// (regular) one. Text follows it, buttons' too (measured: with another font Python's button labels are regular,
+	// the stylesheet's QPushButton font-weight not reaching them); the headings (settingsSection, heading) and the
+	// logo are bold whatever the font, and the track list never is (its font-weight: normal).
+	readonly property bool interfaceBold: (appSettings.revision,
+		String(appSettings.value("ui_font", defaultFontId)).split("::")[0] === defaultFontId)
+	// apply_settings' interface_font: the application font follows the Font setting (InterfaceFont).
+	onFontFamilyChanged: interfaceFont.apply(fontFamily)
+	Component.onCompleted: interfaceFont.apply(fontFamily)
 	readonly property string fontFamily: {
 		appSettings.revision
 		const chosen = String(appSettings.value("ui_font", defaultFontId))
@@ -37,6 +46,11 @@ QtObject {
 	function clamp(value, low, high) {
 		return Math.max(low, Math.min(high, value))
 	}
+	// AlbumGrid.set_hover_options: how a hovered album's case turns at most (degrees, either way at random), grows
+	// (percent) and rises (whole pixels), within Python's limits (NUMERIC_DEFAULTS for the defaults).
+	readonly property real hoverRotation: (appSettings.revision, clamp(setting("hover_rotation", 2.0), 0, 45))
+	readonly property real hoverGrowth: (appSettings.revision, clamp(setting("hover_growth", 1.9), 0, 20))
+	readonly property int hoverLift: (appSettings.revision, clamp(Math.trunc(setting("hover_lift", 2)), 0, 40))
 	// themes.button_scale: the Button size setting (the standard button's face height, 20 to 72 px, 44 by default)
 	// over its default; every control's size takes it (scaledButton: Python's round of a size times it).
 	readonly property real defaultButtonSize: 44
@@ -56,11 +70,11 @@ QtObject {
 	function comboHintWidth(options) {
 		let widest = 0
 		for (const option of options)
-			widest = Math.max(widest, controls.textAdvance(option.label, fontFamily, defaultButtonFontSize))
+			widest = Math.max(widest, controls.textAdvance(option.label, fontFamily, defaultButtonFontSize, interfaceBold))
 		return scaledButton(Math.max(comboLeastTextWidth, widest + comboChevronRoom)) + 2 * controlHeadroom
 	}
 	function comboCurrentTextWidth(text) {
-		return controls.pythonRound(controls.textAdvance(text, fontFamily, buttonFontSize)
+		return controls.pythonRound(controls.textAdvance(text, fontFamily, buttonFontSize, interfaceBold)
 			+ comboCurrentTextRoom * buttonScale) + 2 * controlHeadroom
 	}
 	// update_button_sizes: the transport's faces (TRANSPORT_PLAY_HEIGHT, TRANSPORT_SKIP_HEIGHT) at the scale, kept
@@ -191,6 +205,8 @@ QtObject {
 		return colors
 	}
 	readonly property bool dynamicTheme: (appSettings.revision, settingFlag("artwork_theme_enabled", true))
+	// The General tab's Continuous: past an album's last track the next album in the folder plays (next_album).
+	readonly property bool continuousPlayback: (appSettings.revision, settingFlag("continuous_playback", true))
 	readonly property string themeBrightness: (appSettings.revision, String(appSettings.value("artwork_theme_mode", "any")))
 	readonly property real themeFadeSeconds: (appSettings.revision, setting("theme_fade_seconds", 2.0))
 

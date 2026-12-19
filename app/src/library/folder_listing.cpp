@@ -88,6 +88,11 @@ bool FolderListing::isFolder(const QString &path) const
 	return QFileInfo(path).isDir();
 }
 
+bool FolderListing::isFile(const QString &path) const
+{
+	return QFileInfo(path).isFile();
+}
+
 QString FolderListing::parentFolder(const QString &folder) const
 {
 	QDir directory(folder);

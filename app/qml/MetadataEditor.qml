@@ -85,8 +85,9 @@ FramedWindow {
 		const share = (width - (count - 1) * editor.spacing) / count
 		return Math.round(index * (share + editor.spacing) + share) - editor.cellLeft(index, count, width)
 	}
-	function labelHeight(text, pixelSize, width) {
-		return controls.wrappedTextHeight(text, Theme.fontFamily, pixelSize, width)
+	// bold: the scope heading's (settingsSection's font-weight: bold); otherwise the interface font's weight.
+	function labelHeight(text, pixelSize, width, bold) {
+		return controls.wrappedTextHeight(text, Theme.fontFamily, pixelSize, width, bold ?? Theme.interfaceBold)
 	}
 
 	// The heading (settingsSection) and the hint under it.
@@ -95,7 +96,7 @@ FramedWindow {
 		: "Editing “" + editor.track.title + "”"
 	readonly property string hintText: editor.wholeAlbum ? "Only fields you change will be applied to every track."
 		: editor.track.path
-	readonly property real scopeHeight: editor.labelHeight(editor.scopeText, Theme.settingsHeadingFontSize, editor.innerWidth)
+	readonly property real scopeHeight: editor.labelHeight(editor.scopeText, Theme.settingsHeadingFontSize, editor.innerWidth, true)
 	readonly property real hintHeight: editor.compact ? 0 : editor.labelHeight(editor.hintText, Theme.mainFontSize,
 		editor.innerWidth)
 	Text {
@@ -125,7 +126,7 @@ FramedWindow {
 		color: Theme.text
 		font.family: Theme.fontFamily
 		font.pixelSize: Theme.mainFontSize
-		font.bold: true
+		font.bold: Theme.interfaceBold
 	}
 
 	// From the bottom: the buttons, the write hint, the error details and the status line.
@@ -153,7 +154,7 @@ FramedWindow {
 		color: Theme.text
 		font.family: Theme.fontFamily
 		font.pixelSize: Theme.mainFontSize
-		font.bold: true
+		font.bold: Theme.interfaceBold
 	}
 	ThemedTextArea {
 		objectName: "errorDetails"
@@ -180,13 +181,13 @@ FramedWindow {
 		color: Theme.text
 		font.family: Theme.fontFamily
 		font.pixelSize: Theme.mainFontSize
-		font.bold: true
+		font.bold: Theme.interfaceBold
 	}
 	RaisedButton {
 		id: cancelButton
 		objectName: "cancel"
 		readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily, Theme.buttonFontSize,
-			shapes.faceRect, false)
+			shapes.faceRect, false, Theme.interfaceBold)
 		x: editor.left + editor.cellLeft(0, 2, editor.innerWidth)
 		y: editor.actionsTop
 		width: editor.cellWidth(0, 2, editor.innerWidth)
@@ -202,7 +203,7 @@ FramedWindow {
 		id: saveButton
 		objectName: "save"
 		readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily, Theme.buttonFontSize,
-			shapes.faceRect, false)
+			shapes.faceRect, false, Theme.interfaceBold)
 		x: editor.left + editor.cellLeft(1, 2, editor.innerWidth)
 		y: editor.actionsTop
 		width: editor.cellWidth(1, 2, editor.innerWidth)
@@ -247,11 +248,11 @@ FramedWindow {
 	readonly property real lineEditHeight: 44
 	readonly property real commentHeight: 80
 	readonly property real lyricsHeight: 120
-	readonly property var labelMetrics: controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize)
+	readonly property var labelMetrics: controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold)
 	readonly property real labelColumnWidth: {
 		let widest = 0
 		for (const row of metadata.fieldRows)
-			widest = Math.max(widest, controls.labelWidth(row.label, Theme.fontFamily, Theme.mainFontSize))
+			widest = Math.max(widest, controls.labelWidth(row.label, Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold))
 		return widest
 	}
 	function editorHeight(id) {
@@ -341,7 +342,7 @@ FramedWindow {
 							visible: !editor.narrow
 							x: editor.formMarginX
 							y: row.rowTop
-							width: controls.labelWidth(row.modelData.label, Theme.fontFamily, Theme.mainFontSize)
+							width: controls.labelWidth(row.modelData.label, Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold)
 							height: editor.formLabelBoxHeight
 							color: Theme.background
 						}
@@ -354,7 +355,7 @@ FramedWindow {
 							color: Theme.text
 							font.family: Theme.fontFamily
 							font.pixelSize: Theme.mainFontSize
-							font.bold: true
+							font.bold: Theme.interfaceBold
 						}
 						ThemedField {
 							visible: !row.modelData.multiline
@@ -454,7 +455,7 @@ FramedWindow {
 				color: Theme.text
 				font.family: Theme.fontFamily
 				font.pixelSize: Theme.mainFontSize
-				font.bold: true
+				font.bold: Theme.interfaceBold
 			}
 		}
 		Text {
@@ -468,13 +469,13 @@ FramedWindow {
 			color: Theme.text
 			font.family: Theme.fontFamily
 			font.pixelSize: Theme.mainFontSize
-			font.bold: true
+			font.bold: Theme.interfaceBold
 		}
 		RaisedButton {
 			id: replaceButton
 			objectName: "replaceArtwork"
 			readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily,
-				Theme.buttonFontSize, shapes.faceRect, false)
+				Theme.buttonFontSize, shapes.faceRect, false, Theme.interfaceBold)
 			x: editor.cellLeft(0, 2, artworkPage.width)
 			y: artworkPage.buttonsTop
 			width: editor.cellWidth(0, 2, artworkPage.width)
@@ -490,7 +491,7 @@ FramedWindow {
 			id: removeArtworkButton
 			objectName: "removeArtwork"
 			readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily,
-				Theme.buttonFontSize, shapes.faceRect, false)
+				Theme.buttonFontSize, shapes.faceRect, false, Theme.interfaceBold)
 			x: editor.cellLeft(1, 2, artworkPage.width)
 			y: artworkPage.buttonsTop
 			width: editor.cellWidth(1, 2, artworkPage.width)
@@ -528,7 +529,7 @@ FramedWindow {
 			color: Theme.text
 			font.family: Theme.fontFamily
 			font.pixelSize: Theme.mainFontSize
-			font.bold: true
+			font.bold: Theme.interfaceBold
 		}
 		TagTable {
 			id: tagTable
@@ -545,7 +546,7 @@ FramedWindow {
 			id: addTagButton
 			objectName: "addTag"
 			readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily,
-				Theme.buttonFontSize, shapes.faceRect, false)
+				Theme.buttonFontSize, shapes.faceRect, false, Theme.interfaceBold)
 			x: editor.cellLeft(0, 3, tagsPage.width)
 			y: tagsPage.buttonsTop
 			width: editor.cellWidth(0, 3, tagsPage.width)
@@ -561,7 +562,7 @@ FramedWindow {
 			id: editTagButton
 			objectName: "editTag"
 			readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily,
-				Theme.buttonFontSize, shapes.faceRect, false)
+				Theme.buttonFontSize, shapes.faceRect, false, Theme.interfaceBold)
 			x: editor.cellLeft(1, 3, tagsPage.width)
 			y: tagsPage.buttonsTop
 			width: editor.cellWidth(1, 3, tagsPage.width)
@@ -580,7 +581,7 @@ FramedWindow {
 			id: removeTagButton
 			objectName: "removeTag"
 			readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily,
-				Theme.buttonFontSize, shapes.faceRect, false)
+				Theme.buttonFontSize, shapes.faceRect, false, Theme.interfaceBold)
 			x: editor.cellLeft(2, 3, tagsPage.width)
 			y: tagsPage.buttonsTop
 			width: editor.cellWidth(2, 3, tagsPage.width)

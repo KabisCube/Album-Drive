@@ -11,23 +11,37 @@
 #include "case/case_factory.h"
 #include "case/case_images.h"
 #include "case/open_album_layout.h"
+#include "case/sleeve_store.h"
 #include "controls/control_shapes.h"
 #include "library/album_list_model.h"
 #include "library/folder_browser.h"
 #include "library/folder_listing.h"
 #include "library/folder_search.h"
+#include "playback/desktop_media.h"
+#include "playback/interface_sounds.h"
 #include "playback/playback.h"
 #include "settings/app_settings.h"
+#include "settings/ui_scale.h"
+#include "stats/listening_stats.h"
+#include "stats/recap_albums.h"
+#include "playback/recap_music.h"
 #include "theme/theme_fade.h"
+#include "interface_font.h"
+#include "user_input.h"
+#include "window_place.h"
 #include "wheel_log.h"
 
 #include <QCommandLineParser>
+#include <QFont>
 #include <QFontDatabase>
+#include <QResource>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
 #include <QDir>
+
+#include <algorithm>
 
 namespace {
 const QString kUiFontFile = QStringLiteral(":/fonts/AlbumRound-Bold.ttf");
@@ -35,11 +49,20 @@ const QString kUiFontFile = QStringLiteral(":/fonts/AlbumRound-Bold.ttf");
 // fallback), by their path under assets/fonts, which is the setting's value for them.
 const QStringList kBundledFontPaths{QStringLiteral("handwriting/AlbumMarker01-Regular.ttf"),
 	QStringLiteral("handwriting/AlbumMarker02-Regular.ttf"), QStringLiteral("handwriting/AlbumMarker03-Regular.ttf")};
+// font_support.load_round_fallbacks and font_families: Album Round's fallback for the characters it lacks.
+const QString kRoundFallbackFile = QStringLiteral(":/fonts/cjk/ResourceHanRoundedSC-Bold.ttf");
+const QString kRoundFamily = QStringLiteral("Album Round");
 const QString kFontResourceFolder = QStringLiteral(":/fonts/");
+const QString kHandwritingFolder = QStringLiteral("handwriting/");
+// themes.VOLUME_DEFAULT, and the slider's range (a percentage).
+constexpr int kDefaultVolumePercent = 100;
+constexpr int kFullVolumePercent = 100;
 }
 
 int main(int argc, char **argv)
 {
+	// Qt reads its scale factor only while the application starts, so this must come first.
+	UiScale::applyBeforeApp();
 	QGuiApplication app(argc, argv);
 	QGuiApplication::setApplicationName(QStringLiteral("Album Drive"));
 	QGuiApplication::setApplicationVersion(QStringLiteral(ALBUM_DRIVE_VERSION));
@@ -66,6 +89,23 @@ int main(int argc, char **argv)
 
 	if (QFontDatabase::addApplicationFont(kUiFontFile) < 0)
 		qWarning("Could not load %s", qPrintable(kUiFontFile));
+	// Python gives the app font the families [Album Round, the fallback]; a substitute joins every Album Round
+	// font's fallback list the same way (QFontDatabase's familyList), QML's text included.
+	// Read where it lies in the program's resources (stored uncompressed): addApplicationFont would copy all 28 MB.
+	const QResource roundFallbackResource(kRoundFallbackFile);
+	const int roundFallback = roundFallbackResource.isValid()
+			&& roundFallbackResource.compressionAlgorithm() == QResource::NoCompression
+		? QFontDatabase::addApplicationFontFromData(QByteArray::fromRawData(
+			reinterpret_cast<const char *>(roundFallbackResource.data()), qsizetype(roundFallbackResource.size())))
+		: QFontDatabase::addApplicationFont(kRoundFallbackFile);
+	const QStringList roundFallbacks = roundFallback < 0 ? QStringList()
+		: QFontDatabase::applicationFontFamilies(roundFallback);
+	if (roundFallback < 0)
+		qWarning("Could not load %s", qPrintable(kRoundFallbackFile));
+	QFont::insertSubstitutions(kRoundFamily, roundFallbacks);
+	// load_app_font: Album Round until the Font setting is read (Theme applies it).
+	InterfaceFont interfaceFont(roundFallbacks);
+	interfaceFont.apply(kRoundFamily);
 	// Each bundled font as {id, family}: a file with more than one family gives each its own id (path::family).
 	QVariantList bundledFonts;
 	for (const QString &path : kBundledFontPaths) {
@@ -81,7 +121,19 @@ int main(int argc, char **argv)
 	}
 
 	ArtworkStore artworks;
-	AlbumListModel albums(&artworks);
+	// font_support.load_handwriting_fonts: the marker fonts, sorted by path, for the sleeves of albums without art.
+	QList<HandwritingFont> handwritingFonts;
+	for (const QVariant &bundled : bundledFonts) {
+		const QVariantMap font = bundled.toMap();
+		const QString path = font.value(QStringLiteral("id")).toString();
+		if (!path.startsWith(kHandwritingFolder))
+			continue;
+		const QString family = font.value(QStringLiteral("family")).toString();
+		const QStringList styles = QFontDatabase::styles(family);
+		handwritingFonts.append({path.mid(kHandwritingFolder.size()), family, styles.isEmpty() ? QString() : styles.first()});
+	}
+	SleeveStore sleeves(handwritingFonts);
+	AlbumListModel albums(&artworks, &sleeves);
 	FolderBrowser folders;
 	FolderListing folderListing;
 	FolderSearch folderSearch;
@@ -98,12 +150,43 @@ int main(int argc, char **argv)
 	OpenAlbumLayout openLayout;
 	// ALBUM_DRIVE_WHEEL_LOG: the scroll diagnostic (off unless set).
 	WheelLog wheelLog;
+	// The interface's sounds; silent in the development checks, which run on the user's own speakers.
+	InterfaceSounds interfaceSounds;
+	interfaceSounds.setAudible(!parser.isSet(driveOption));
+
+	// Made before the engine, so they outlive the window that uses them.
+	// Anything pressed, turned or touched (restoring the last run's place stops at once).
+	UserInput userInput;
+	// The system's media controls (MPRIS on Linux). Without a screen there is no desktop to show them, and the
+	// development checks stay off the bus but for the route that checks them.
+	DesktopMedia desktopMedia(&artworks);
+	QObject::connect(&playback, &Playback::positionChanged, &desktopMedia,
+		[&desktopMedia, &playback] { desktopMedia.positionMoved(playback.positionMs()); });
+	if (QGuiApplication::platformName() != QLatin1String("offscreen")
+		&& (!parser.isSet(driveOption) || parser.value(routeOption) == QLatin1String("mpris")))
+		desktopMedia.start();
+	WindowPlace windowPlace;
+	UiScale uiScale;
+	// The plays counted for the settings' Stats tab; the development checks count none but the route that checks it.
+	ListeningStats listeningStats(&playback, &settings,
+		!parser.isSet(driveOption) || parser.value(routeOption) == QLatin1String("stats"));
+	// The recap: its cases' covers (kept apart from the grid's), and its music over the album's.
+	ArtworkStore recapArtworks;
+	RecapAlbums recapAlbums(&recapArtworks, &sleeves);
+	RecapMusic recapMusic(&playback);
+	// The recap's case is shaped across the recap's own window (themes.control_offset maps it there).
+	CaseFactory recapFactory;
+	// Its light: the case view's own (paint_case_finish lights the widget it paints).
+	CaseFactory recapLight;
 
 	QQmlApplicationEngine engine;
 	// The engine owns and deletes the providers.
 	engine.addImageProvider(QStringLiteral("artwork"), new ArtworkImages(&artworks));
 	engine.addImageProvider(QStringLiteral("scratches"), new ScratchImages);
+	engine.addImageProvider(QLatin1String(RecapAlbums::kImageProvider), new ArtworkImages(&recapArtworks));
+	engine.addImageProvider(QStringLiteral("sleeve"), new SleeveImages(&sleeves));
 	engine.rootContext()->setContextProperty(QStringLiteral("albums"), &albums);
+	engine.rootContext()->setContextProperty(QStringLiteral("sleeves"), &sleeves);
 	engine.rootContext()->setContextProperty(QStringLiteral("folders"), &folders);
 	engine.rootContext()->setContextProperty(QStringLiteral("folderListing"), &folderListing);
 	engine.rootContext()->setContextProperty(QStringLiteral("folderSearch"), &folderSearch);
@@ -115,11 +198,28 @@ int main(int argc, char **argv)
 	engine.rootContext()->setContextProperty(QStringLiteral("openLayout"), &openLayout);
 	engine.rootContext()->setContextProperty(QStringLiteral("bundledFonts"), bundledFonts);
 	engine.rootContext()->setContextProperty(QStringLiteral("wheelLog"), &wheelLog);
+	engine.rootContext()->setContextProperty(QStringLiteral("interfaceSounds"), &interfaceSounds);
 	engine.rootContext()->setContextProperty(QStringLiteral("driveFolder"), parser.value(driveOption));
 	engine.rootContext()->setContextProperty(QStringLiteral("driveFrames"), parser.isSet(framesOption));
 	engine.rootContext()->setContextProperty(QStringLiteral("driveRoute"), parser.value(routeOption));
-	if (parser.isSet(driveOption))
-		playback.setVolume(0);
+	// The volume the last run ended with (PlayerWindow: volume, VOLUME_DEFAULT), through audio_levels.volume_gain's
+	// square-law taper; silent in the development checks.
+	const double volumeShare = std::clamp(settings.value(QStringLiteral("volume"), kDefaultVolumePercent).toDouble(),
+		0.0, double(kFullVolumePercent)) / kFullVolumePercent;
+	playback.setVolume(parser.isSet(driveOption) ? 0 : volumeShare * volumeShare);
+	engine.rootContext()->setContextProperty(QStringLiteral("userInput"), &userInput);
+	engine.rootContext()->setContextProperty(QStringLiteral("desktopMedia"), &desktopMedia);
+	engine.rootContext()->setContextProperty(QStringLiteral("windowPlace"), &windowPlace);
+	engine.rootContext()->setContextProperty(QStringLiteral("uiScale"), &uiScale);
+	engine.rootContext()->setContextProperty(QStringLiteral("interfaceFont"), &interfaceFont);
+	engine.rootContext()->setContextProperty(QStringLiteral("listeningStats"), &listeningStats);
+	engine.rootContext()->setContextProperty(QStringLiteral("recapAlbums"), &recapAlbums);
+	engine.rootContext()->setContextProperty(QStringLiteral("recapMusic"), &recapMusic);
+	engine.rootContext()->setContextProperty(QStringLiteral("recapFactory"), &recapFactory);
+	engine.rootContext()->setContextProperty(QStringLiteral("recapLight"), &recapLight);
+	// show_pending_recap at start and every minute; not in the development checks but for the route that checks it.
+	engine.rootContext()->setContextProperty(QStringLiteral("recapChecks"),
+		!parser.isSet(driveOption) || parser.value(routeOption) == QLatin1String("recap"));
 	QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); },
 		Qt::QueuedConnection);
 	// The app's own frame has rounded corners, which need a see-through window; it has to be asked for before the
@@ -129,5 +229,8 @@ int main(int argc, char **argv)
 	// own: Qt Quick's adds coloured fringes to the letters and differs from the Python app's text.
 	QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
 	engine.loadFromModule("AlbumDrive", "Main");
-	return app.exec();
+	const int exitCode = app.exec();
+	// Restarting only now means the closing window has saved and synced every setting.
+	uiScale.restartIfRequested();
+	return exitCode;
 }

@@ -4,7 +4,9 @@
 // finish (PlayerWindow.finish_playback). The album is the map AlbumListModel::album gives.
 #pragma once
 
+#include <QAudioDevice>
 #include <QAudioOutput>
+#include <QMediaDevices>
 #include <QMediaPlayer>
 #include <QObject>
 #include <QVariantMap>
@@ -21,6 +23,8 @@ class Playback : public QObject
 	Q_PROPERTY(qreal volume READ volume WRITE setVolume NOTIFY volumeChanged)
 	// Whether the current track can be moved through (QMediaPlayer::isSeekable).
 	Q_PROPERTY(bool seekable READ seekable NOTIFY seekableChanged)
+	// The audio_output_device setting: the chosen output's id as hex, "" for the system's default.
+	Q_PROPERTY(QString outputDevice READ outputDevice WRITE setOutputDevice NOTIFY outputDeviceChanged)
 
 public:
 	explicit Playback(QObject *parent = nullptr);
@@ -34,14 +38,27 @@ public:
 	bool seekable() const;
 	qreal volume() const;
 	void setVolume(qreal volume);
+	QString outputDevice() const { return m_outputDevice; }
+	void setOutputDevice(const QString &outputDevice);
+	// The output the music plays on now: its id as hex (as the setting holds it) and its name.
+	Q_INVOKABLE QVariantMap currentOutput() const;
 
 	Q_INVOKABLE void playAlbum(const QVariantMap &album, int trackIndex);
+	// restore_last_session's play_index(autoplay=False): the album's track made current without playing, at
+	// positionMs once it has loaded (no further than its last millisecond, as finish_resume_seek).
+	Q_INVOKABLE void cueAlbum(const QVariantMap &album, int trackIndex, qint64 positionMs);
+	// save_session's position: where the current track is, or the place it is still waiting to move to.
+	Q_INVOKABLE qint64 savedPositionMs() const;
 	Q_INVOKABLE void togglePlay();
 	Q_INVOKABLE void next();
 	Q_INVOKABLE void previous();
 	Q_INVOKABLE void seek(qint64 positionMs);
 	// Stops and forgets the album, as when the last album has played out.
 	Q_INVOKABLE void finish();
+	// The recap's music (RecapMusic) pauses the album under it and plays it again after, on the same output.
+	void pause();
+	void resume();
+	QAudioDevice audioDevice() const { return m_output.device(); }
 	// prepare_metadata_save: when the current track is one of these files, lets go of it (paused, no source) so its
 	// tags can be written, remembering where it was and whether it played.
 	Q_INVOKABLE void releaseForSave(const QStringList &paths);
@@ -58,6 +75,12 @@ signals:
 	void durationChanged();
 	void volumeChanged();
 	void seekableChanged();
+	void outputDeviceChanged();
+	// play_index: a track was made current to play (or cued paused); the listening stats count from here. Not sent
+	// for Previous restarting the track, which only moves to its start, or for a tag save reopening it.
+	void trackStarted();
+	// finish_playback: nothing is current any more.
+	void stopped();
 	// Next went past the album's last track; playedOut is true when the track ended by itself rather than Next
 	// being pressed.
 	void albumEnded(bool playedOut);
@@ -65,9 +88,14 @@ signals:
 private:
 	void play(int trackIndex);
 	QVariantList tracks() const;
+	// refresh_audio_output: the music moves to the chosen output (or the default, when it is gone or none is chosen),
+	// keeping the track, its place, the volume and whether it plays.
+	void updateOutput();
 
 	QMediaPlayer m_player;
 	QAudioOutput m_output;
+	QMediaDevices m_devices;
+	QString m_outputDevice;
 	QVariantMap m_album;
 	int m_trackIndex = -1;
 	// The track let go of for a tag save: its path, place and whether it was playing.

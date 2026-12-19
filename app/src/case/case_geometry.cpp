@@ -196,14 +196,64 @@ QVariantMap emptyCaseGeometry()
 		{QStringLiteral("scratchArea"), rectMap(nothing)}, {QStringLiteral("scratchOverlaySide"), kScratchOverlaySide}};
 }
 
+double caseDepth(double width) { return kCaseDepth * width / kDefaultGridCaseWidth; }
+double caseShadowDepth(double width) { return kCaseShadowDepth * width / kDefaultGridCaseWidth; }
+
+QRectF hoverCaseRect(const QRectF &cell, const QSizeF &size, double lift, double growthPercent, double liftPixels,
+	double angle, double viewLeft, double viewWidth, double contentTop, double contentHeight, double windowWidth)
+{
+	// The content's edges a case keeps clear of: 2 px at the top and sides, 8 at the bottom.
+	constexpr double kEdgeClearance = 2;
+	constexpr double kBottomClearance = 8;
+	constexpr double kPercent = 100;
+	const QTransform turn = QTransform().rotate(angle);
+	// The case's turned rect, its depth leaning it (themes.control_offset), and its shadow (control_shadow).
+	auto boundsOf = [&](const QRectF &rect) {
+		QRectF bounds = turn.mapRect(QRectF(-rect.width() / 2, -rect.height() / 2, rect.width(), rect.height()));
+		bounds.translate(rect.center());
+		const double depth = caseDepth(rect.width());
+		const double across = std::clamp(1 - 2 * (viewLeft + rect.center().x()) / std::max(1.0, windowWidth), -1.0, 1.0);
+		const QPointF depthOffset = turn.map(-QPointF(across * depth, depth));
+		bounds = bounds.united(bounds.translated(depthOffset));
+		return bounds.united(bounds.translated(controlShadow(caseShadowDepth(rect.width()))));
+	};
+	const double scale = 1 + growthPercent / kPercent * lift;
+	QRectF rect(0, 0, size.width() * scale, size.height() * scale);
+	rect.moveCenter(cell.center());
+	rect.translate(0, -liftPixels * lift);
+	QRectF bounds = boundsOf(rect);
+	// Protect the edges of the whole album grid, not the moving view: every case moves by exactly the scroll.
+	const QRectF content = QRectF(0, contentTop, viewWidth, contentHeight).adjusted(kEdgeClearance, kEdgeClearance,
+		-kEdgeClearance, -kBottomClearance);
+	QRectF base(0, 0, size.width(), size.height());
+	base.moveCenter(cell.center());
+	const bool fitsX = base.left() >= 0 && base.right() <= viewWidth;
+	const bool fitsY = base.top() >= contentTop && base.bottom() <= contentTop + contentHeight;
+	const double factor = std::min({1.0, fitsX ? content.width() / bounds.width() : 1.0,
+		fitsY ? content.height() / bounds.height() : 1.0});
+	if (factor < 1) {
+		const QPointF center = rect.center();
+		rect.setSize(rect.size() * factor);
+		rect.moveCenter(center);
+		bounds = boundsOf(rect);
+	}
+	double dx = 0;
+	double dy = 0;
+	if (fitsX)
+		dx = std::max(0.0, content.left() - bounds.left()) - std::max(0.0, bounds.right() - content.right());
+	if (fitsY)
+		dy = std::max(0.0, content.top() - bounds.top()) - std::max(0.0, bounds.bottom() - content.bottom());
+	return rect.translated(dx, dy);
+}
+
 QVariantMap buildCaseGeometry(const QRectF &rect, double angle, const QSizeF &view, const QColor &tray)
 {
 	const double viewWidth = view.width();
 
 	// case_shell.paint_cd_case. The case is drawn rotated about rect's centre; QML rotates an item placed
 	// at rect, so every path here is relative to rect's top left.
-	const double depth = kCaseDepth * rect.width() / kDefaultGridCaseWidth;
-	const double shadowDepth = kCaseShadowDepth * rect.width() / kDefaultGridCaseWidth;
+	const double depth = caseDepth(rect.width());
+	const double shadowDepth = caseShadowDepth(rect.width());
 	// themes.control_offset with the view as the window, as the album grid's viewport is.
 	const double acrossWindow = std::max(-1.0, std::min(1.0, 1 - 2 * rect.center().x() / std::max(1.0, viewWidth)));
 	const QPointF offset(acrossWindow * depth, depth);
@@ -395,10 +445,7 @@ QVariantMap buildCaseTexture(const QColor &tray, const QString &artworkUrl)
 		stripeData += QStringLiteral("M %1 %2 L %3 %4 ").arg(svgNumber(from.x), svgNumber(from.y), svgNumber(to.x), svgNumber(to.y));
 	}
 
-	// case_loader.SLEEVE_BOX: the sleeve grown out to whole texture pixels and one more, under the rim.
-	const QRectF sleeveInPixels = toPixels.mapRect(sleeve);
-	const double box[4] = {std::floor(sleeveInPixels.left()) - 1, std::floor(sleeveInPixels.top()) - 1,
-		std::ceil(sleeveInPixels.right()) + 1, std::ceil(sleeveInPixels.bottom()) + 1};
+	const QRectF sleeveBox = textureSleeveBox();
 	return {
 		{QStringLiteral("width"), textureWidth},
 		{QStringLiteral("height"), textureHeight},
@@ -408,9 +455,28 @@ QVariantMap buildCaseTexture(const QColor &tray, const QString &artworkUrl)
 		{QStringLiteral("stripeColor"), tray.lighter(kStripeLighterPercent).name(QColor::HexArgb)},
 		{QStringLiteral("artwork"), artworkUrl},
 		// case_loader.SLEEVE_BOX: where the art is pasted, as left, top, right, bottom texture pixels.
-		{QStringLiteral("artworkRect"), QVariantMap{{QStringLiteral("x"), box[0]}, {QStringLiteral("y"), box[1]},
-			{QStringLiteral("width"), box[2] - box[0]}, {QStringLiteral("height"), box[3] - box[1]}}},
+		{QStringLiteral("artworkRect"), QVariantMap{{QStringLiteral("x"), sleeveBox.x()}, {QStringLiteral("y"),
+			sleeveBox.y()}, {QStringLiteral("width"), sleeveBox.width()}, {QStringLiteral("height"), sleeveBox.height()}}},
 	};
+}
+
+QRectF textureSleeveRect()
+{
+	return sleeveRect(QRectF(0, 0, kCaseWidth, kCaseHeight));
+}
+
+double texturePixelsPerUnit()
+{
+	return kCasePixmapWidth / kCaseWidth;
+}
+
+QRectF textureSleeveBox()
+{
+	const QRectF sleeveInPixels = QTransform::fromScale(texturePixelsPerUnit(), texturePixelsPerUnit())
+		.mapRect(textureSleeveRect());
+	const double left = std::floor(sleeveInPixels.left()) - 1;
+	const double top = std::floor(sleeveInPixels.top()) - 1;
+	return QRectF(left, top, std::ceil(sleeveInPixels.right()) + 1 - left, std::ceil(sleeveInPixels.bottom()) + 1 - top);
 }
 
 QColor trayOrDefault(const QString &trayColor)

@@ -19,7 +19,7 @@ Rectangle {
 	// QLineEdit.paintEvent: the line (a QFontMetrics height) starts in the padded rect less QLineEditPrivate's 1 px
 	// vertical margin, half the room left above it, rounded down.
 	readonly property real lineEditVerticalMargin: 1
-	readonly property var metrics: controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize)
+	readonly property var metrics: controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold)
 	readonly property real textTop: field.padding + field.lineEditVerticalMargin + Math.floor((field.height
 		- 2 * field.padding - 2 * field.lineEditVerticalMargin - field.metrics.height + 1) / 2)
 	// text_style: QLineEdit { placeholder-text-color: disabled_text_color(textColor) }, the text 120 % darker (the
@@ -44,7 +44,7 @@ Rectangle {
 		selectByMouse: true
 		font.family: Theme.fontFamily
 		font.pixelSize: Theme.mainFontSize
-		font.bold: true
+		font.bold: Theme.interfaceBold
 		onAccepted: field.accepted()
 		// QLineEdit's focus: Tab moves on from it (it takes no Tab of its own).
 		activeFocusOnTab: true

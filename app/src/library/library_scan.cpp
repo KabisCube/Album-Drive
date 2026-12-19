@@ -222,6 +222,12 @@ QString folderArtist(const QString &folder)
 	return candidate;
 }
 
+QByteArray trackArt(const QString &path)
+{
+	const TagReport report = readTags(path);
+	return report.artwork.size() <= kMaxArtBytes ? report.artwork : QByteArray();
+}
+
 QByteArray folderArt(const QString &folder)
 {
 	static const QRegularExpression front(QStringLiteral("(?:^|[^a-z])front(?:cover)?(?:$|[^a-z])"));

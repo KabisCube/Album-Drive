@@ -1,5 +1,6 @@
 #include "album_list_model.h"
 
+#include "case/sleeve_store.h"
 #include "case/tray_color.h"
 #include "library/folder_search.h"
 
@@ -36,11 +37,26 @@ QByteArray ArtworkStore::artwork(const QString &key) const
 	return m_artworks.value(key);
 }
 
-AlbumListModel::AlbumListModel(ArtworkStore *artworks, QObject *parent)
-	: QAbstractListModel(parent), m_artworks(artworks)
+AlbumListModel::AlbumListModel(ArtworkStore *artworks, SleeveStore *sleeves, QObject *parent)
+	: QAbstractListModel(parent), m_artworks(artworks), m_sleeves(sleeves)
 {
+	// A new ink or size gives every sleeve a new address (the covers' stay as they were).
+	connect(m_sleeves, &SleeveStore::restyled, this, [this] {
+		if (!m_shown.isEmpty())
+			emit dataChanged(index(0), index(int(m_shown.size()) - 1), {ArtworkUrlRole});
+	});
 	connect(&m_watcher, &QFutureWatcher<QVector<ScannedAlbum>>::finished, this, &AlbumListModel::finished);
 	connect(&m_refreshWatcher, &QFutureWatcher<QVector<ScannedAlbum>>::finished, this, &AlbumListModel::refreshFinished);
+	connect(&m_readWatcher, &QFutureWatcher<QVector<ScannedAlbum>>::finished, this, [this] {
+		const QVector<ScannedAlbum> scanned = m_readWatcher.result();
+		rememberSleeves(scanned);
+		QVariantList read;
+		for (const ScannedAlbum &album : scanned) {
+			m_artworks->insert(album.album.folder, album.album.artwork);
+			read.append(albumMap(album));
+		}
+		emit albumsRead(m_readFolder, read);
+	});
 }
 
 AlbumListModel::~AlbumListModel()
@@ -49,6 +65,7 @@ AlbumListModel::~AlbumListModel()
 		*m_cancel = true;
 	m_watcher.waitForFinished();
 	m_refreshWatcher.waitForFinished();
+	m_readWatcher.waitForFinished();
 }
 
 int AlbumListModel::rowCount(const QModelIndex &parent) const
@@ -66,7 +83,7 @@ QVariant AlbumListModel::data(const QModelIndex &index, int role) const
 	case TitleRole: return scanned.album.title;
 	case ArtistRole: return scanned.album.artist;
 	case TrayColorRole: return scanned.tray.isValid() ? scanned.tray.name() : QString();
-	case ArtworkUrlRole: return scanned.album.artwork.isEmpty() ? QString() : artworkUrl(scanned.album.folder);
+	case ArtworkUrlRole: return shownArtworkUrl(scanned.album);
 	case TracksRole: return trackList(scanned.album);
 	default: return {};
 	}
@@ -117,6 +134,7 @@ void AlbumListModel::finished()
 		return;
 	beginResetModel();
 	m_albums = m_watcher.result();
+	rememberSleeves(m_albums);
 	sortAlbums();
 	filterAlbums();
 	for (const ScannedAlbum &scanned : m_albums)
@@ -205,12 +223,25 @@ QVariantList AlbumListModel::trackList(const Album &album)
 	return tracks;
 }
 
-QVariantMap AlbumListModel::albumMap(const ScannedAlbum &scanned)
+QString AlbumListModel::shownArtworkUrl(const Album &album) const
+{
+	return album.artwork.isEmpty() ? m_sleeves->url(album.folder, artworkRevisions().value(album.folder))
+		: artworkUrl(album.folder);
+}
+
+void AlbumListModel::rememberSleeves(const QVector<ScannedAlbum> &scanned)
+{
+	for (const ScannedAlbum &album : scanned)
+		if (album.album.artwork.isEmpty())
+			m_sleeves->remember(album.album.folder, album.album.title, album.album.folder);
+}
+
+QVariantMap AlbumListModel::albumMap(const ScannedAlbum &scanned) const
 {
 	return {{QStringLiteral("key"), scanned.album.folder}, {QStringLiteral("title"), scanned.album.title},
 		{QStringLiteral("artist"), scanned.album.artist},
 		{QStringLiteral("trayColor"), scanned.tray.isValid() ? scanned.tray.name() : QString()},
-		{QStringLiteral("artworkUrl"), scanned.album.artwork.isEmpty() ? QString() : artworkUrl(scanned.album.folder)},
+		{QStringLiteral("artworkUrl"), shownArtworkUrl(scanned.album)},
 		{QStringLiteral("tracks"), trackList(scanned.album)}};
 }
 
@@ -235,6 +266,7 @@ void AlbumListModel::refreshFolder(const QString &folder)
 void AlbumListModel::refreshFinished()
 {
 	const QVector<ScannedAlbum> scanned = m_refreshWatcher.result();
+	rememberSleeves(scanned);
 	QStringList keys;
 	bool shownChanged = false;
 	for (const ScannedAlbum &album : scanned) {
@@ -257,6 +289,18 @@ void AlbumListModel::refreshFinished()
 		emit countChanged();
 	}
 	emit albumsRefreshed(keys);
+}
+
+void AlbumListModel::readAlbums(const QString &folder)
+{
+	m_readWatcher.waitForFinished();
+	m_readFolder = folder;
+	m_readWatcher.setFuture(QtConcurrent::run([folder] {
+		QVector<ScannedAlbum> scanned;
+		for (const Album &album : scanLibrary(folder))
+			scanned.append({album, artworkTrayColor(album.artwork)});
+		return scanned;
+	}));
 }
 
 QVariantMap AlbumListModel::refreshedAlbum(const QString &key) const

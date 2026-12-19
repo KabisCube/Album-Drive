@@ -118,7 +118,7 @@ Item {
 
 	// The case starts flying here: a new booklet for the album comes out from behind it. A booklet still going
 	// away with this same case is gone at once (the case is taken back mid-flight, PlayerWindow.end_case_flight).
-	function startOpening(albumCase) {
+	function startOpening(albumCase, inPlace) {
 		for (const leaving of bookletLayer.children) {
 			if (leaving !== albumView.booklet && leaving.followedCase === albumCase)
 				leaving.destroy()
@@ -129,7 +129,7 @@ Item {
 			view: albumView, album: albumView.album, paperColors: themeColors.albumColors(albumView.album.key)
 		})
 		albumView.booklet.trackChosen.connect(albumView.trackChosen)
-		albumView.booklet.startOpening(albumCase)
+		albumView.booklet.startOpening(albumCase, inPlace)
 	}
 
 	// The case is leaving: its booklet slides back behind it and goes.

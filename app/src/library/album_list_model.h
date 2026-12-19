@@ -11,6 +11,8 @@
 #include <QMutex>
 
 // Cover bytes by album key (its folder), shared with the image provider, which runs on Qt Quick's loader threads.
+class SleeveStore;
+
 class ArtworkStore
 {
 public:
@@ -50,7 +52,8 @@ public:
 		TracksRole,
 	};
 
-	explicit AlbumListModel(ArtworkStore *artworks, QObject *parent = nullptr);
+	// sleeves: where the albums without art are remembered, for their handwritten sleeves.
+	AlbumListModel(ArtworkStore *artworks, SleeveStore *sleeves, QObject *parent = nullptr);
 	~AlbumListModel() override;
 
 	int rowCount(const QModelIndex &parent = {}) const override;
@@ -68,6 +71,7 @@ public:
 	// Scans folder and shows its albums; an older scan still running is cancelled and its result dropped.
 	Q_INVOKABLE void scan(const QString &folder);
 	// One album's data, as the album view and now playing need it: key, title, artist, trayColor, artworkUrl, tracks.
+	// An album without art has its handwritten sleeve's address (SleeveStore::url) as its artworkUrl.
 	Q_INVOKABLE QVariantMap album(int row) const;
 	// The row of the album with this key, or -1.
 	Q_INVOKABLE int rowOf(const QString &key) const;
@@ -77,6 +81,9 @@ public:
 	// when they are not in the grid (the playing album may be from another folder).
 	Q_INVOKABLE void refreshFolder(const QString &folder);
 	Q_INVOKABLE QVariantMap refreshedAlbum(const QString &key) const;
+	// restore_last_session's Scanner: reads the albums in folder (the saved session's album) without showing them;
+	// albumsRead gives their data (as album() does) once they are in.
+	Q_INVOKABLE void readAlbums(const QString &folder);
 
 	// The image provider's address for an album's cover: the percent-encoded key, then "/" and the cover's
 	// revision, which refreshFolder raises, so that a cover changed by the tag editor gets a new address and no
@@ -90,11 +97,16 @@ signals:
 	void sortModeChanged();
 	void filterChanged();
 	void albumsRefreshed(const QStringList &keys);
+	void albumsRead(const QString &folder, const QVariantList &read);
 
 private:
 	void finished();
 	void refreshFinished();
-	static QVariantMap albumMap(const ScannedAlbum &scanned);
+	QVariantMap albumMap(const ScannedAlbum &scanned) const;
+	// The cover's address, or the handwritten sleeve's for an album without art.
+	QString shownArtworkUrl(const Album &album) const;
+	// Remembers the albums without art for their sleeves.
+	void rememberSleeves(const QVector<ScannedAlbum> &scanned);
 	static QVariantList trackList(const Album &album);
 	// Puts m_albums in the sort mode's order (the model is reset around it by the caller).
 	void sortAlbums();
@@ -103,6 +115,7 @@ private:
 	const ScannedAlbum &shownAlbum(int row) const { return m_albums.at(m_shown.at(row)); }
 
 	ArtworkStore *m_artworks;
+	SleeveStore *m_sleeves;
 	QVector<ScannedAlbum> m_albums;
 	// The rows that show: indexes into m_albums, in its order.
 	QVector<int> m_shown;
@@ -111,6 +124,8 @@ private:
 	QString m_sortMode = QStringLiteral("newest");
 	QFutureWatcher<QVector<ScannedAlbum>> m_watcher;
 	QFutureWatcher<QVector<ScannedAlbum>> m_refreshWatcher;
+	QFutureWatcher<QVector<ScannedAlbum>> m_readWatcher;
+	QString m_readFolder;
 	QHash<QString, ScannedAlbum> m_refreshed;
 	std::shared_ptr<std::atomic_bool> m_cancel;
 };

@@ -31,7 +31,7 @@ Item {
 	readonly property real tabHeight: Theme.scaledButton(bar.tabFaceHeight) + bar.controlHeadroom
 		+ 2 * (bar.buttonShadow - bar.tabShadowTrim)
 	function tabWidth(text) {
-		return Theme.scaledButton(controls.textAdvance(text, Theme.fontFamily, Theme.defaultButtonFontSize)
+		return Theme.scaledButton(controls.textAdvance(text, Theme.fontFamily, Theme.defaultButtonFontSize, Theme.interfaceBold)
 			+ bar.tabTextRoom) + 2 * bar.controlHeadroom
 	}
 	readonly property var tabLefts: {
@@ -53,7 +53,7 @@ Item {
 			const face = (controls.revision, controls.controlIn(bar.faceRect(index), bar.windowX + bar.tabLefts[index], bar.viewWidth,
 				false)).faceRect
 			size = Math.min(size, controls.fittedButtonTextSize(bar.tabs[index], Theme.fontFamily,
-				Theme.buttonFontSize, face, false))
+				Theme.buttonFontSize, face, false, Theme.interfaceBold))
 		}
 		return size
 	}
@@ -69,7 +69,11 @@ Item {
 		if (step === 0)
 			return
 		event.accepted = true
+		const previous = bar.currentIndex
 		bar.currentIndex = Math.max(0, Math.min(bar.tabs.length - 1, bar.currentIndex + step))
+		// ChunkyTabBar.keyPressEvent: a key that changes the tab clicks.
+		if (bar.currentIndex !== previous)
+			Sounds.button()
 	}
 	readonly property real faceBottomGap: 2
 
@@ -98,7 +102,7 @@ Item {
 			// draw_centered_text with fit, clipped to the face: the current tab's in button_text_color(highlighted),
 			// the accent; the others' in the button text colour.
 			readonly property var drawnText: controls.buttonText(tab.modelData, Theme.fontFamily, bar.textSize,
-				tab.shapes.faceRect, false)
+				tab.shapes.faceRect, false, Theme.interfaceBold)
 			readonly property color textColor: !tab.selected ? Theme.backgroundAccent
 				: bar.enabled ? Theme.accent : controls.darker(Theme.accent, bar.disabledDarkerPercent)
 			FilledPath {
@@ -116,7 +120,11 @@ Item {
 			}
 			MouseArea {
 				anchors.fill: parent
-				onPressed: bar.currentIndex = tab.index
+				// play_tab_sound: a press on a tab clicks.
+				onPressed: {
+					Sounds.button()
+					bar.currentIndex = tab.index
+				}
 			}
 		}
 	}

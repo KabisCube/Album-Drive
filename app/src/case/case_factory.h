@@ -32,6 +32,9 @@ public:
 	// One case's shapes at rect (window coordinates) and tilt, with its tray colour ("" for the default tray). Shapes
 	// already built for the same inputs are reused: the cases of one grid column share them.
 	Q_INVOKABLE QVariantMap geometry(const QString &trayColor, qreal x, qreal y, qreal width, qreal height, qreal angle) const;
+	// A hovered case's rect in the album grid's view (hoverCaseRect), the window being the factory's view.
+	Q_INVOKABLE QRectF hoverCase(const QRectF &cell, const QSizeF &size, qreal lift, qreal growthPercent,
+		qreal liftPixels, qreal angle, qreal viewLeft, qreal viewWidth, qreal contentTop, qreal contentHeight) const;
 	// Nothing to draw yet, with every key the case's QML reads.
 	Q_INVOKABLE QVariantMap emptyGeometry() const;
 	// The empty case with the album's cover pasted in, for CaseTexture.qml.

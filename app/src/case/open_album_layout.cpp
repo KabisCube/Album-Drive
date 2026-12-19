@@ -483,6 +483,11 @@ constexpr double kCoverLeastHeight = 64.0;
 constexpr double kWidestRoomTallness = 4.0;
 }  // namespace
 
+QRectF OpenAlbumLayout::fittedCase(const QRectF &rect, bool onFloor) const
+{
+	return fittedCaseRect(rect, onFloor);
+}
+
 QVariantMap OpenAlbumLayout::nowPlayingCover(qreal coverX, qreal width, qreal coverHeight, qreal windowWidth) const
 {
 	const double contentWidth = width - 2 * kCoverSideMargin;

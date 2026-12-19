@@ -21,6 +21,7 @@ public:
 	// readable is false when the folder cannot be listed. {readable, folders}
 	Q_INVOKABLE QVariantMap subfolders(const QString &folder) const;
 	Q_INVOKABLE bool isFolder(const QString &path) const;
+	Q_INVOKABLE bool isFile(const QString &path) const;
 	// MusicFolderDialog.open_directory with file_suffixes (the cover image picker): the folder's files with one of
 	// the suffixes (lower case, with the dot), sorted like the folders: {readable, files}.
 	Q_INVOKABLE QVariantMap filesWithSuffixes(const QString &folder, const QStringList &suffixes) const;

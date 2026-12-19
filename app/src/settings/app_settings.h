@@ -20,6 +20,8 @@ class AppSettings : public QObject
 	// Changes whenever value() would give something new (setValue, remove): a binding that reads a setting through
 	// value() reads revision too, to be evaluated again.
 	Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
+	// Whether the library is the --music option's for this run (then the place in it is not saved either).
+	Q_PROPERTY(bool libraryOverridden READ libraryOverridden CONSTANT)
 
 public:
 	explicit AppSettings(QObject *parent = nullptr);
@@ -41,6 +43,7 @@ public:
 	// For this run only (the --music option): the library opens at folder, and neither it nor the folders opened in
 	// it are saved.
 	void overrideLibrary(const QString &folder);
+	bool libraryOverridden() const { return m_libraryOverridden; }
 
 	// Any setting by the Python app's key (the settings window's rows): the saved value, or fallback when there is
 	// none. Setting or removing one emits settingChanged; the typed properties above are read once at start, so a
@@ -50,6 +53,8 @@ public:
 	Q_INVOKABLE bool contains(const QString &key) const;
 	Q_INVOKABLE void setValue(const QString &key, const QVariant &value);
 	Q_INVOKABLE void remove(const QString &key);
+	// Writes the settings out now (save_on_background: the system may end the app while it is away).
+	Q_INVOKABLE void sync() { m_store.sync(); }
 	// The settings window's lists: the font families installed (QFontDatabase.families) and the audio outputs
 	// ({label, id}: QAudioDevice.description and the device id as hex, as refresh_audio_devices stores it).
 	Q_INVOKABLE QStringList fontFamilies() const;

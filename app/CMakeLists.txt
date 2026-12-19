@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Quick Concurrent Multimedia ShaderTools)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Quick Concurrent Multimedia ShaderTools Sql)
 qt_standard_project_setup(REQUIRES 6.5)
 # Qt's recommended setting for QML files in sub-folders (https://doc.qt.io/qt-6/qt-cmake-policy-qtp0004.html).
 qt_policy(SET QTP0004 NEW)
@@ -21,6 +21,7 @@ add_library(album_drive_core STATIC
 	src/case/case_finish.cpp src/case/case_finish.h
 	src/case/case_images.cpp src/case/case_images.h
 	src/case/case_geometry.cpp src/case/case_geometry.h
+	src/case/sleeve_store.cpp src/case/sleeve_store.h
 	src/case/open_album_layout.cpp src/case/open_album_layout.h
 	src/case/python_random.cpp src/case/python_random.h
 	src/case/tray_color.cpp src/case/tray_color.h
@@ -62,17 +63,33 @@ target_link_libraries(open_album_layout_dump PRIVATE album_drive_core)
 add_executable(theme_colors_dump tests/theme_colors_dump.cpp)
 target_link_libraries(theme_colors_dump PRIVATE album_drive_core)
 
+add_executable(sleeve_dump tests/sleeve_dump.cpp)
+target_link_libraries(sleeve_dump PRIVATE album_drive_core)
+
 add_executable(library_scan_dump tests/library_scan_dump.cpp)
 target_link_libraries(library_scan_dump PRIVATE album_drive_core)
 
-qt_add_executable(album-drive src/main.cpp src/playback/playback.cpp src/playback/playback.h)
-target_link_libraries(album-drive PRIVATE album_drive_core Qt6::Quick Qt6::Multimedia)
+qt_add_executable(album-drive src/main.cpp src/playback/playback.cpp src/playback/playback.h
+	src/stats/listening_stats.cpp src/stats/listening_stats.h
+	src/stats/recap_albums.cpp src/stats/recap_albums.h src/playback/recap_music.cpp src/playback/recap_music.h
+	src/playback/interface_sounds.cpp src/playback/interface_sounds.h src/playback/audio_devices.cpp
+	src/playback/audio_devices.h src/playback/desktop_media.cpp src/playback/desktop_media.h)
+# Qt6::Sql: the listening stats' SQLite file (its QSQLITE driver is part of Qt on every platform).
+target_link_libraries(album-drive PRIVATE album_drive_core Qt6::Quick Qt6::Multimedia Qt6::Sql)
+# linux_media: the media controls through MPRIS on the session bus, on Linux (not Android, whose Qt has no DBus).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+	find_package(Qt6 REQUIRED COMPONENTS DBus)
+	target_link_libraries(album-drive PRIVATE Qt6::DBus)
+	target_compile_definitions(album-drive PRIVATE ALBUM_DRIVE_MPRIS)
+endif()
 # The app's version (the settings' Updates row shows it), from project().
 target_compile_definitions(album-drive PRIVATE ALBUM_DRIVE_VERSION="${PROJECT_VERSION}")
 # The QML type registrations Qt generates include the QML_ELEMENT headers by name.
 target_include_directories(album-drive PRIVATE src/qml_support src/tags)
 set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/KeyboardFocus.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/Sounds.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/ToolTips.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(album-drive
 	URI AlbumDrive
 	VERSION 1.0
@@ -83,17 +100,34 @@ qt_add_qml_module(album-drive
 		qml/TrackTable.qml qml/TrackRow.qml qml/TrackScrollBar.qml qml/EdgeFade.qml qml/CaseShadow.qml
 		qml/WindowFrame.qml qml/WindowEdges.qml qml/TitleButton.qml qml/Logo.qml
 		qml/MarqueeTitle.qml qml/AlbumHeader.qml qml/AlbumScaleIcon.qml qml/SortDropdown.qml qml/DropdownPopup.qml
-		qml/FramedWindow.qml qml/FramedPage.qml qml/KeyboardFocus.qml qml/FocusUnderline.qml qml/FolderPicker.qml qml/ColorPicker.qml qml/ColorField.qml qml/SettingsWindow.qml qml/ThemedField.qml qml/SearchBar.qml qml/ContextMenu.qml qml/MenuPress.qml
-		qml/ChunkyTabBar.qml qml/ThemedTextArea.qml qml/TagTable.qml qml/TagValueDialog.qml qml/MetadataEditor.qml qml/ChunkyCheckBox.qml qml/SettingsForm.qml qml/SettingsCatalog.js
+		qml/FramedWindow.qml qml/FramedPage.qml qml/KeyboardFocus.qml qml/Sounds.qml qml/FocusUnderline.qml qml/FolderPicker.qml qml/ColorPicker.qml qml/ColorField.qml qml/SettingsWindow.qml qml/ThemedField.qml qml/SearchBar.qml qml/ContextMenu.qml qml/MenuPress.qml
+		qml/ToolTips.qml qml/ToolTipArea.qml qml/RaisedToolTip.qml
+		qml/ChunkyTabBar.qml qml/ThemedTextArea.qml qml/TagTable.qml qml/TagValueDialog.qml qml/MetadataEditor.qml qml/ChunkyCheckBox.qml qml/SettingsForm.qml qml/SettingsCatalog.js qml/ListeningText.js qml/Recap.qml
 	SOURCES
 		src/qml_support/once_per_frame.cpp src/qml_support/once_per_frame.h
 		src/qml_support/halftone_fade.cpp src/qml_support/halftone_fade.h
 		src/qml_support/key_presses.cpp src/qml_support/key_presses.h
 		src/qml_support/wheel_log.cpp src/qml_support/wheel_log.h
+		src/qml_support/user_input.cpp src/qml_support/user_input.h
+		src/qml_support/window_place.cpp src/qml_support/window_place.h
+		src/settings/ui_scale.cpp src/settings/ui_scale.h
+		src/qml_support/interface_font.cpp src/qml_support/interface_font.h
 		src/tags/metadata_session.cpp src/tags/metadata_session.h
 )
 # A flying case tinted as the dimmed grid behind an open album is (AlbumCase.qml).
 qt_add_shaders(album-drive shaders PREFIX / FILES shaders/tint.frag)
+# button_sounds and case_sounds: the click for each button depth, and the case opening and closing.
+qt_add_resources(album-drive sounds PREFIX /sounds BASE ../assets/sounds FILES ../assets/sounds/button-01.wav
+	../assets/sounds/button-02.wav ../assets/sounds/button-03.wav ../assets/sounds/button-04.wav
+	../assets/sounds/button-05.wav ../assets/sounds/button-06.wav ../assets/sounds/button-07.wav
+	../assets/sounds/button-08.wav ../assets/sounds/button-09.wav ../assets/sounds/button-10.wav
+	../assets/sounds/button-11.wav ../assets/sounds/button-12.wav ../assets/sounds/case-open.wav
+	../assets/sounds/case-close.wav)
 qt_add_resources(album-drive fonts PREFIX /fonts BASE ../assets/fonts FILES ../assets/fonts/AlbumRound-Bold.ttf
 	../assets/fonts/handwriting/AlbumMarker01-Regular.ttf ../assets/fonts/handwriting/AlbumMarker02-Regular.ttf
 	../assets/fonts/handwriting/AlbumMarker03-Regular.ttf)
+# font_support.load_round_fallbacks: the rounded CJK font Album Round falls back to for the characters it lacks (CJK
+# titles, the stats' middle dot). 28 MB, so in big-resources mode, which skips compiling it as a C++ array, and stored
+# uncompressed, so main.cpp can hand Qt the program's own copy instead of a second one.
+qt_add_resources(album-drive round_fallback PREFIX /fonts BASE ../assets/fonts BIG_RESOURCES OPTIONS --no-compress
+	FILES ../assets/fonts/cjk/ResourceHanRoundedSC-Bold.ttf)

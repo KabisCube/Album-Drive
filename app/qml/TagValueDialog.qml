@@ -36,9 +36,9 @@ FramedWindow {
 	readonly property real innerWidth: Math.max(0, dialog.width - dialog.left - dialog.contentRight - dialog.layoutMargin)
 	readonly property real top: dialog.contentTop + dialog.layoutMargin
 	readonly property real bottom: dialog.height - dialog.contentBottom - dialog.layoutMargin
-	readonly property var metrics: controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize)
+	readonly property var metrics: controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold)
 	function labelHeight(text) {
-		return controls.wrappedTextHeight(text, Theme.fontFamily, Theme.mainFontSize, dialog.innerWidth)
+		return controls.wrappedTextHeight(text, Theme.fontFamily, Theme.mainFontSize, dialog.innerWidth, Theme.interfaceBold)
 	}
 
 	property string error: ""
@@ -72,7 +72,7 @@ FramedWindow {
 		color: Theme.text
 		font.family: Theme.fontFamily
 		font.pixelSize: Theme.mainFontSize
-		font.bold: true
+		font.bold: Theme.interfaceBold
 	}
 	ThemedField {
 		id: keyField
@@ -96,7 +96,7 @@ FramedWindow {
 		color: Theme.text
 		font.family: Theme.fontFamily
 		font.pixelSize: Theme.mainFontSize
-		font.bold: true
+		font.bold: Theme.interfaceBold
 	}
 	readonly property real actionsTop: dialog.bottom - dialog.buttonHeight
 	// The error line: an empty word-wrapped label is a line of the font high.
@@ -115,7 +115,7 @@ FramedWindow {
 		color: Theme.text
 		font.family: Theme.fontFamily
 		font.pixelSize: Theme.mainFontSize
-		font.bold: true
+		font.bold: Theme.interfaceBold
 	}
 	ThemedTextArea {
 		id: valueArea
@@ -142,7 +142,7 @@ FramedWindow {
 		id: cancelButton
 		objectName: "cancel"
 		readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily, Theme.buttonFontSize,
-			shapes.faceRect, false)
+			shapes.faceRect, false, Theme.interfaceBold)
 		x: dialog.left + dialog.cellLeft(0)
 		y: dialog.actionsTop
 		width: dialog.cellWidth(0)
@@ -157,7 +157,7 @@ FramedWindow {
 		id: useButton
 		objectName: "use"
 		readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily, Theme.buttonFontSize,
-			shapes.faceRect, false)
+			shapes.faceRect, false, Theme.interfaceBold)
 		x: dialog.left + dialog.cellLeft(1)
 		y: dialog.actionsTop
 		width: dialog.cellWidth(1)

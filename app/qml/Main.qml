@@ -6,7 +6,8 @@ Window {
 	id: window
 	width: 1280
 	height: 800
-	visible: true
+	// Shown once its last place is put back (restorePlace).
+	visible: false
 	// The app's own window frame (the default) or the system's (window_frame.SYSTEM_FRAME_KEY).
 	readonly property bool appFrame: !appSettings.systemWindowFrame
 	flags: window.appFrame ? Qt.Window | Qt.FramelessWindowHint : Qt.Window
@@ -273,13 +274,20 @@ Window {
 	property string playingKey: ""
 
 	Component.onCompleted: {
+		window.restorePlace()
+		// The interface's sounds load now (prepare_button_sounds, prepare_case_sounds), so the first press clicks.
+		Sounds.prepare()
 		themeColors.configure(Theme.savedColors, Theme.dynamicTheme, Theme.themeBrightness, Theme.themeFadeSeconds)
 		if (window.compact)
 			window.resetCompactSplit()
 		factory.setView(window.width, window.height)
 		window.openLibrary(appSettings.libraryRoot, appSettings.lastFolder)
+		window.restoreSession()
+		browsingRestore.schedule()
 		if (driveFolder !== "")
 			driveComponent.createObject(window, {window: window, folder: driveFolder})
+		if (recapChecks)
+			Qt.callLater(window.showPendingRecap)
 	}
 	// PlayerWindow.select_folder: the library opens at root with selected open in it (its parents opened as the
 	// folders load) and its albums read. Only choosing a library changes the root; browsing in it keeps it.
@@ -304,6 +312,25 @@ Window {
 			if (folderTree.revealFolder(window.folderToReveal))
 				window.folderToReveal = ""
 		}
+	}
+	// apply_settings' marker_text_color (handwritingColor) and the handwriting's size: the ink and largest size of
+	// the titles on the sleeves of albums without art.
+	Binding {
+		target: sleeves
+		property: "ink"
+		value: (appSettings.revision, String(appSettings.value("marker_text_color", "")))
+	}
+	Binding {
+		target: sleeves
+		property: "maximumSize"
+		value: Theme.handwritingFontSize
+	}
+	// apply_settings' audio_output_device: the music plays on the chosen output (refresh_audio_output), as the
+	// interface sounds do (Sounds).
+	Binding {
+		target: playback
+		property: "outputDevice"
+		value: (appSettings.revision, String(appSettings.value("audio_output_device", "")))
 	}
 	// PlayerWindow.edit_theme_settings: the settings, shown over the main interface in this window (the user's
 	// design: Python opens a window of its own beside it). Its library choice shows at once (apply_settings: a new
@@ -332,18 +359,454 @@ Window {
 				if (root !== folders.rootPath)
 					window.openLibrary(root, folder)
 			}
-			onAccepted: window.forgetSettings()
+			onAccepted: {
+				if (settingsDialog.restartRequested)
+					Qt.callLater(window.requestRestart)
+				window.forgetSettings()
+			}
 			onRejected: window.forgetSettings()
+			onRecapRequested: (summary) => window.showRecap(summary)
 		}
 	}
-	// Closing the app with the settings open drops their changes, as Cancel does (the user's choice).
+	// show_recap: one recap at a time (show_pending_recap leaves an open one be; the settings' Recap button brings it
+	// to the front), over this window.
+	property Recap recapWindow: null
+	function showRecap(summary) {
+		if (window.recapWindow !== null) {
+			window.recapWindow.raise()
+			window.recapWindow.requestActivate()
+			return
+		}
+		window.recapWindow = recapComponent.createObject(null, {appFrame: window.appFrame, transientParent: window,
+			summary: summary})
+		window.recapWindow.show()
+	}
+	Component {
+		id: recapComponent
+		Recap {
+			onAccepted: window.forgetRecap()
+			onRejected: window.forgetRecap()
+		}
+	}
+	function forgetRecap() {
+		if (window.recapWindow === null)
+			return
+		window.recapWindow.destroy()
+		window.recapWindow = null
+	}
+	// show_pending_recap: last year's recap once, when the new year has come, at start (show_first_run_setup; the
+	// first-run setup is not ported) and every RECAP_CHECK_MS after; marked shown as it opens.
+	function showPendingRecap() {
+		if (window.recapWindow !== null)
+			return
+		const summary = listeningStats.pendingRecap()
+		if (summary === null)
+			return
+		appSettings.setValue("recap_shown_year", summary.year)
+		window.showRecap(summary)
+	}
+	Timer {
+		id: recapTimer
+		interval: 60000
+		repeat: true
+		running: recapChecks
+		onTriggered: window.showPendingRecap()
+	}
+	// request_restart: close normally, saving the session; the app starts again once this run has ended (main.cpp).
+	function requestRestart() {
+		uiScale.requestRestart()
+		window.close()
+	}
+	// Closing the app with the settings open drops their changes, as Cancel does (the user's choice). The place the
+	// app was left in is saved for the next run (PlayerWindow.closeEvent).
 	onClosing: {
 		if (window.settingsWindow !== null && window.settingsWindow.visible)
 			window.settingsWindow.reject()
+		recapTimer.stop()
+		// The recap is the window's child in the Python app: it goes with it.
+		window.forgetRecap()
+		window.savePlace()
+		window.saveSession(true)
+		desktopMedia.update({state: "stopped"})
+	}
+	// save_on_background: the app going to the background (a phone may end it there) or losing the focus saves the
+	// same, the folders' and albums' place only once it has been put back.
+	Connections {
+		target: Qt.application
+		function onStateChanged() {
+			if (Qt.application.state !== Qt.ApplicationActive)
+				window.saveSession(browsingRestore.done)
+		}
+	}
+
+	// PlayerWindow's window_geometry (saveGeometry on close, restoreGeometry at start): the window's place and size
+	// while it was last neither maximized nor full screen, and whether it was, kept on a screen that is there now
+	// (WindowPlace.fitted). Where windows can't choose their place (Wayland) only the size is kept; on Android the
+	// window fills the screen. The windowed place is taken once the window has been still a moment, so the size a
+	// window is given as it maximizes (which may come before its new state) is not taken for it.
+	property rect windowedPlace: Qt.rect(window.x, window.y, window.width, window.height)
+	readonly property int windowedPlaceSettleMs: 300
+	Timer {
+		id: windowedPlaceSettle
+		interval: window.windowedPlaceSettleMs
+		onTriggered: window.takeWindowedPlace()
+	}
+	function takeWindowedPlace() {
+		if (window.visibility === Window.Windowed)
+			window.windowedPlace = Qt.rect(window.x, window.y, window.width, window.height)
+	}
+	Connections {
+		target: window
+		function onXChanged() { windowedPlaceSettle.restart() }
+		function onYChanged() { windowedPlaceSettle.restart() }
+		function onWidthChanged() { windowedPlaceSettle.restart() }
+		function onHeightChanged() { windowedPlaceSettle.restart() }
+		function onVisibilityChanged() { windowedPlaceSettle.restart() }
+	}
+	function restorePlace() {
+		let saved = null
+		if (Qt.platform.os !== "android") {
+			try {
+				saved = JSON.parse(String(appSettings.value("window_geometry", "")))
+			} catch (error) {
+				saved = null
+			}
+		}
+		const valid = saved !== null && typeof saved === "object"
+			&& ["x", "y", "width", "height"].every(key => Number.isFinite(saved[key]))
+		if (valid) {
+			const place = windowPlace.fitted(Qt.rect(saved.x, saved.y, Math.max(window.minimumWidth, saved.width),
+				Math.max(window.minimumHeight, saved.height)))
+			if (windowPlace.positioned) {
+				window.x = place.x
+				window.y = place.y
+			}
+			window.width = place.width
+			window.height = place.height
+		}
+		window.windowedPlace = Qt.rect(window.x, window.y, window.width, window.height)
+		if (valid && saved.fullScreen === true)
+			window.showFullScreen()
+		else if (valid && saved.maximized === true)
+			window.showMaximized()
+		else
+			window.visible = true
+	}
+	function savePlace() {
+		if (Qt.platform.os === "android")
+			return
+		if (windowedPlaceSettle.running) {
+			windowedPlaceSettle.stop()
+			window.takeWindowedPlace()
+		}
+		const place = window.windowedPlace
+		appSettings.setValue("window_geometry", JSON.stringify({x: place.x, y: place.y, width: place.width,
+			height: place.height, maximized: window.visibility === Window.Maximized,
+			fullScreen: window.visibility === Window.FullScreen}))
+	}
+
+	// sync_media: the system's media controls (MPRIS on Linux, desktopMedia) are told what is playing as it changes,
+	// and what they ask for is done as the transport's buttons do it (media_command).
+	function syncMedia() {
+		const tracks = playback.album.tracks ?? []
+		const index = playback.trackIndex
+		if (index < 0 || index >= tracks.length) {
+			desktopMedia.update({state: "stopped"})
+			return
+		}
+		const track = tracks[index]
+		desktopMedia.update({state: playback.playing ? "playing" : "paused", title: track.title,
+			artist: track.artist || playback.album.artist, album: playback.album.title, coverKey: playback.album.key,
+			duration: playback.durationMs, track: track.path, volume: transport.volumePercent,
+			canNext: transport.nextEnabled})
+	}
+	Connections {
+		target: playback
+		function onPlayingChanged() { window.syncMedia() }
+		function onDurationChanged() { window.syncMedia() }
+		function onTrackChanged() { window.syncMedia() }
+		function onAlbumChanged() { window.syncMedia() }
+		function onVolumeChanged() { window.syncMedia() }
+	}
+	Connections {
+		target: transport
+		function onNextEnabledChanged() { window.syncMedia() }
+	}
+	readonly property real fullVolumePercent: 100
+	Connections {
+		target: desktopMedia
+		function onCommand(name, value) {
+			switch (name) {
+			case "next": playback.next(); break
+			case "previous": playback.previous(); break
+			case "seek":
+				playback.seek(value)
+				window.syncMedia()
+				break
+			case "volume": playback.volume = Math.pow(value / window.fullVolumePercent, 2); break
+			case "raise":
+				if (window.visibility === Window.Minimized)
+					window.showNormal()
+				window.raise()
+				window.requestActivate()
+				break
+			case "quit": window.close(); break
+			case "play":
+				if (!playback.playing)
+					playback.togglePlay()
+				break
+			case "pause":
+				if (playback.playing)
+					playback.togglePlay()
+				break
+			}
+		}
+	}
+
+	// The last run's session (save_session, save_session_palette and the volume): the playing album, its track and
+	// the place in it, and the colours the window showed, with what they were worked out from (palette_preferences),
+	// so they are shown again only while those still give them.
+	function saveSession(withBrowsing) {
+		if (withBrowsing && !appSettings.libraryOverridden)
+			browsingRestore.save()
+		const tracks = playback.album.tracks ?? []
+		if (playback.trackIndex >= 0 && playback.trackIndex < tracks.length) {
+			appSettings.setValue("session/track", tracks[playback.trackIndex].path)
+			appSettings.setValue("session/album", playback.album.key)
+			appSettings.setValue("session/position", playback.savedPositionMs())
+		}
+		appSettings.setValue("session/palette", JSON.stringify({colors: themeColors.shownColors(),
+			preferences: window.palettePreferences()}))
+		appSettings.setValue("volume", transport.volumePercent)
+		appSettings.sync()
+	}
+	function palettePreferences() {
+		return {colors: Theme.savedColors, dynamic: Theme.dynamicTheme, mode: Theme.themeBrightness}
+	}
+	// finish_playback: nothing is left to resume.
+	function forgetSession() {
+		for (const key of ["session/track", "session/album", "session/position"])
+			appSettings.remove(key)
+	}
+	// load_session_palette: the colours the last run ended in, while the theme settings still give them and its album
+	// is still there to resume; null otherwise.
+	function sessionPalette() {
+		if (!folderListing.isFile(String(appSettings.value("session/track", "")))
+			|| !folderListing.isFolder(String(appSettings.value("session/album", ""))))
+			return null
+		try {
+			const snapshot = JSON.parse(String(appSettings.value("session/palette", "{}")))
+			if (snapshot === null || typeof snapshot.colors !== "object" || snapshot.colors === null
+				|| JSON.stringify(snapshot.preferences) !== JSON.stringify(window.palettePreferences()))
+				return null
+			return snapshot.colors
+		} catch (error) {
+			return null
+		}
+	}
+
+	// restore_last_session: the last run's album is read and shown open, its track current but not playing, at the
+	// place it was left, in its colours at once (fades are for later album changes). Its case flies from its cell
+	// when the album is in the grid, else it is shown in its place. Nothing is restored over something playing.
+	property string sessionTrack: ""
+	function restoreSession() {
+		const track = String(appSettings.value("session/track", ""))
+		const folder = String(appSettings.value("session/album", ""))
+		if (window.somethingPlaying || !folderListing.isFile(track) || !folderListing.isFolder(folder))
+			return
+		const palette = window.sessionPalette()
+		if (palette !== null)
+			themeColors.showAtOnce(palette)
+		window.sessionTrack = track
+		albums.readAlbums(folder)
+	}
+	// The albums read, kept until the folder's own albums are in the grid, so the case can fly from its cell (the
+	// Python app's grid has always been filled first).
+	property var sessionAlbums: null
+	Connections {
+		target: albums
+		function onAlbumsRead(folder, read) {
+			if (window.sessionTrack === "")
+				return
+			window.sessionAlbums = read
+			window.resumeSession()
+		}
+		function onScanningChanged() {
+			if (!albums.scanning)
+				window.resumeSession()
+		}
+	}
+	function resumeSession() {
+		if (window.sessionAlbums === null || albums.scanning)
+			return
+		// The grid makes its cells once it lays out after the albums came in.
+		Qt.callLater(() => {
+			const track = window.sessionTrack
+			const read = window.sessionAlbums
+			if (track === "" || read === null)
+				return
+			window.sessionTrack = ""
+			window.sessionAlbums = null
+			if (!window.somethingPlaying) {
+				for (const album of read) {
+					const index = album.tracks.findIndex(entry => entry.path === track)
+					if (index < 0)
+						continue
+					window.showRestoredAlbum(album)
+					playback.cueAlbum(album, index, Math.max(0, Number(appSettings.value("session/position", 0))))
+					themeColors.followAtOnce(album.key)
+					if (albums.rowOf(album.key) >= 0)
+						albumGrid.focusKey = album.key
+					browsingRestore.schedule()
+					return
+				}
+				// The album no longer holds the track: the window takes the saved theme (Python keeps showing the
+				// last run's colours).
+				themeColors.followAtOnce("")
+			}
+			browsingRestore.schedule()
+		})
+	}
+	function showRestoredAlbum(album) {
+		const cell = albumGrid.cellOf(album.key)
+		const fromGrid = cell !== null && cell.albumCase !== null
+		const albumCase = fromGrid ? stage.takeCase(album) : stage.caseInPlace(album, albumView)
+		if (albumCase === null)
+			return
+		albumView.album = album
+		window.showCompactLibrary()
+		stage.sendTo(albumCase, albumView, stage.layerItIsIn)
+		albumView.startOpening(albumCase, !fromGrid)
+	}
+
+	// restore_browsing_state: the folders open in the last run open again as they load, the file browser and the
+	// albums scroll back to where they were and the album chosen there is chosen again, while the same library and
+	// folder are shown; otherwise the folder shown is scrolled into sight and the playing album chosen. It is tried
+	// again every tick until nothing moves for a few ticks, and stops at once when anything is pressed, scrolled or
+	// typed (cancel_browsing_restore). The folder names stay hidden meanwhile, at most folderNamesLimit.
+	QtObject {
+		id: browsingRestore
+		readonly property var state: {
+			try {
+				const parsed = JSON.parse(String(appSettings.value("browsing_state", "{}")))
+				return parsed !== null && typeof parsed === "object" ? parsed : {}
+			} catch (error) {
+				return {}
+			}
+		}
+		readonly property int attemptLimit: 100
+		readonly property int readyIntervalMs: 30
+		readonly property int waitingIntervalMs: 100
+		// FOLDER_RESTORE_STEADY_TICKS, and the ticks the whole place must stay put.
+		readonly property int steadyFolderTicks: 3
+		readonly property int steadyTicks: 3
+		property int attempts: 0
+		readonly property bool done: browsingRestore.attempts >= browsingRestore.attemptLimit
+		property string signature: ""
+		property int stable: 0
+		property string folderSignature: ""
+		property int folderStable: 0
+		Component.onCompleted: {
+			if (browsingRestore.state.root) {
+				folderTree.namesHidden = true
+				folderNamesLimit.start()
+			}
+		}
+		function number(value) { return Math.max(0, Math.round(Number(value) || 0)) }
+		function schedule() {
+			if (!browsingRestore.done)
+				restoreTicks.start()
+		}
+		function cancel() {
+			browsingRestore.attempts = browsingRestore.attemptLimit
+			restoreTicks.stop()
+			folderTree.namesHidden = false
+		}
+		function save() {
+			appSettings.setValue("browsing_state", JSON.stringify({root: folders.rootPath, folder: albums.folder,
+				expanded: folderTree.openFolders(), browser_scroll: Math.round(folderTree.scrollValue),
+				album: albumGrid.focusKey, album_scroll: albumGrid.scrollValue}))
+		}
+		function step() {
+			const ready = window.sessionTrack === "" && !albums.scanning
+			if (ready)
+				browsingRestore.attempts += 1
+			const state = browsingRestore.state
+			const browserScroll = browsingRestore.number(state.browser_scroll)
+			const albumScroll = browsingRestore.number(state.album_scroll)
+			const matches = state.root === folders.rootPath && state.folder === albums.folder
+			if (matches) {
+				for (const path of Array.isArray(state.expanded) ? state.expanded : [])
+					folderTree.openFolder(String(path))
+				folderTree.scrollToValue(browserScroll)
+			} else if (albums.folder !== "") {
+				folderTree.showFolder(albums.folder)
+			}
+			if (ready) {
+				const album = matches ? String(state.album ?? "") : window.playingKey
+				if (albums.rowOf(album) >= 0) {
+					albumGrid.focusKey = album
+					if (!matches)
+						albumGrid.showAlbum(album)
+				}
+				if (matches)
+					albumGrid.scrollTo(Math.min(albumScroll, albumGrid.scrollMaximum))
+			}
+			const folderSignature = folderTree.scrollMaximum + "," + Math.round(folderTree.scrollValue)
+			browsingRestore.folderStable = folderSignature === browsingRestore.folderSignature
+				? browsingRestore.folderStable + 1 : 0
+			browsingRestore.folderSignature = folderSignature
+			const foldersPlaced = !matches || folderTree.scrollMaximum >= browserScroll
+			if (foldersPlaced && browsingRestore.folderStable >= browsingRestore.steadyFolderTicks)
+				folderTree.namesHidden = false
+			const signature = folderTree.scrollMaximum + "," + albumGrid.scrollMaximum + "," + albums.count
+			browsingRestore.stable = signature === browsingRestore.signature ? browsingRestore.stable + 1 : 0
+			browsingRestore.signature = signature
+			const settled = !matches || (folderTree.scrollMaximum >= browserScroll
+				&& albumGrid.scrollMaximum >= albumScroll)
+			if (ready && settled && browsingRestore.stable >= browsingRestore.steadyTicks) {
+				browsingRestore.cancel()
+				return
+			}
+			if (!browsingRestore.done) {
+				restoreTicks.interval = ready ? browsingRestore.readyIntervalMs : browsingRestore.waitingIntervalMs
+				restoreTicks.start()
+			}
+		}
+	}
+	Timer {
+		id: restoreTicks
+		interval: browsingRestore.readyIntervalMs
+		onTriggered: browsingRestore.step()
+	}
+	// FOLDER_RESTORE_LIMIT_MS
+	Timer {
+		id: folderNamesLimit
+		interval: 2000
+		onTriggered: folderTree.namesHidden = false
+	}
+	Connections {
+		target: userInput
+		enabled: !browsingRestore.done
+		function onHappened() { browsingRestore.cancel() }
+	}
+	Connections {
+		target: folders
+		enabled: !browsingRestore.done
+		function onDirectoryLoaded() { browsingRestore.schedule() }
+	}
+	Connections {
+		target: albums
+		enabled: !browsingRestore.done
+		function onScanningChanged() { browsingRestore.schedule() }
 	}
 	function forgetSettings() {
 		// After the page's own accepted or rejected handlers have run.
-		Qt.callLater(() => { settingsLoader.active = false })
+		Qt.callLater(() => {
+			if (window.settingsWindow !== null)
+				window.settingsWindow.discarding = true
+			settingsLoader.active = false
+		})
 	}
 	Component {
 		id: driveComponent
@@ -460,6 +923,11 @@ Window {
 	// The settings button on the sidebar (PlayerWindow.place_settings_button): centred over the scroll bar's strip,
 	// its face's middle on the logo's. (Python's search button is under it; searching is in the right-click menus
 	// now, user's design.)
+	// update_transport_icons: its accessible name as its tooltip.
+	ToolTipArea {
+		target: settingsButton
+		text: "Settings"
+	}
 	RaisedButton {
 		id: settingsButton
 		readonly property var searchSizes: folderTree.searchBar
@@ -568,6 +1036,8 @@ Window {
 	AlbumGrid {
 		id: albumGrid
 		albumScale: window.appliedAlbumScale
+		// Nothing lifts while the menu or an open album is over the albums (Python's grid gets a leave event then).
+		hoverAllowed: !contextMenu.visible && !albumView.isOpen
 		visible: window.libraryShown
 		// The library pane past its margin; on the desktop below the title bar (below_title), compact at its top.
 		x: window.appFrame ? window.libraryPane.x + (window.compact ? window.compactLibraryGap : window.libraryGap)
@@ -771,7 +1241,7 @@ Window {
 		let size = Theme.buttonFontSize
 		if (window.libraryPage)
 			size = Math.min(size, controls.fittedButtonTextSize("Back", Theme.fontFamily, Theme.buttonFontSize,
-				transport.backFace, false))
+				transport.backFace, false, Theme.interfaceBold))
 		if (window.settingsWindow !== null && window.settingsWindow.visible)
 			size = Math.min(size, window.settingsWindow.fittedTextSize)
 		return size
@@ -799,6 +1269,18 @@ Window {
 		enabled: !settingsLoader.active && (window.libraryPage || (!window.compact && albumView.album !== null))
 		onActivated: window.navigateBack()
 	}
+	// play_action (Space, the window's shortcut): play or pause (toggle_play), whatever holds the focus, a button
+	// included, which does not click (reference-app/dump_space.py: one toggle and no click on the focused play button,
+	// the grid, the file browser and the settings button). Not while a text field holds the focus (Space types there),
+	// nor while a page or menu is over the window (KeyboardFocus.trap: the settings, a right-click menu): Python's are
+	// windows of their own, which the main window's shortcut does not reach (Space toggled a settings check box).
+	readonly property bool textFocused: window.activeFocusItem instanceof TextInput
+		|| window.activeFocusItem instanceof TextEdit
+	Shortcut {
+		sequences: ["Space"]
+		enabled: KeyboardFocus.trap === null && !window.textFocused
+		onActivated: playback.togglePlay()
+	}
 	// open_now_playing_album: the playing album, or just its page when it is already open.
 	function openNowPlayingAlbum() {
 		if (!window.somethingPlaying)
@@ -818,23 +1300,28 @@ Window {
 		if (albumView.album !== null) {
 			if (albumView.album.key === album.key)
 				return
-			window.closeAlbum()
+			// show_album: another album opening over an open one plays only the opening.
+			window.closeAlbum(true)
 		}
 		const albumCase = stage.takeCase(album)
 		if (albumCase === null)
 			return
+		Sounds.caseSound("open")
 		albumView.album = album
 		window.showCompactLibrary()
 		stage.sendTo(albumCase, albumView, stage.layerItIsIn)
 		albumView.startOpening(albumCase)
 	}
 
-	// Closing: the playing album's case goes to now playing, any other one home to the grid.
-	function closeAlbum() {
+	// Closing: the playing album's case goes to now playing, any other one home to the grid; the case's closing
+	// sound plays (close_album, show_albums) unless silent.
+	function closeAlbum(silent) {
 		const album = albumView.album
 		if (album === null)
 			return
 		albumView.album = null
+		if (silent !== true)
+			Sounds.caseSound("close")
 		const albumCase = stage.takeCase(album)
 		if (albumCase === null) {
 			albumView.dropPaper()
@@ -876,15 +1363,21 @@ Window {
 					window.openAlbum(album)
 				playback.playAlbum(album, 0)
 			} else if (playedOut) {
+				// finish_playback: the closing sound, once, whether an album was open or not.
 				playback.finish()
-				window.closeAlbum()
+				window.forgetSession()
+				window.closeAlbum(true)
+				Sounds.caseSound("close")
 			}
 		}
 	}
 
 	// PlayerWindow.next_album: the first album with tracks after the playing one in the grid's order, or null when
-	// there is none or the playing album is not in the folder shown.
+	// there is none, the playing album is not in the folder shown, or Continuous playback is off (then Next stops at
+	// the album's last track and the album playing out ends playback).
 	function nextAlbum() {
+		if (!Theme.continuousPlayback)
+			return null
 		const playingRow = albums.rowOf(window.playingKey)
 		if (playingRow < 0)
 			return null
@@ -1027,4 +1520,7 @@ Window {
 			}
 		}
 	}
+
+	// The tooltips shown in this window (raised_tooltip), over everything.
+	RaisedToolTip {}
 }

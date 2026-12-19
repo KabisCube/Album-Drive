@@ -21,6 +21,9 @@ Item {
 	readonly property int revealMs: 420
 	readonly property int paperDelayMs: 100
 	readonly property real paperFadeSpeed: 4
+	// How long the booklet waits before it slides out: PAPER_DELAY_MS behind a flying case, none for a case shown in
+	// place (AlbumPresentation.reveal with no origin).
+	property int openingDelayMs: booklet.paperDelayMs
 
 	// Its places in the view, following the open album's layout while it is current, kept as they were once it
 	// closes: the booklet's widget rect at rest and tucked behind the case, the case's rect, the booklet's insides
@@ -83,7 +86,7 @@ Item {
 	property real closingPaperMs: 0
 	onPaperElapsedChanged: {
 		if (booklet.opening) {
-			const reveal = Math.max(0, booklet.paperElapsed - booklet.paperDelayMs) / booklet.revealMs
+			const reveal = Math.max(0, booklet.paperElapsed - booklet.openingDelayMs) / booklet.revealMs
 			booklet.paperAmount = booklet.easeOutCubic(Math.min(1, reveal))
 		} else {
 			booklet.paperAmount = booklet.closingPaperMs > 0
@@ -124,14 +127,16 @@ Item {
 	}
 	Component.onDestruction: booklet.unfollow()
 
-	// The case starts flying to the open album: the booklet waits, then slides out (AlbumPresentation.reveal).
-	function startOpening(albumCase) {
+	// The case starts flying to the open album: the booklet waits, then slides out (AlbumPresentation.reveal). A case
+	// already in its place (inPlace) has the booklet slide out at once.
+	function startOpening(albumCase, inPlace) {
 		paperMotion.stop()
 		booklet.windowOffset = booklet.view.mapToItem(null, 0, 0)
 		booklet.follow(albumCase)
 		booklet.opening = true
 		booklet.paperAmount = 0
-		paperMotion.to = booklet.paperDelayMs + booklet.revealMs
+		booklet.openingDelayMs = inPlace === true ? 0 : booklet.paperDelayMs
+		paperMotion.to = booklet.openingDelayMs + booklet.revealMs
 		paperMotion.duration = Theme.caseDuration(paperMotion.to)
 		paperMotion.restart()
 	}
@@ -244,6 +249,7 @@ Item {
 	function trackAt(windowPoint) { return trackTable.trackAt(windowPoint) }
 	TrackTable {
 		id: trackTable
+		objectName: "trackTable"
 		filter: booklet.view.trackFilter
 		x: booklet.inside.table.x
 		y: booklet.inside.table.y

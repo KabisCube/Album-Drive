@@ -1,5 +1,6 @@
 import QtQuick
 import "SettingsCatalog.js" as Catalog
+import "ListeningText.js" as ListeningText
 
 // theme_settings.ThemeSettingsDialog: the Settings window with its tab column on the frame's left band (each page ends
 // with its own Restore defaults), the open tab's page in the frame's opening with its scroll bar on the right band, and Cancel and
@@ -21,6 +22,8 @@ FramedPage {
 	readonly property int fittedTextSize: Math.min(settings.tabsFittedSize, cancelButton.fittedSize, okButton.fittedSize)
 	// queue_preview and done: the library to show now, while the window is open and after it closes.
 	signal libraryPreviewed(string root, string folder)
+	// show_recap: the shown period's recap, opened by the main window.
+	signal recapRequested(var summary)
 
 	title: "Settings"
 	darkBase: true
@@ -33,11 +36,16 @@ FramedPage {
 
 	function open(root, folder) {
 		settings.loadValues()
+		settings.statsPeriod = undefined
+		settings.clearArmed = false
+		settings.statsRead++
 		settings.originalRoot = root
 		settings.originalFolder = folder
 		settings.libraryFolder = root
 		settings.pageShown = !settings.compact
+		settings.restorePlace()
 		settings.visible = true
+		settings.placeOpened = true
 	}
 	// ThemeSettingsDialog.keyPressEvent: Escape and Back go from a compact page back to the tabs; otherwise Escape
 	// keeps the settings (accept), and so does Back except on Android, where it drops them (reject).
@@ -98,7 +106,7 @@ FramedPage {
 	readonly property real buttonHeight: Theme.scaledButton(settings.buttonFaceHeight) + settings.controlHeadroom
 		+ 2 * settings.buttonShadow
 	function buttonWidth(text) {
-		return Theme.scaledButton(controls.textAdvance(text, Theme.fontFamily, Theme.defaultButtonFontSize)
+		return Theme.scaledButton(controls.textAdvance(text, Theme.fontFamily, Theme.defaultButtonFontSize, Theme.interfaceBold)
 			+ settings.buttonTextRoom) + 2 * settings.controlHeadroom
 	}
 	// layout_actions: narrower than responsive.NARROW_WIDTH, Restore defaults and Check for updates say less.
@@ -181,9 +189,11 @@ FramedPage {
 	// strip's bar, with the halftone fades at the ends it can scroll towards.
 	property real tabScroll: 0
 	function scrollTabsTo(value) {
+		settings.wantedTabScroll = -1
 		settings.tabScroll = Math.max(0, Math.min(settings.tabScrollMaximum, value))
 	}
-	onTabScrollMaximumChanged: settings.scrollTabsTo(settings.tabScroll)
+	onTabScrollMaximumChanged: settings.wantedTabScroll >= 0 ? settings.applyWantedTabScroll()
+		: settings.scrollTabsTo(settings.tabScroll)
 	Item {
 		id: tabView
 		objectName: "tabView"
@@ -216,7 +226,7 @@ FramedPage {
 				required property int index
 				objectName: "tab-" + modelData.title
 				readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily,
-					Theme.buttonFontSize, shapes.faceRect, false)
+					Theme.buttonFontSize, shapes.faceRect, false, Theme.interfaceBold)
 				x: settings.tabLeft
 				y: index * settings.buttonHeight - settings.tabScroll
 				width: settings.tabButtonWidth
@@ -249,7 +259,10 @@ FramedPage {
 			singleStep: settings.scrollStep
 			pageStep: tabView.height
 			held: tabScrollBar.held
-			onScrollRequested: (value) => settings.scrollTabsTo(value)
+			onScrollRequested: (value) => {
+				if (!(tabSnap.settling && settings.wantedTabScroll >= 0))
+					settings.scrollTabsTo(value)
+			}
 		}
 	}
 	// The tab strip's bar, centred in the strip, its knob's face resting the end gap inside the list at both ends (as
@@ -283,12 +296,68 @@ FramedPage {
 		return size
 	}
 	function openTab(index) {
+		// Wanted before the switch: the new page's height change must not save the old page's scroll as this tab's.
+		settings.wantedPageScroll = settings.tabScrolls[index] ?? 0
 		settings.currentTab = index
 		settings.pageShown = true
-		pageView.scrollTo(settings.tabScrolls[index] ?? 0)
+		pageView.applyWanted()
 	}
 	// Each tab keeps its scroll position while the window is open (prepare_pages).
 	property var tabScrolls: ({})
+
+	// The settings open where they were left (the user's request; Python's dialog always opens at its first tab, at
+	// the top): the open tab, each tab's scroll, the tab list's scroll and, compact, whether a page or the list
+	// showed. Kept under settings_place as JSON when the settings hide, by the tabs' titles (the tabs differ by
+	// platform). A scroll waits for its page (made in the background) to be tall enough.
+	readonly property string placeKey: "settings_place"
+	// Only a page that was opened keeps its place: one being made counts as hidden for a moment first.
+	property bool placeOpened: false
+	property real wantedPageScroll: -1
+	property real wantedTabScroll: -1
+	function restorePlace() {
+		let place = null
+		try {
+			place = JSON.parse(String(appSettings.value(settings.placeKey, "null")))
+		} catch (error) {
+			place = null
+		}
+		if (place === null || typeof place !== "object")
+			return
+		const scrolls = {}
+		settings.tabs.forEach((tab, index) => {
+			const saved = Number(place.scrolls?.[tab.title])
+			if (Number.isFinite(saved) && saved > 0)
+				scrolls[index] = saved
+		})
+		settings.tabScrolls = scrolls
+		const foundIndex = settings.tabs.findIndex(tab => tab.title === place.tab)
+		const restoredTab = foundIndex >= 0 ? foundIndex : settings.currentTab
+		// Wanted before the switch, as in openTab.
+		settings.wantedPageScroll = scrolls[restoredTab] ?? 0
+		settings.currentTab = restoredTab
+		if (settings.compact && place.pageShown === true)
+			settings.pageShown = true
+		settings.wantedTabScroll = Number.isFinite(Number(place.tabScroll)) ? Number(place.tabScroll) : 0
+		pageView.applyWanted()
+		settings.applyWantedTabScroll()
+	}
+	function applyWantedTabScroll() {
+		if (settings.wantedTabScroll < 0)
+			return
+		settings.tabScroll = Math.max(0, Math.min(settings.tabScrollMaximum, settings.wantedTabScroll))
+		if (settings.tabScrollMaximum >= settings.wantedTabScroll)
+			settings.wantedTabScroll = -1
+	}
+	function rememberPlace() {
+		const scrolls = {}
+		settings.tabs.forEach((tab, index) => {
+			const scroll = settings.tabScrolls[index]
+			if (scroll !== undefined && scroll > 0)
+				scrolls[tab.title] = Math.round(scroll)
+		})
+		appSettings.setValue(settings.placeKey, JSON.stringify({tab: settings.tabs[settings.currentTab]?.title ?? "",
+			scrolls: scrolls, tabScroll: Math.round(settings.tabScroll), pageShown: settings.pageShown}))
+	}
 
 	// The settings' search (the window's right-click menu, user's design): on the open tab, a setting shows while the
 	// text is in its section's name or its own label, a section while any of its settings shows.
@@ -303,6 +372,10 @@ FramedPage {
 	}
 	// After the window's first frame, the other tabs' pages are made in the background.
 	property bool pagesPreloading: false
+	// Set as the settings close, before they are destroyed: every page goes, so the ones still being made in the
+	// background are stopped by their Loaders instead of being cut off by the destruction (which Qt reports as
+	// "Object or context destroyed during incubation" and "Cannot create delegate").
+	property bool discarding: false
 	Connections {
 		target: settings
 		enabled: !settings.pagesPreloading
@@ -371,7 +444,7 @@ FramedPage {
 			for (const section of tab.sections)
 				for (const row of section.rows)
 					if (row.label !== undefined)
-						widest = Math.max(widest, controls.textAdvance(row.label, Theme.fontFamily, Theme.mainFontSize))
+						widest = Math.max(widest, controls.textAdvance(row.label, Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold))
 		return Math.min(settings.settingLabelWidth, widest + settings.labelColumnGap)
 	}
 	// prepare_pages: the labels go above their controls (QFormLayout.WrapAllRows) when the window is narrower than
@@ -424,10 +497,26 @@ FramedPage {
 		property real scroll: 0
 		readonly property real maximum: Math.max(0, Math.round((settings.pageForm?.implicitHeight ?? 0) - pageView.height))
 		function scrollTo(value) {
+			// A scroll by the user (or a control brought into sight) replaces one still waiting for its page.
+			settings.wantedPageScroll = -1
 			pageView.scroll = Math.max(0, Math.min(pageView.maximum, value))
 			settings.tabScrolls[settings.currentTab] = pageView.scroll
 		}
-		onMaximumChanged: pageView.scrollTo(pageView.scroll)
+		// A remembered scroll, as far as the page reaches yet; it keeps waiting until the page is tall enough.
+		function applyWanted() {
+			if (settings.wantedPageScroll < 0)
+				return
+			const wanted = settings.wantedPageScroll
+			pageView.scroll = Math.max(0, Math.min(pageView.maximum, wanted))
+			if (pageView.maximum >= wanted)
+				settings.wantedPageScroll = -1
+		}
+		onMaximumChanged: {
+			if (settings.wantedPageScroll >= 0)
+				pageView.applyWanted()
+			else
+				pageView.scrollTo(pageView.scroll)
+		}
 		// QScrollArea.focusNextPrevChild: a control Tab gives the focus to is scrolled into sight
 		// (ensureWidgetVisible, with its default 50 px margins).
 		readonly property real focusMargin: 50
@@ -457,7 +546,7 @@ FramedPage {
 				readonly property bool current: pageLoader.index === settings.currentTab
 				property bool made: false
 				onCurrentChanged: if (pageLoader.current) pageLoader.made = true
-				active: pageLoader.made || pageLoader.current || settings.pagesPreloading
+				active: (pageLoader.made || pageLoader.current || settings.pagesPreloading) && !settings.discarding
 				// The open tab's page is made at once; the rest in the background, finished at once if opened first.
 				asynchronous: !pageLoader.current
 				visible: pageLoader.current
@@ -512,7 +601,11 @@ FramedPage {
 			singleStep: settings.scrollStep
 			pageStep: pageView.height
 			held: pageScrollBar.held
-			onScrollRequested: (value) => pageView.scrollTo(value)
+			// A settle while a remembered scroll waits for its page is left out: the page is still too short.
+			onScrollRequested: (value) => {
+				if (!(pageSnap.settling && settings.wantedPageScroll >= 0))
+					pageView.scrollTo(value)
+			}
 		}
 	}
 	// ScrollStrip: the page's scroll bar on the right band, centred between the page and the window's edge, its
@@ -556,7 +649,8 @@ FramedPage {
 	function openDropdown(dropdown, row) {
 		settings.dropdownRow = row
 		settingsPopup.dropdown = dropdown
-		settingsPopup.visible = true
+		// show: the opening click, the drop and the keyboard focus, so Escape closes the list, not the settings.
+		settingsPopup.show()
 	}
 
 	// ---- The rows' values: read once as the window opens, saved as they change ----
@@ -601,6 +695,11 @@ FramedPage {
 		return settings.values[row.key] ?? row.fallback
 	}
 	function setValue(row, value) {
+		// The stats' period is no setting: it only picks what the Stats tab shows.
+		if (row.optionsId === "statsPeriods") {
+			settings.statsPeriod = value
+			return
+		}
 		if (!settings.chooseThemeSetting(row, value))
 			settings.storeValue(row, value)
 	}
@@ -631,6 +730,55 @@ FramedPage {
 		}
 		return (row.kind !== "button" && row.kind !== "note") || settings.actionEnabled(row.action ?? "")
 	}
+	// The rows' tooltips (ThemeSettingsDialog's setToolTip calls, as they stand once update_dependencies has run): a
+	// check box's label has its box's; "" for none.
+	readonly property var rowTips: ({
+		firstTimeSetup: "Run first time setup.",
+		ui_scale: "Make everything larger or smaller. Works on top of your display scale, and applies after a restart.",
+		system_window_frame: "Use your system's title bar and border instead of Album Drive's own.",
+		continuous_playback: "At the end of an album, jump to the next one in the folder.",
+		artwork_theme_enabled: "Match app colors to the playing album.",
+		selected_color_theme: "Use a saved theme when dynamic colors are off or artwork is unavailable.",
+		corner_roundness: "0%: square corners. 100%: fully rounded.",
+		ui_thickness: "Set button depth. 0 px makes buttons flat and silent.",
+		ui_font: "Choose the interface font.",
+		main_font_size: "Control all text sizes while keeping their default proportions.",
+		case_speed: "Speed up or slow down opening and closing albums. 200% is instant.",
+		button_size: "Standard button height in pixels. Also sizes dropdowns, tabs, and checkboxes.",
+		button_font_scale: "Resize button, dropdown, and tab text.",
+		handwriting_font_scale: "Resize titles on covers without artwork.",
+		audio_output_device: "Choose speakers or headphones for all audio.",
+		hover_rotation: "Set how far albums tilt on hover.",
+		i_like_cleaning: "Keep albums tilted until you tidy up.",
+		listening_stats_enabled: "Count plays for Stats and the yearly recap."
+	})
+	// add_numeric: the other text scales.
+	readonly property string fontScaleTip: "Adjust the default proportion relative to the main text size. 100% keeps the default size ratio."
+	function rowTip(row) {
+		if (row.kind === "text")
+			return row.textId === "library" ? settings.libraryFolder : ""
+		if (row.kind === "button" || row.kind === "note")
+			return settings.rowTips[row.action] ?? ""
+		const key = row.key ?? ""
+		// update_dependencies: swatches set by the dynamic theme say so; the selected text's says what it colours.
+		if (row.kind === "swatch") {
+			if (!settings.rowEnabled(row))
+				return "Set by dynamic theming"
+			return key === "theme_selected_text_color" ? "Text on selected rows and menu items."
+				: "Choose " + String(row.label).toLowerCase()
+		}
+		// show_dynamic_brightness and update_dependencies.
+		if (key === "artwork_theme_mode")
+			return settings.value(settings.dynamicThemeRow) ? "Choose light, dark, or any album colors."
+				: "Choose the light or dark theme."
+		if (key === "button_sound_volume")
+			return settings.rowEnabled(row) ? "" : "Flat buttons are silent."
+		if (settings.rowTips[key] !== undefined)
+			return settings.rowTips[key]
+		return key.endsWith("_font_scale") ? settings.fontScaleTip : ""
+	}
+	// SettingResetButton
+	function resetTip(row, label) { return "Reset " + String(label).toLowerCase() + " to default" }
 	function resetShown(row) {
 		const enabled = row.resetWhen === "dynamic" ? settings.value(settings.dynamicThemeRow) : settings.rowEnabled(row)
 		return row.resettable === true && enabled && !settings.isDefault(row)
@@ -687,7 +835,7 @@ FramedPage {
 		case "library": {
 			const path = folderListing.shownPath(settings.libraryFolder)
 			return (labelWidth ?? 0) > 0
-				? "Currently:\n" + controls.middleElidedText(path, Theme.fontFamily, Theme.mainFontSize, labelWidth)
+				? "Currently:\n" + controls.middleElidedText(path, Theme.fontFamily, Theme.mainFontSize, labelWidth, Theme.interfaceBold)
 				: "Currently: " + path
 		}
 		// update_scale_restart and update_frame_restart.
@@ -698,12 +846,38 @@ FramedPage {
 			: "Window border changes apply after a restart."
 		case "version": return "Version " + Qt.application.version
 		// stats_summary with nothing tracked yet.
-		case "stats": return "Nothing yet."
+		case "stats": return settings.statsSummary.plays > 0 ? ListeningText.totalText(settings.statsSummary)
+			: "Nothing yet."
 		}
 		return ""
 	}
-	// The UI scale this run started at (ui_scale.active_ui_scale): the rewrite has no UI scale yet, so 1.
-	readonly property real activeUiScale: 1.0
+	// ---- The Stats tab (add_stats, fill_stats_periods, show_stats, clear_stats) ----
+	// Read when the page opens and after Clear, as the Python dialog reads them (not on every play).
+	property int statsRead: 0
+	// The chosen period (a year, or "all"); undefined: the newest year with plays, else all time.
+	property var statsPeriod: undefined
+	readonly property var statsYears: (settings.statsRead, listeningStats.years())
+	readonly property var statsPeriodOptions: [{label: "All time", value: "all"}].concat(
+		settings.statsYears.map(year => ({label: String(year), value: year})))
+	readonly property var shownStatsPeriod: settings.statsPeriod !== undefined ? settings.statsPeriod
+		: settings.statsYears.length > 0 ? settings.statsYears[0] : "all"
+	readonly property var statsSummary: (settings.statsRead,
+		listeningStats.summary(settings.shownStatsPeriod === "all" ? null : settings.shownStatsPeriod))
+	// The first press of Clear asks for a second.
+	property bool clearArmed: false
+	function clearStats() {
+		if (!settings.clearArmed) {
+			settings.clearArmed = true
+			return
+		}
+		settings.clearArmed = false
+		listeningStats.clear()
+		settings.statsPeriod = undefined
+		settings.statsRead++
+	}
+
+	// The UI scale this run started at (ui_scale.active_ui_scale).
+	readonly property real activeUiScale: uiScale.active
 	readonly property bool scalePending: Number(settings.values["ui_scale"] ?? 1) !== settings.activeUiScale
 	readonly property bool framePending: (settings.values["system_window_frame"] ?? false) !== appSettings.systemWindowFrame
 
@@ -738,7 +912,7 @@ FramedPage {
 				options.push({label: "Unavailable device (using OS default)", value: saved})
 			return options
 		}
-		case "statsPeriods": return [{label: "All time", value: "all"}]
+		case "statsPeriods": return settings.statsPeriodOptions
 		}
 		return []
 	}
@@ -865,6 +1039,8 @@ FramedPage {
 	// What a combo shows: off the dynamic theme the brightness is light or dark (the colours' while it is "any"),
 	// and the saved themes show the default of that brightness while no saved theme is chosen.
 	function comboValue(row) {
+		if (row.optionsId === "statsPeriods")
+			return settings.shownStatsPeriod
 		if (row.key === "artwork_theme_mode" && !settings.value(settings.dynamicThemeRow)
 				&& settings.value(row) === "any")
 			return settings.colorsBrightness()
@@ -881,8 +1057,16 @@ FramedPage {
 	}
 	// The brightness the dynamic theme goes back to when it is turned on again (dynamic_brightness).
 	property string dynamicBrightness: "any"
-	onVisibleChanged: if (settings.visible) settings.dynamicBrightness = settings.value(settings.dynamicThemeRow)
-		? settings.value(settings.rowOf("artwork_theme_mode")) : "any"
+	// Hidden by OK, Cancel, Escape or the app closing: the place is kept for the next time (rememberPlace).
+	onVisibleChanged: {
+		if (settings.visible)
+			settings.dynamicBrightness = settings.value(settings.dynamicThemeRow)
+				? settings.value(settings.rowOf("artwork_theme_mode")) : "any"
+		else if (settings.placeOpened) {
+			settings.placeOpened = false
+			settings.rememberPlace()
+		}
+	}
 	// A choice in the theme rows, as the Python settings make it; false for any other row.
 	function chooseThemeSetting(row, value) {
 		const modeRow = settings.rowOf("artwork_theme_mode")
@@ -924,6 +1108,8 @@ FramedPage {
 	function actionText(row) {
 		if (row.action === "saveTheme")
 			return settings.themeSaved ? "Theme saved" : "Save"
+		if (row.action === "clearStats")
+			return settings.clearArmed ? "Click again to clear" : "Clear"
 		return undefined
 	}
 	// theme_name_suggestion and unique_theme_name.
@@ -964,9 +1150,16 @@ FramedPage {
 		case "restartForScale": return settings.scalePending
 		case "restartForFrame": return settings.framePending
 		// The recap opens once there is something to show (show_recap).
-		case "showRecap": return false
+		case "showRecap": return settings.statsSummary.plays > 0
 		}
 		return true
+	}
+	// restart_for_scale: OK keeps every setting (they are saved as they change); the app restarts once the page has
+	// closed (the holder sees restartRequested).
+	property bool restartRequested: false
+	function restartForScale() {
+		settings.restartRequested = true
+		settings.accept()
 	}
 	function runAction(action, row) {
 		if (action === "chooseLibrary")
@@ -975,6 +1168,14 @@ FramedPage {
 			settings.saveCurrentTheme()
 		else if (action === "restoreTab")
 			settings.restoreTabDefaults(row.tab)
+		else if (action === "restartForScale" || action === "restartForFrame")
+			settings.restartForScale()
+		else if (action === "clearStats")
+			settings.clearStats()
+		else if (action === "showRecap") {
+			if (settings.statsSummary.plays > 0)
+				settings.recapRequested(settings.statsSummary)
+		}
 		else
 			console.log("settings: " + action + " is not ported yet")
 	}
@@ -1012,7 +1213,7 @@ FramedPage {
 		objectName: "cancel"
 		visible: settings.cancelShown
 		readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily, Theme.buttonFontSize,
-			shapes.faceRect, false)
+			shapes.faceRect, false, Theme.interfaceBold)
 		x: okButton.x - settings.actionSpacing - width
 		y: settings.actionsTop
 		width: settings.actionWidth
@@ -1027,7 +1228,7 @@ FramedPage {
 		id: okButton
 		objectName: "ok"
 		readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily, Theme.buttonFontSize,
-			shapes.faceRect, false)
+			shapes.faceRect, false, Theme.interfaceBold)
 		x: settings.width - settings.contentRight - width
 		y: settings.actionsTop
 		width: settings.actionWidth
@@ -1063,7 +1264,11 @@ FramedPage {
 			onRejected: settings.forgetPicker()
 		}
 	}
+	// Quitting with the picker open closes its window twice (two closing events, each a rejected), so it may already
+	// be forgotten.
 	function forgetPicker() {
+		if (settings.picker === null)
+			return
 		settings.picker.destroy()
 		settings.picker = null
 	}

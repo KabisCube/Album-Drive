@@ -38,9 +38,9 @@ Item {
 
 	readonly property color base: controls.darker(Theme.background, table.baseDarkerPercent)
 	readonly property real keyColumnWidth: {
-		let widest = controls.textAdvance("Tag", Theme.fontFamily, Theme.mainFontSize)
+		let widest = controls.textAdvance("Tag", Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold)
 		for (const row of table.rows)
-			widest = Math.max(widest, controls.textAdvance(row.key, Theme.fontFamily, Theme.mainFontSize))
+			widest = Math.max(widest, controls.textAdvance(row.key, Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold))
 		return widest + 2 * table.cellTextInset
 	}
 	readonly property real bodyHeight: Math.max(0, table.height - table.headerHeight)
@@ -81,7 +81,7 @@ Item {
 				color: Theme.text
 				font.family: Theme.fontFamily
 				font.pixelSize: Theme.mainFontSize
-				font.bold: true
+				font.bold: Theme.interfaceBold
 			}
 		}
 	}
@@ -127,7 +127,7 @@ Item {
 								color: Theme.text
 								font.family: Theme.fontFamily
 								font.pixelSize: Theme.mainFontSize
-								font.bold: true
+								font.bold: Theme.interfaceBold
 							}
 							// The grid: a line at each cell's right and bottom edge.
 							Rectangle {

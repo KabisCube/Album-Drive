@@ -20,7 +20,7 @@ Item {
 	readonly property real scrollBarWidth: 60
 	readonly property int grooveEnd: 12
 	readonly property int grooveSide: 6
-	readonly property real lineHeight: controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize).height
+	readonly property real lineHeight: controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold).height
 
 	readonly property bool overflowing: edit.contentHeight + 2 * area.documentMargin > area.height
 	readonly property real viewWidth: area.overflowing ? Math.max(0, area.width - area.scrollBarWidth) : area.width
@@ -48,7 +48,7 @@ Item {
 			selectByMouse: true
 			font.family: Theme.fontFamily
 			font.pixelSize: Theme.mainFontSize
-			font.bold: true
+			font.bold: Theme.interfaceBold
 			property bool settingText: false
 			onTextChanged: {
 				if (activeFocus)
