@@ -40,6 +40,15 @@ void HalftoneFade::setColor(const QColor &color)
 	update();
 }
 
+void HalftoneFade::setSolidHeight(int solidHeight)
+{
+	if (solidHeight == m_solidHeight)
+		return;
+	m_solidHeight = solidHeight;
+	emit solidHeightChanged();
+	update();
+}
+
 void HalftoneFade::paint(QPainter *painter)
 {
 	// halftone_mask works in whole pixels of the widget's size.
@@ -62,7 +71,7 @@ void HalftoneFade::paint(QPainter *painter)
 	for (int distance = 0; distance < height; distance += kSpacing, ++row) {
 		const double y = m_bottom ? height - 1 - distance : distance;
 		const double origin = (width / 2) % kSpacing + (row % 2 ? kSpacing / 2.0 : 0);
-		const double fading = double(distance) / std::max(1, height);
+		const double fading = double(std::max(0, distance - m_solidHeight)) / std::max(1, height - m_solidHeight);
 		const int columns = int(std::ceil(double(width) / kSpacing));
 		for (int column = -1; column <= columns; ++column) {
 			const double x = origin + column * kSpacing;

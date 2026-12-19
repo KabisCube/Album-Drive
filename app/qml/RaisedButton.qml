@@ -126,9 +126,12 @@ Item {
 		color: button.isSwatch ? Theme.backgroundAccent : button.drawnText !== null ? button.textColor : button.iconColor
 	}
 
+	// False lets presses through to what is behind (WA_TransparentForMouseEvents), without the disabled look.
+	property bool interactive: true
 	MouseArea {
 		id: mouse
 		anchors.fill: parent
+		enabled: button.interactive
 		onPressed: if (button.takesFocus) KeyboardFocus.press(button)
 		onClicked: button.clicked()
 	}

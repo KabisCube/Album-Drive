@@ -83,12 +83,13 @@ qt_add_qml_module(album-drive
 		qml/TrackTable.qml qml/TrackRow.qml qml/TrackScrollBar.qml qml/EdgeFade.qml qml/CaseShadow.qml
 		qml/WindowFrame.qml qml/WindowEdges.qml qml/TitleButton.qml qml/Logo.qml
 		qml/MarqueeTitle.qml qml/AlbumHeader.qml qml/AlbumScaleIcon.qml qml/SortDropdown.qml qml/DropdownPopup.qml
-		qml/FramedWindow.qml qml/FramedPage.qml qml/KeyboardFocus.qml qml/FocusUnderline.qml qml/FolderPicker.qml qml/SettingsWindow.qml qml/ThemedField.qml qml/SearchBar.qml qml/ContextMenu.qml qml/MenuPress.qml
+		qml/FramedWindow.qml qml/FramedPage.qml qml/KeyboardFocus.qml qml/FocusUnderline.qml qml/FolderPicker.qml qml/ColorPicker.qml qml/ColorField.qml qml/SettingsWindow.qml qml/ThemedField.qml qml/SearchBar.qml qml/ContextMenu.qml qml/MenuPress.qml
 		qml/ChunkyTabBar.qml qml/ThemedTextArea.qml qml/TagTable.qml qml/TagValueDialog.qml qml/MetadataEditor.qml qml/ChunkyCheckBox.qml qml/SettingsForm.qml qml/SettingsCatalog.js
 	SOURCES
 		src/qml_support/once_per_frame.cpp src/qml_support/once_per_frame.h
 		src/qml_support/halftone_fade.cpp src/qml_support/halftone_fade.h
 		src/qml_support/key_presses.cpp src/qml_support/key_presses.h
+		src/qml_support/wheel_log.cpp src/qml_support/wheel_log.h
 		src/tags/metadata_session.cpp src/tags/metadata_session.h
 )
 # A flying case tinted as the dimmed grid behind an open album is (AlbumCase.qml).

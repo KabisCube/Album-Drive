@@ -53,6 +53,13 @@ Item {
 		: driveRoute === "keyboardfocus" ? drive.keyboardFocusSteps
 		: driveRoute === "themesettings" ? drive.themeSettingSteps
 		: driveRoute === "fontchoice" ? drive.fontChoiceSteps
+		: driveRoute === "settingsescape" ? drive.settingsEscapeSteps
+		: driveRoute === "colorpicker" ? drive.colorPickerSteps
+		: driveRoute === "restorerows" ? drive.restoreRowSteps
+		: driveRoute === "albummenu" ? drive.albumMenuSteps
+		: driveRoute === "sortjump" ? drive.sortJumpSteps
+		: driveRoute === "wheellog" ? drive.wheelLogSteps
+		: driveRoute === "edgefades" ? drive.edgeFadeSteps
 		: drive.caseSteps
 	// The window sizes dump_main_window.py ends up with (it asks for 1280 x 500, which the minimum height makes
 	// 1280 x 600; setting the size from here skips that minimum), with the album it opens (Copper Gardens): the open
@@ -115,11 +122,10 @@ Item {
 			return [corner.x, corner.y, item.width, item.height]
 		}
 		const grid = drive.window.albumGridItem
-		console.log("album header " + JSON.stringify({size: size, rect: rectOf(header), wrapped: header.wrapped,
-			titleHeight: drive.window.framedTitleHeight, smallest: header.smallestWidth, fitting: header.rowWidth,
+		// The size control and the sort dropdown are in the album grid's menu now (user's design).
+		console.log("album header " + JSON.stringify({size: size, rect: rectOf(header),
+			titleHeight: drive.window.framedTitleHeight,
 			count: {shown: header.countShown, width: header.countWidth, text: header.countText},
-			icon: rectOf(header.scaleIcon), slider: rectOf(header.sizeSlider), combo: rectOf(header.sortDropdown),
-			face: header.sortDropdown.face, textSize: header.sortDropdown.textSize,
 			grid: {viewport: [grid.x, grid.y, grid.viewWidth, grid.height], cell: [grid.cellWidth, grid.cellHeight],
 				icon: [grid.caseWidth, grid.caseHeight], columns: grid.columns,
 				firstX: (grid.viewWidth - grid.columns * grid.cellWidth) / 2}}))
@@ -342,17 +348,14 @@ Item {
 		[0, () => drive.playFolder(drive.longTitleFolder)],
 		[drive.marqueePausedMs, () => drive.shot("22a-long-title-waiting")],
 		[drive.marqueeSlidingMs, () => drive.shot("22b-long-title-sliding")],
-		// The album header: the sort list dropping out (mid-drop, then settled), a row hovered, a sort chosen, a
-		// smaller album size, and the header wrapped in a narrow window. Settings are put back afterwards.
-		[0, () => drive.window.sortPopupItem.show()],
-		[drive.popupDroppingMs, () => drive.shot("23a-sort-dropping")],
+		// The sort order in the album grid's menu (user's design: a row opening its options at the side), a sort
+		// chosen there, a smaller album size, and the header in a narrow window. Settings are put back afterwards.
+		[0, () => drive.window.showAlbumMenu(Qt.point(drive.window.albumGridItem.x + drive.menuPointInset,
+			drive.window.albumGridItem.y + drive.menuPointInset), -1)],
+		[0, () => drive.window.contextMenuItem.openSortMenu(false)],
 		[drive.stepMs, () => drive.shot("23b-sort-open")],
-		[0, () => drive.window.sortPopupItem.hoveredRow = 0],
-		[drive.stepMs, () => drive.shot("23c-sort-hovered")],
-		[0, () => {
-			drive.window.sortPopupItem.hide()
-			appSettings.albumSort = "alphabetical"
-		}],
+		[0, () => drive.findNamed(drive.window.contextMenuItem, "sortBox-alphabetical").toggled(true)],
+		[drive.stepMs, () => drive.shot("23c-sort-chosen")],
 		[drive.stepMs, () => drive.shot("23d-sorted-alphabetical")],
 		[0, () => appSettings.albumSort = drive.defaultSort],
 		[0, () => appSettings.albumScale = drive.smallAlbumScale],
@@ -594,6 +597,210 @@ Item {
 		[drive.grabMs, () => Qt.quit()]]
 	// A tab's Restore defaults: a General and a Style setting changed, the Style tab restored (only its setting goes
 	// back), then Cancel ("tab restore {...}").
+	// The scroll diagnostic (route "wheellog", run with ALBUM_DRIVE_WHEEL_LOG set): touchpad-like events over the
+	// grid (a begin, updates of a few pixels, an end), then wheel clicks; the log file gets a line for each. Then a
+	// short swipe back up, just over a row's worth: it moves a row though the first swipe left a remainder the other
+	// way (the user's change; Python's leftover would swallow it).
+	readonly property var touchpadPieces: [12, 18, 25, 30, 22, 15, 9]
+	readonly property var reversedPieces: [30, 30, 25]
+	readonly property int wheelNotch: -120
+	readonly property var wheelLogSteps: {
+		const point = () => Qt.point(drive.window.albumGridItem.x + drive.menuPointInset,
+			drive.window.albumGridItem.y + drive.menuPointInset)
+		const steps = [[drive.settleMs, () => KeyPresses.scroll(drive.window, point(), 0, 0, Qt.ScrollBegin)]]
+		for (const piece of drive.touchpadPieces)
+			steps.push([drive.grabMs / 4, () => KeyPresses.scroll(drive.window, point(), -piece, -piece, Qt.ScrollUpdate)])
+		steps.push([drive.grabMs / 4, () => KeyPresses.scroll(drive.window, point(), 0, 0, Qt.ScrollEnd)])
+		for (let click = 0; click < 2; ++click)
+			steps.push([drive.stepMs, () => KeyPresses.scroll(drive.window, point(), 0, drive.wheelNotch, Qt.NoScrollPhase)])
+		for (const piece of drive.reversedPieces)
+			steps.push([drive.grabMs / 4, () => KeyPresses.scroll(drive.window, point(), piece, piece, Qt.ScrollUpdate)])
+		steps.push([drive.grabMs / 4, () => KeyPresses.scroll(drive.window, point(), 0, 0, Qt.ScrollEnd)])
+		steps.push([drive.stepMs, () => Qt.quit()])
+		return steps
+	}
+
+	// The album grid's edge fades (route "edgefades", like reference-app/dump_grid_scroll.py): at the top (only the
+	// bottom fade), one row down (both), at the end (only the top); each logs the grid's window rect and the fades.
+	function logEdgeFades(name) {
+		const grid = drive.window.albumGridItem
+		const corner = grid.mapToItem(null, 0, 0)
+		const fade = (objectName) => {
+			const item = drive.findNamed(grid, objectName)
+			return {y: item.y, height: item.height, shown: item.shown, opacity: item.opacity}
+		}
+		console.log("edge fades " + JSON.stringify({name: name, grid: [corner.x, corner.y, grid.viewWidth, grid.height],
+			width: grid.width, rightMargin: grid.viewRightMargin, strip: drive.window.browserStrip, stripRight: drive.window.folderTreeItem ? drive.window.folderTreeItem.shapes.stripRight : null,
+			value: grid.scrollValue, maximum: grid.scrollMaximum, top: fade("topEdgeFade"), bottom: fade("bottomEdgeFade")}))
+		drive.shot("edge-" + name)
+	}
+	// ScrollEdgeFade fades in when first shown (400 ms): the bottom fade's opacity every sample from the start, with
+	// the scroll range (it shows once the albums can scroll).
+	readonly property int edgeFadeSampleMs: 50
+	readonly property int edgeFadeSamples: 30
+	readonly property var edgeFadeSteps: {
+		const steps = []
+		for (let sample = 0; sample < drive.edgeFadeSamples; ++sample)
+			steps.push([drive.edgeFadeSampleMs, () => console.log("edge fade early " + JSON.stringify({
+				bottom: Math.round(drive.findNamed(drive.window.albumGridItem, "bottomEdgeFade").opacity * 1000) / 1000,
+				maximum: drive.window.albumGridItem.scrollMaximum}))])
+		return steps.concat(drive.edgeFadeSettledSteps)
+	}
+	readonly property var edgeFadeSettledSteps: [
+		[drive.settleMs, () => drive.logEdgeFades("top")],
+		[0, () => drive.window.albumGridItem.scrollTo(drive.window.albumGridItem.cellHeight)],
+		[drive.settleMs, () => drive.logEdgeFades("row")],
+		[0, () => drive.window.albumGridItem.scrollTo(drive.window.albumGridItem.scrollMaximum)],
+		[drive.settleMs, () => drive.logEdgeFades("end")],
+		[drive.stepMs, () => Qt.quit()]]
+
+	// A sort change (route "sortjump"): the cases glide from their old places to their new ones (user's choice),
+	// never from one shared place: a little after the change and again later ("sort jump {...}": the cells still
+	// moving, their largest offset, and how many cases share a shown place with another). Then a window resize,
+	// which reflows too.
+	readonly property int sortJumpEarlyMs: 60
+	function logSortJump(name) {
+		const grid = drive.window.albumGridItem
+		let moving = 0
+		let largest = 0
+		const shown = {}
+		for (const key in grid.cells) {
+			const cell = grid.cells[key]
+			const offset = Math.max(Math.abs(cell.offsetX), Math.abs(cell.offsetY))
+			if (offset > 0)
+				++moving
+			largest = Math.max(largest, offset)
+			const place = Math.round(cell.targetX + cell.offsetX) + "," + Math.round(cell.targetY + cell.offsetY)
+			shown[place] = (shown[place] ?? 0) + 1
+		}
+		const stacked = Object.values(shown).filter(count => count > 1).reduce((sum, count) => sum + count, 0)
+		const movers = Object.keys(grid.cells).filter(key => grid.cells[key].offsetX !== 0 || grid.cells[key].offsetY !== 0)
+			.map(key => [key.split("/").pop(), Math.round(grid.cells[key].offsetX * 100) / 100,
+				Math.round(grid.cells[key].offsetY * 100) / 100])
+		console.log("sort movers " + name + " " + JSON.stringify(movers))
+		console.log("sort jump " + JSON.stringify({name: name, sort: appSettings.albumSort, cells: Object.keys(grid.cells).length,
+			moving: moving, largestOffset: largest, stacked: stacked}))
+	}
+	property var placesBeforeSort: ({})
+	function recordPlaces() {
+		const grid = drive.window.albumGridItem
+		const places = {}
+		for (const key in grid.cells)
+			places[key] = [grid.cells[key].targetX, grid.cells[key].targetY]
+		drive.placesBeforeSort = places
+	}
+	function logPlaceChanges(name) {
+		const grid = drive.window.albumGridItem
+		const changed = Object.keys(grid.cells).filter(key => drive.placesBeforeSort[key] !== undefined
+			&& (drive.placesBeforeSort[key][0] !== grid.cells[key].targetX
+				|| drive.placesBeforeSort[key][1] !== grid.cells[key].targetY))
+		console.log("sort places " + JSON.stringify({name: name, changed: changed.length,
+			unknown: Object.keys(grid.cells).filter(key => drive.placesBeforeSort[key] === undefined).length}))
+	}
+	readonly property var sortJumpSteps: [[drive.settleMs, () => { drive.logSortJump("start"); drive.recordPlaces() }],
+		[0, () => appSettings.albumSort = "alphabetical"],
+		[drive.sortJumpEarlyMs, () => { drive.logSortJump("alphabetical early"); drive.shot("sort-early") }],
+		[drive.sortJumpEarlyMs, () => { drive.logSortJump("alphabetical mid"); drive.shot("sort-mid") }],
+		[drive.stepMs, () => { drive.logSortJump("alphabetical later"); drive.logPlaceChanges("alphabetical") }],
+		[0, () => appSettings.albumSort = "oldest"],
+		[drive.sortJumpEarlyMs, () => drive.logSortJump("oldest early")],
+		[drive.stepMs, () => drive.resize(drive.narrowSettingsSize[0] + drive.narrowSettingsSize[0] / 2,
+			drive.narrowSettingsSize[1])],
+		[drive.sortJumpEarlyMs, () => drive.logSortJump("resized early")],
+		[drive.stepMs, () => drive.logSortJump("resized later")],
+		[drive.grabMs, () => Qt.quit()]]
+
+	function logAlbumMenu(name) {
+		const menu = drive.window.contextMenuItem
+		const rectOf = (item) => drive.windowRect(item)
+		const sortPanel = drive.findNamed(menu, "sortPanel")
+		console.log("album menu " + JSON.stringify({name: name, open: menu.visible, panel: rectOf(menu.panelItem),
+			sortRow: rectOf(drive.findNamed(menu, "sortRow")), sortOpen: menu.sortMenuOpen,
+			sortPanel: sortPanel.visible ? rectOf(sortPanel) : null,
+			options: ["alphabetical", "oldest", "newest", "custom"].map(mode => {
+				const box = drive.findNamed(menu, "sortBox-" + mode)
+				return box === null || !sortPanel.visible ? null : {mode: mode, rect: rectOf(box), checked: box.checked}
+			}),
+			zoom: rectOf(drive.findNamed(menu, "menuZoom")), items: menu.items.map(item => item.text),
+			albumSort: appSettings.albumSort, albumScale: appSettings.albumScale,
+			gridScale: drive.window.albumGridItem.albumScale, focus: drive.describeFocus(drive.window.activeFocusItem)}))
+	}
+	// The window point a little inside an item of the menu: its left part (or right part), at its middle.
+	function menuPoint(name, fromRight) {
+		const item = drive.findNamed(drive.window.contextMenuItem, name)
+		return item.mapToItem(null, fromRight ? item.width - drive.menuPointInset : drive.menuPointInset, item.height / 2)
+	}
+	// The album grid's menu (route "albummenu"): on an album, the pointer onto the sort order's row (its options open
+	// at the side), across to Newest and a click on it (it sorts and the menu closes); again, the pointer to the
+	// sort row and then down to the zoom (the options shut); Space on the Alphabetical box; Page Up on the slider;
+	// Tab, Escape; the menu opened near the window's right edge (the options open on the left). Then the grid
+	// scrolled a row and a few pixels on: the row above casts no shadow into the view.
+	readonly property int menuShadowScroll: 6
+	readonly property var albumMenuSteps: {
+		const grid = () => drive.window.albumGridItem
+		const menu = () => drive.window.contextMenuItem
+		const openNearTop = (row) => drive.window.showAlbumMenu(Qt.point(grid().x + drive.menuPointInset,
+			grid().y + drive.menuPointInset), row)
+		return [[drive.settleMs, () => openNearTop(0)],
+			[drive.stepMs, () => { drive.logAlbumMenu("on album"); drive.shot("menu-album") }],
+			[0, () => KeyPresses.move(drive.window, drive.menuPoint("sortRow", false))],
+			[drive.stepMs, () => { drive.logAlbumMenu("pointer on sort row"); drive.shot("menu-sort-open") }],
+			[0, () => KeyPresses.move(drive.window, drive.menuPoint("sortRow", true))],
+			[0, () => KeyPresses.move(drive.window, drive.menuPoint("sortOption-newest", true))],
+			[drive.stepMs, () => { drive.logAlbumMenu("pointer on newest"); drive.shot("menu-sort-hover-newest") }],
+			[0, () => KeyPresses.click(drive.window, drive.menuPoint("sortOption-newest", true))],
+			[drive.stepMs, () => drive.logAlbumMenu("newest clicked")],
+			[0, () => openNearTop(0)],
+			[0, () => KeyPresses.move(drive.window, drive.menuPoint("sortRow", false))],
+			[drive.stepMs, () => drive.logAlbumMenu("pointer on sort row again")],
+			[0, () => KeyPresses.move(drive.window, drive.menuPoint("menuZoom", false))],
+			[drive.stepMs, () => drive.logAlbumMenu("pointer on zoom")],
+			[0, () => menu().openSortMenu(false)],
+			[drive.grabMs, () => { KeyboardFocus.byKeys = true
+				drive.findNamed(menu(), "sortBox-alphabetical").forceActiveFocus(Qt.TabFocusReason)
+				drive.pressKey(Qt.Key_Space) }],
+			[drive.stepMs, () => drive.logAlbumMenu("alphabetical by space")],
+			[0, () => openNearTop(0)],
+			[drive.grabMs, () => { drive.findNamed(menu(), "menuZoom").forceActiveFocus(Qt.TabFocusReason)
+				drive.pressKey(Qt.Key_PageUp) }],
+			[drive.stepMs, () => { drive.logAlbumMenu("zoom page up"); drive.shot("menu-zoomed") }],
+			[drive.grabMs, () => drive.pressKey(Qt.Key_Tab)],
+			[drive.grabMs, () => drive.logAlbumMenu("tab from zoom")],
+			[drive.grabMs, () => drive.pressKey(Qt.Key_Escape)],
+			[drive.stepMs, () => drive.logAlbumMenu("escaped")],
+			[0, () => drive.window.showAlbumMenu(Qt.point(drive.window.width - drive.menuPointInset,
+				grid().y + drive.menuPointInset), -1)],
+			[0, () => menu().openSortMenu(false)],
+			[drive.stepMs, () => { drive.logAlbumMenu("near right edge"); drive.shot("menu-sort-left") }],
+			[0, () => menu().close()],
+			[0, () => drive.window.showAlbumMenu(Qt.point(grid().x + drive.menuPointInset, grid().y + grid().height
+				- drive.menuPointInset), -1)],
+			[0, () => menu().openSortMenu(false)],
+			[drive.stepMs, () => { drive.logAlbumMenu("on empty, low"); drive.shot("menu-empty") }],
+			[0, () => menu().close()],
+			[0, () => grid().scrollTo(grid().cellHeight + drive.menuShadowScroll)],
+			[drive.stepMs, () => drive.shot("grid-row-scrolled")],
+			[0, () => grid().scrollTo(grid().cellHeight - drive.menuShadowScroll)],
+			[drive.stepMs, () => drive.shot("grid-row-almost-scrolled")],
+			[drive.grabMs, () => Qt.quit()]]
+	}
+	// Each tab's last section (Defaults, with its Restore defaults row), the page scrolled to its end; then the Style
+	// tab at a narrow size.
+	readonly property var narrowSettingsSize: [600, 700]
+	readonly property var restoreRowSteps: {
+		const settingsPage = () => drive.findNamed(drive.window.settingsWindow, "page")
+		const steps = [[drive.settleMs, () => drive.window.editSettings()]]
+		for (let tab = 0; tab < drive.settingsTabCount; ++tab)
+			steps.push([drive.stepMs, () => drive.window.settingsWindow.openTab(tab)],
+				[drive.stepMs, () => settingsPage().scrollTo(Infinity)],
+				[drive.stepMs, () => drive.shot("restore-tab-" + tab)])
+		steps.push([0, () => drive.resize(drive.narrowSettingsSize[0], drive.narrowSettingsSize[1])],
+			[drive.stepMs, () => drive.window.settingsWindow.openTab(1)],
+			[drive.stepMs, () => settingsPage().scrollTo(Infinity)],
+			[drive.stepMs, () => drive.shot("restore-narrow")],
+			[drive.grabMs, () => Qt.quit()])
+		return steps
+	}
 	readonly property var tabRestoreSteps: {
 		const find = (key) => drive.window.settingsWindow.settingRows.find(row => row.key === key)
 		const report = (name) => console.log("tab restore " + JSON.stringify({name: name,
@@ -692,6 +899,136 @@ Item {
 			[drive.grabMs, () => Qt.quit()]]
 	}
 
+	// Escape in the settings (real key presses): wide, it keeps a change and closes them; compact, from a page it goes
+	// back to the tabs first ("escape {...}" lines).
+	function logEscape(name) {
+		const settings = drive.window.settingsWindow
+		console.log("escape " + JSON.stringify({name: name, open: settings !== null && settings.visible,
+			pageShown: settings !== null ? settings.pageShown : null, compact: settings !== null ? settings.compact : null,
+			case_speed: appSettings.value("case_speed", "unset")}))
+	}
+	// The colour picker (route "colorpicker"), as reference-app/dump_color_picker.py pictures the Python app's: opened
+	// on the accent swatch, the hue set to 200, a bad hex text, then the sizes 510 x 590, 420 x 500 and 700 x 760
+	// ("dialog parts {...}" and "picker {...}" lines, and pictures). Then what a chosen colour does to the settings:
+	// a default theme's colour starts a "(modified)" copy, a second change edits that copy, the marker's colour is
+	// only kept, and Cancel drops the copy ("picked {...}" lines).
+	readonly property var pickerSizes: [[510, 590], [420, 500], [700, 760]]
+	readonly property int pickedHue: 200
+	readonly property string badHex: "#12"
+	// Tabs pressed in the picker (once round its seven controls and a little), and the field's point pressed (a
+	// quarter in from its top left).
+	readonly property int pickerTabs: 9
+	readonly property real fieldShare: 0.25
+	readonly property var pickedColors: ["#3366cc", "#22aa44", "#884422"]
+	function logPicker(name) {
+		const picker = drive.window.settingsWindow.colorPicker
+		const values = {}
+		for (const key of ["hue", "red", "green", "blue"])
+			values[key] = drive.findNamed(picker.contentItem, "value-" + key).text
+		console.log("picker " + JSON.stringify({name: name, color: picker.hexName(picker.chosen), hue: picker.hue,
+			values: values, hex: drive.findNamed(picker.contentItem, "hex").text, accept: picker.hexValid,
+			scroll: [picker.scroll, picker.scrollMaximum]}))
+	}
+	function logPicked(name) {
+		const settings = drive.window.settingsWindow
+		const rowOf = (key) => settings.settingRows.find(row => row.key === key)
+		console.log("picked " + JSON.stringify({name: name, themes: Theme.savedThemes.map(theme => [theme.name,
+			theme.colors.theme_accent_color, theme.colors.theme_text_color]),
+			chosen: settings.value(rowOf("selected_color_theme")), shown: settings.comboValue(rowOf("selected_color_theme")),
+			dynamic: settings.value(rowOf("artwork_theme_enabled")),
+			swatches: ["theme_accent_color", "theme_text_color", "marker_text_color"].map(key =>
+				String(settings.swatchColor(rowOf(key)))),
+			windowAccent: String(Theme.highlight)}))
+	}
+	function pickWith(key, color) {
+		const settings = drive.window.settingsWindow
+		settings.chooseColor(settings.settingRows.find(row => row.key === key))
+		const picker = settings.colorPicker
+		drive.findNamed(picker.contentItem, "hex").text = color
+		picker.editHex(color)
+		picker.use()
+	}
+	readonly property var colorPickerSteps: {
+		const picker = () => drive.window.settingsWindow.colorPicker
+		const settingsAccent = () => { const settings = drive.window.settingsWindow
+			return String(settings.swatchValue(settings.settingRows.find(row => row.key === "theme_accent_color"))) }
+		// First the Style tab with the dynamic theme on: the saved themes' dropdown is disabled (darker).
+		const styleRow = (key) => drive.window.settingsWindow.settingRows.find(row => row.key === key)
+		const steps = [[drive.settleMs, () => drive.window.editSettings()],
+			[drive.stepMs, () => { drive.window.settingsWindow.currentTab = 1
+				drive.window.settingsWindow.setValue(styleRow("artwork_theme_enabled"), true) }],
+			[drive.stepMs, () => drive.shot("disabled-dropdown")],
+			[drive.grabMs, () => drive.window.settingsWindow.setValue(styleRow("artwork_theme_enabled"), false)],
+			[drive.stepMs, () => { const settings = drive.window.settingsWindow
+				settings.chooseColor(settings.settingRows.find(row => row.key === "theme_accent_color")) }],
+			[drive.stepMs, () => { drive.dialogShot(picker(), "picker"); drive.logPicker("picker") }],
+			[drive.grabMs, () => picker().changeChannel("hue", drive.pickedHue)],
+			[drive.stepMs, () => { drive.dialogShot(picker(), "picker-hue"); drive.logPicker("picker-hue") }],
+			[drive.grabMs, () => { drive.findNamed(picker().contentItem, "hex").text = drive.badHex
+				picker().editHex(drive.badHex) }],
+			[drive.stepMs, () => { drive.dialogShot(picker(), "picker-badhex"); drive.logPicker("picker-badhex") }]]
+		for (const size of drive.pickerSizes) {
+			const name = "picker-" + size[0] + "x" + size[1]
+			steps.push([drive.grabMs, () => { picker().width = size[0]; picker().height = size[1] }])
+			steps.push([drive.stepMs, () => { drive.dialogShot(picker(), name); drive.logPicker(name) }])
+		}
+		// The keys in the picker's own window: Tab round its controls (with the settings' trap open behind it), Right
+		// on the hue slider, then a press in the field and Escape.
+		const pickerKey = (key, modifiers) => KeyPresses.press(picker(), key, modifiers ?? 0)
+		const logPickerFocus = (name) => console.log("picker focus " + JSON.stringify({name: name,
+			focus: drive.describeFocus(picker().activeFocusItem),
+			named: picker().activeFocusItem?.objectName ?? "", byKeys: KeyboardFocus.byKeys}))
+		steps.push([drive.grabMs, () => picker().requestActivate()])
+		for (let press = 0; press < drive.pickerTabs; ++press)
+			steps.push([drive.grabMs, () => pickerKey(Qt.Key_Tab)], [drive.grabMs, () => logPickerFocus("tab")])
+		steps.push([drive.grabMs, () => pickerKey(Qt.Key_Backtab, Qt.ShiftModifier)],
+			[drive.grabMs, () => logPickerFocus("backtab")])
+		// Nine Tabs and a Backtab from no control: eight on round seven, the hue slider; then Right twice.
+		steps.push([drive.grabMs, () => logPickerFocus("at hue")],
+			[drive.grabMs, () => pickerKey(Qt.Key_Right)], [drive.grabMs, () => pickerKey(Qt.Key_Right)],
+			[drive.grabMs, () => drive.logPicker("hue right twice")],
+			[drive.grabMs, () => { const field = drive.findNamed(picker().contentItem, "field")
+				field.choose(field.area.x + field.area.width * drive.fieldShare,
+					field.area.y + field.area.height * drive.fieldShare) }],
+			[drive.grabMs, () => drive.logPicker("field quarter")],
+			[drive.grabMs, () => pickerKey(Qt.Key_Escape)],
+			[drive.stepMs, () => console.log("picker after escape " + JSON.stringify({
+				open: drive.window.settingsWindow.colorPicker !== null,
+				accent: settingsAccent()}))])
+		steps.push([drive.stepMs, () => drive.logPicked("before")],
+			[0, () => drive.pickWith("theme_accent_color", drive.pickedColors[0])],
+			[drive.stepMs, () => drive.logPicked("modified-default")],
+			[0, () => drive.pickWith("theme_text_color", drive.pickedColors[1])],
+			[drive.stepMs, () => drive.logPicked("edited-copy")],
+			[0, () => drive.pickWith("marker_text_color", drive.pickedColors[2])],
+			[drive.stepMs, () => drive.logPicked("marker")],
+			[drive.stepMs, () => drive.shot("picked-settings")],
+			[0, () => drive.window.settingsWindow.reject()],
+			[drive.stepMs, () => console.log("picked after cancel " + JSON.stringify({
+				themes: Theme.savedThemes.map(theme => theme.name), accent: String(Theme.highlight),
+				keys: ["selected_color_theme", "theme_accent_color", "theme_text_color", "marker_text_color",
+					"saved_color_themes"].map(key => appSettings.value(key, "unset"))}))],
+			[drive.grabMs, () => Qt.quit()])
+		return steps
+	}
+	readonly property var settingsEscapeSteps: {
+		const change = () => {
+			const settings = drive.window.settingsWindow
+			settings.setValue(settings.settingRows.find(row => row.key === "case_speed"), 150)
+		}
+		return [[drive.settleMs, () => drive.window.editSettings()],
+			[drive.stepMs, () => { change(); drive.logEscape("changed") }],
+			[drive.stepMs, () => { drive.pressKey(Qt.Key_Escape); drive.logEscape("escape-wide") }],
+			[drive.stepMs, () => drive.resize(480, 800)],
+			[drive.stepMs, () => drive.window.editSettings()],
+			[drive.stepMs, () => { drive.window.settingsWindow.pageShown = true; drive.logEscape("compact-page") }],
+			[drive.stepMs, () => { drive.pressKey(Qt.Key_Escape); drive.logEscape("escape-page") }],
+			[drive.stepMs, () => drive.shot("escape-compact-list")],
+			[drive.stepMs, () => { drive.pressKey(Qt.Key_Escape); drive.logEscape("escape-list") }],
+			[drive.stepMs, () => { drive.pressKey(Qt.Key_Escape); drive.logEscape("escape-main") }],
+			[drive.grabMs, () => Qt.quit()]]
+	}
+
 	// The Font setting: the Style tab with a bundled handwriting font, a system font, and back to the default
 	// ("font {...}" lines and pictures).
 	readonly property var fontChoiceSteps: {
@@ -730,7 +1067,7 @@ Item {
 		const label = item.text !== undefined && item.text !== "" ? item.text
 			: item.iconName !== undefined && item.iconName !== "" ? item.iconName
 			: item.currentText !== undefined ? item.currentText : ""
-		return name + (label !== "" ? " '" + label + "'" : "")
+		return name + (item.objectName ? "#" + item.objectName : "") + (label !== "" ? " '" + label + "'" : "")
 	}
 	function logFocus(name) {
 		const w = drive.window
@@ -744,6 +1081,8 @@ Item {
 		KeyPresses.press(drive.window, key, modifiers ?? 0)
 	}
 	readonly property int focusTabsInMain: 12
+	// Where the album grid's menu is opened from, this far into the grid.
+	readonly property int menuPointInset: 40
 	readonly property int focusTabsInSettings: 40
 	readonly property var keyboardFocusSteps: {
 		const steps = [[drive.settleMs, () => albums.scan(folders.rootPath + "/" + drive.comparedFolder)],
@@ -771,29 +1110,57 @@ Item {
 			drive.pressKey(Qt.Key_Backtab, Qt.ShiftModifier)
 			drive.logFocus("backtab")
 		}])
-		// To the sort dropdown, then Down and Up; to the volume, then Right and Page Down.
+		// The sort order in the album grid's menu (user's design: a row that opens its options at the side). From
+		// the row, Right opens them with the chosen one's box focused; Space on Oldest chooses it and closes the
+		// menu. Again: Return opens them, Down, Return chooses Newest. Again: Right, then Left goes back to the row
+		// with the options shut; then Escape closes the menu.
+		const menu = () => drive.window.contextMenuItem
+		const openMenu = () => drive.window.showAlbumMenu(Qt.point(drive.window.albumGridItem.x + drive.menuPointInset,
+			drive.window.albumGridItem.y + drive.menuPointInset), -1)
+		const focusSortRow = () => {
+			KeyboardFocus.byKeys = true
+			drive.findNamed(menu(), "sortRow").forceActiveFocus(Qt.TabFocusReason)
+		}
+		const logSortMenu = (name) => {
+			drive.logFocus(name)
+			console.log("sort menu " + JSON.stringify({name: name, open: menu().visible, options: menu().sortMenuOpen,
+				sort: appSettings.albumSort}))
+		}
 		steps.push([drive.stepMs, () => {
-			drive.window.albumHeaderItem.sortDropdown.forceActiveFocus(Qt.TabFocusReason)
-			drive.pressKey(Qt.Key_Down)
-			drive.logFocus("sort-down")
-			drive.shot("focus-sort-down")
-			drive.pressKey(Qt.Key_Up)
-			drive.logFocus("sort-up")
+			openMenu()
+			focusSortRow()
+			drive.pressKey(Qt.Key_Right)
+			logSortMenu("sort-right")
+			drive.shot("focus-sort-open")
 		}])
 		steps.push([drive.stepMs, () => {
+			KeyboardFocus.byKeys = true
+			drive.findNamed(menu(), "sortBox-oldest").forceActiveFocus(Qt.TabFocusReason)
 			drive.pressKey(Qt.Key_Space)
-			drive.logFocus("sort-space")
+			logSortMenu("sort-oldest")
 		}])
-		steps.push([drive.grabMs, () => drive.shot("focus-sort-list")])
 		steps.push([drive.stepMs, () => {
-			drive.pressKey(Qt.Key_Down)
+			openMenu()
+			focusSortRow()
 			drive.pressKey(Qt.Key_Return)
-			drive.logFocus("sort-list-chosen")
+			drive.pressKey(Qt.Key_Down)
+			logSortMenu("sort-down")
+			drive.pressKey(Qt.Key_Return)
+			logSortMenu("sort-newest")
+		}])
+		steps.push([drive.stepMs, () => {
+			openMenu()
+			focusSortRow()
+			drive.pressKey(Qt.Key_Right)
+			drive.pressKey(Qt.Key_Left)
+			logSortMenu("sort-left")
 		}])
 		steps.push([drive.grabMs, () => {
 			drive.pressKey(Qt.Key_Escape)
 			drive.logFocus("after-escape")
-			drive.shot("focus-after-list")
+			console.log("menu after escape " + JSON.stringify({open: drive.window.contextMenuItem.visible,
+				sort: appSettings.albumSort}))
+			drive.shot("focus-after-menu")
 		}])
 		// A press with the pointer takes the underline away.
 		steps.push([drive.stepMs, () => {
@@ -873,8 +1240,7 @@ Item {
 				console.log("nothing playing " + JSON.stringify({size: size,
 					treeWellBottom: tree.y + tree.shapes.well.y + tree.shapes.well.height,
 					gridBottom: grid.y + grid.height, grid: [grid.x, grid.width],
-					header: [drive.window.albumHeaderItem?.x, drive.window.albumHeaderItem?.rowLeft,
-						drive.window.albumHeaderItem?.rowWidth]}))
+					header: [drive.window.albumHeaderItem?.x, drive.window.albumHeaderItem?.width]}))
 				drive.shot("nothing-playing-" + size[0] + "x" + size[1])
 			}])
 		}
@@ -1024,7 +1390,7 @@ Item {
 				console.log("button size main " + JSON.stringify({size: size,
 					play: drive.windowRect(transport.playItem), previous: drive.windowRect(transport.previousItem),
 					next: drive.windowRect(transport.nextItem), seek: drive.windowRect(transport.timelineItem),
-					sort_albums: drive.windowRect(header.sortDropdown), album_header: drive.windowRect(header),
+					album_header: drive.windowRect(header),
 					settings_button: drive.windowRect(main.settingsButtonItem),
 					title_bar_height: main.framedTitleHeight, grid: drive.windowRect(main.albumGridItem),
 					seek_groove: transport.grooveHeight}))

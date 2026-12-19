@@ -114,26 +114,44 @@ Item {
 				return
 			}
 			const target = albumGrid.nearestRowSnap(albumGrid.scrollValue)
-			if (target !== albumGrid.scrollValue)
+			if (target !== albumGrid.scrollValue) {
+				if (wheelLog.enabled)
+					wheelLog.write("settle " + JSON.stringify({from: albumGrid.scrollValue, to: target}))
 				albumGrid.glideToRow(target)
+			}
 		}
 	}
 	WheelClicks { id: rowClicks }
 	// AlbumGrid.wheelEvent: a wheel click, or PIXEL_ROW_STEP of touchpad, moves a row from the nearest row.
-	function wheel(angleDelta, pixelDelta) {
+	// wheelLog (ALBUM_DRIVE_WHEEL_LOG): the event's raw values and what the grid did with it, as one line.
+	function logWheel(details, steps, base) {
+		wheelLog.write("wheel " + JSON.stringify(Object.assign(details, {steps: steps,
+			pixelRemainder: albumGrid.pixelRemainder, scroll: albumGrid.scrollValue, maximum: albumGrid.scrollMaximum,
+			gliding: rowGlide.running, base: base, target: albumGrid.rowGlideTarget})))
+	}
+	function wheel(angleDelta, pixelDelta, details) {
 		let steps = 0
 		if (pixelDelta !== 0) {
+			// A swipe the other way starts from nothing (the user's change: Python keeps the leftover, which ate the
+			// start of a reversed swipe, up to a whole row of it).
+			if (albumGrid.pixelRemainder !== 0 && (pixelDelta > 0) !== (albumGrid.pixelRemainder > 0))
+				albumGrid.pixelRemainder = 0
 			albumGrid.pixelRemainder += pixelDelta
 			steps = Math.trunc(albumGrid.pixelRemainder / albumGrid.pixelRowStep)
 			albumGrid.pixelRemainder -= steps * albumGrid.pixelRowStep
 		} else if (angleDelta !== 0) {
 			steps = rowClicks.add(angleDelta)
 		}
-		if (steps === 0)
+		if (steps === 0) {
+			if (wheelLog.enabled)
+				albumGrid.logWheel(details, 0, null)
 			return
+		}
 		const base = albumGrid.nearestRowSnap(rowGlide.running ? albumGrid.rowGlideTarget : albumGrid.scrollValue)
 		albumGrid.glideToRow(albumGrid.nearestRowSnap(Math.max(0, Math.min(albumGrid.scrollMaximum,
 			base - steps * Math.max(1, albumGrid.cellHeight)))))
+		if (wheelLog.enabled)
+			albumGrid.logWheel(details, steps, base)
 	}
 
 	// The cell showing an album, or null; cells register themselves as they are made and dropped.
@@ -142,10 +160,61 @@ Item {
 		const cell = albumGrid.cells[key]
 		return cell === undefined ? null : cell
 	}
+	// Where each album's case was shown as the model was made again (the sort changed, or the folder was read
+	// again): the new cells' cases glide from there to their own places, as a reflow does. Kept for one reflow's
+	// time, so a cell made later (scrolled to) does not glide from an old place.
+	property var placesBefore: ({})
+	function nearView(top) {
+		return top + albumGrid.caseHeight > grid.contentY - grid.height && top < grid.contentY + 2 * grid.height
+	}
+	Connections {
+		target: albums
+		function onModelAboutToBeReset() {
+			const places = {}
+			for (const key in albumGrid.cells) {
+				const cell = albumGrid.cells[key]
+				places[key] = Qt.point(cell.lastTargetX + Math.round(cell.offsetX),
+					cell.lastTargetY + Math.round(cell.offsetY))
+			}
+			albumGrid.placesBefore = places
+			placesExpiry.restart()
+		}
+	}
+	Timer {
+		id: placesExpiry
+		interval: albumGrid.reflowMs
+		onTriggered: albumGrid.placesBefore = ({})
+	}
 
 	Rectangle {
 		width: albumGrid.viewWidth
 		height: albumGrid.height
+		color: Theme.panel
+	}
+	// AlbumGrid.update_edge_fades: halftone at the view's top and bottom edges while the albums scroll that way,
+	// painted under the cases (background_only). It is a quarter of the view below the inset, at most edgeFadeMax;
+	// the top one stays whole over the inset (solid_height), then fades. The main window's base is the panel colour
+	// (paint_background: has_dark_base, darker(PANEL_SHADE)).
+	readonly property int edgeFadeMax: 24
+	readonly property int edgeFadeShare: 4
+	readonly property int edgeFadeHeight: Math.max(0, Math.min(albumGrid.edgeFadeMax,
+		Math.floor((Math.round(albumGrid.height) - Math.round(albumGrid.topInset)) / albumGrid.edgeFadeShare)))
+	EdgeFade {
+		objectName: "topEdgeFade"
+		width: albumGrid.viewWidth
+		height: Math.round(albumGrid.topInset) + albumGrid.edgeFadeHeight
+		solidHeight: Math.round(albumGrid.topInset)
+		atBottom: false
+		shown: albumGrid.edgeFadeHeight > 0 && albumGrid.scrollValue > 0
+		color: Theme.panel
+	}
+	EdgeFade {
+		objectName: "bottomEdgeFade"
+		y: Math.round(albumGrid.height) - albumGrid.edgeFadeHeight
+		width: albumGrid.viewWidth
+		height: albumGrid.edgeFadeHeight
+		atBottom: true
+		shown: albumGrid.edgeFadeHeight > 0 && albumGrid.scrollValue < albumGrid.scrollMaximum
 		color: Theme.panel
 	}
 
@@ -204,11 +273,28 @@ Item {
 			property int laidOutCount: albums.count
 			property real offsetX: 0
 			property real offsetY: 0
+			// A new cell (all of them after the sort changes, as the model is made again) is placed by the view only
+			// after it is made, so its place is worked out from its index, as the view lays cells out (left to right,
+			// a row of columns at a time). Its case glides from where its album's case was before (placesBefore; the
+			// user's choice: Python's apply_album_sort adds the albums again, in their places at once), never from
+			// where the cell was made (the first cell's place, which stacked every case there).
+			readonly property real laidOutX: grid.x + (cell.index % albumGrid.columns) * grid.cellWidth + cell.caseX
+			readonly property real laidOutY: Math.floor(cell.index / albumGrid.columns) * grid.cellHeight + cell.caseY
 			onTargetXChanged: cell.retarget()
 			onTargetYChanged: cell.retarget()
 			Component.onCompleted: {
-				cell.lastTargetX = cell.targetX
-				cell.lastTargetY = cell.targetY
+				cell.lastTargetX = cell.laidOutX
+				cell.lastTargetY = cell.laidOutY
+				const before = albumGrid.placesBefore[cell.key]
+				if (before !== undefined) {
+					delete albumGrid.placesBefore[cell.key]
+					if (albumGrid.nearView(before.y) || albumGrid.nearView(cell.laidOutY)) {
+						cell.offsetX = before.x - cell.laidOutX
+						cell.offsetY = before.y - cell.laidOutY
+						if (cell.offsetX !== 0 || cell.offsetY !== 0)
+							reflow.start()
+					}
+				}
 				albumGrid.cells[cell.key] = cell
 				if (!albumGrid.stage.isAway(cell.key))
 					cell.adoptCase(albumGrid.stage.gridCase({key: cell.key, trayColor: cell.trayColor, artworkUrl: cell.artworkUrl}))
@@ -276,8 +362,17 @@ Item {
 					albumGrid.stage.parkCase(cell.albumCase)
 			}
 
+			// A case is drawn only while the case itself reaches into the view, so a row scrolled out above it casts
+			// no shadow into the view (user's request: Python draws every item whose cell overlaps the viewport, and
+			// its rows rest with the row above still overlapping the top inset, its shadows showing there). While a
+			// reflow carries the case, the place it is shown at counts too.
+			readonly property bool shownOnScreen: {
+				const caseInView = (top) => top + cell.caseHeight > grid.contentY && top < grid.contentY + grid.height
+				return caseInView(cell.y + cell.caseY) || caseInView(cell.y + Math.round(cell.offsetY) + cell.caseY)
+			}
 			Item {
 				id: shifted
+				visible: cell.shownOnScreen
 				x: Math.round(cell.offsetX)
 				y: Math.round(cell.offsetY)
 				width: cell.width
@@ -320,7 +415,10 @@ Item {
 		height: albumGrid.height
 		WheelHandler {
 			acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-			onWheel: (event) => albumGrid.wheel(event.angleDelta.y, event.pixelDelta.y)
+			onWheel: (event) => albumGrid.wheel(event.angleDelta.y, event.pixelDelta.y, wheelLog.enabled ? {
+				angle: [event.angleDelta.x, event.angleDelta.y], pixel: [event.pixelDelta.x, event.pixelDelta.y],
+				phase: event.phase, inverted: event.inverted, device: String(event.device?.name ?? ""),
+				deviceType: event.device?.type ?? -1} : null)
 		}
 	}
 	MenuPress {

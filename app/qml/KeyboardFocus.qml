@@ -12,7 +12,7 @@ QtObject {
 	// True while the focus last came by key; a press with the pointer on a control clears it.
 	property bool byKeys: false
 	// The page over the window while one is open (the settings, FramedPage): Tab and Backtab stay inside it, as they
-	// stayed inside Python's settings dialog.
+	// stayed inside Python's settings dialog. A window of its own opened over it (a picker) is not held by it.
 	property Item trap: null
 	// A walk round the chain stops after this many items, in case it never comes back to where it started.
 	readonly property int longestWalk: 10000
@@ -29,14 +29,27 @@ QtObject {
 				return true
 		return false
 	}
-	// Tab (forward) or Backtab from item: the next control along the chain that is inside the trap, if there is one.
+	// The item's topmost ancestor: its window's content item, so two items share a window when they share it.
+	function topmost(item) {
+		let top = item
+		while (top.parent !== null)
+			top = top.parent
+		return top
+	}
+	// Whether the trap holds item's window, and item is outside it.
+	function trapped(item) {
+		return keyboardFocus.trap !== null && keyboardFocus.topmost(keyboardFocus.trap) === keyboardFocus.topmost(item)
+			&& !keyboardFocus.inside(keyboardFocus.trap, item)
+	}
+	// Tab (forward) or Backtab from item: the next control along the chain that is not kept out by the trap, if there
+	// is one.
 	function move(item, forward) {
 		let next = item
 		for (let step = 0; step < keyboardFocus.longestWalk; ++step) {
 			next = next.nextItemInFocusChain(forward)
 			if (next === null || next === item)
 				return
-			if (keyboardFocus.trap === null || keyboardFocus.inside(keyboardFocus.trap, next)) {
+			if (!keyboardFocus.trapped(next)) {
 				keyboardFocus.byKeys = true
 				next.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
 				keyboardFocus.moved(next)

@@ -1,8 +1,12 @@
 import QtQuick
+import QtQuick.Shapes
 
 // The right-click menu (themes.ThemedMenu): a raised panel in the background colour a little darker, holding a
-// search bar at its top (user's design: it searches only the part of the window the menu was opened on) and the
-// menu's items below it, the hovered one underlined in the accent colour. Typing filters at once; Enter, Escape or
+// search bar at its top (user's design: it searches only the part of the window the menu was opened on), on the
+// album grid the album size and under it a "Sort order" row that opens its options in a panel at the side, each
+// with a check box, the chosen one ticked (user's design: Python has them on the title bar, the sort order as a
+// dropdown), and the
+// menu's items below them, the hovered one underlined in the accent colour. Typing filters at once; Enter, Escape or
 // a press outside closes the menu and the filter stays. A press outside goes no further. It fills its window, so
 // the panel can be drawn over everything and the outside presses caught.
 Item {
@@ -38,6 +42,8 @@ Item {
 	// What the menu searches: {text, apply(text)}; and its items: [{text, action(), enabled}].
 	property var scope: null
 	property var items: []
+	// Whether the sort order and the album size show (the album grid's menu).
+	property bool albumControls: false
 	property int activeIndex: -1
 	property point anchor: Qt.point(0, 0)
 
@@ -46,10 +52,38 @@ Item {
 		let widest = controls.textAdvance(folderListing.fileManagerLabel(), Theme.fontFamily, menu.textSize)
 		for (const item of menu.items)
 			widest = Math.max(widest, controls.textAdvance(item.text, Theme.fontFamily, menu.textSize))
-		return widest + 2 * menu.itemPaddingX + menu.itemExtraWidth
+		let room = widest + 2 * menu.itemPaddingX + menu.itemExtraWidth
+		// The sort order's row: its text, the arrow past it, and the padding at both ends.
+		if (menu.albumControls)
+			room = Math.max(room, 2 * menu.itemPaddingX + controls.textAdvance(menu.sortTitle, Theme.fontFamily,
+				menu.textSize) + menu.sortArrowGap + menu.sortArrowSize)
+		return room
 	}
 	readonly property var searchSizes: (controls.revision, controls.searchBar())
-	readonly property int itemsTop: menu.searchSizes.faceHeight + (menu.items.length > 0 ? menu.searchGap : 0)
+	// The sort order's row: a menu row with the folder list's arrow (transport_icon 'play', 16 px, in a 32-unit
+	// square) at its right end, the controls' gap from the text at least.
+	readonly property string sortTitle: "Sort order"
+	readonly property int sortArrowSize: 16
+	readonly property int sortArrowUnits: 32
+	readonly property int sortArrowGap: menu.searchGap
+	readonly property var sortArrowPieces: controls.icon("play")
+	// The sort options' check boxes (ChunkyCheckBox): the face as tall as the box (36 at the button scale, or the
+	// font's height and 6), and the option's text past the box's room (42 at the scale), as the check box puts its
+	// own text.
+	readonly property int checkBoxBase: 36
+	readonly property int checkTextRoom: 6
+	readonly property int checkBoxRoom: 42
+	readonly property int checkFaceHeight: Math.max(Theme.scaledButton(menu.checkBoxBase),
+		controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize).height + menu.checkTextRoom)
+	readonly property int optionTextLeft: Theme.scaledButton(menu.checkBoxRoom)
+	// From the content's top: the search bar's face, then (on the album grid) the size slider's knob, the controls'
+	// gap between them, and the sort order's row (user's order) the same gap below the knob; the items follow the
+	// sort order's row at once, as rows of one menu, or the search bar's face the gap below.
+	readonly property int zoomTop: menu.searchSizes.faceHeight + menu.searchGap
+	readonly property int sortRowTop: menu.zoomTop + zoomSlider.handleHeight + menu.searchGap
+	readonly property int optionPitch: menu.checkFaceHeight + menu.searchGap
+	readonly property int itemsTop: menu.albumControls ? menu.sortRowTop + menu.itemHeight
+		: menu.searchSizes.faceHeight + (menu.items.length > 0 ? menu.searchGap : 0)
 	readonly property int contentHeight: menu.itemsTop + menu.items.length * menu.itemHeight
 	// The panel's widget: the content inside the face, the face a headroom inside the widget's sides and top and a
 	// shadow inside its paint rect (button_paint_rect).
@@ -66,13 +100,70 @@ Item {
 	// For Drive.qml.
 	property alias searchText: searchBar.text
 	readonly property alias panelItem: panel
+	// For the window: whether the size slider is held (change_album_size).
+	readonly property bool zoomDragging: zoomSlider.dragging
+
+	// The sort modes in the Python app's order (PlayerWindow's sort_albums items), and the album_scale range.
+	readonly property var sortOptions: [{label: "Alphabetical", mode: "alphabetical"}, {label: "Oldest", mode: "oldest"},
+		{label: "Newest", mode: "newest"}, {label: "Custom", mode: "custom"}]
+	// QSlider's height, as the header's size slider had.
+	readonly property int sliderHeight: 48
+	readonly property int smallestScale: 50
+	readonly property int largestScale: 150
+	// Tab and Backtab stay in the menu while it is open (as in the settings), and the page that held them before
+	// gets them back.
+	property Item trapBefore: null
+
+	// The sort options' panel at the side: open while the pointer is on the sort order's row or the panel, until it
+	// goes to another of the menu's rows, or by key from the row (Left or Escape in it goes back to the row).
+	property bool sortMenuOpen: false
+	property int sortHoverIndex: -1
+	// Its content: the options' rows, each a check box's face apart, the text past the box, the items' padding after.
+	readonly property int sortMenuContentWidth: {
+		let widest = 0
+		for (const option of menu.sortOptions)
+			widest = Math.max(widest, controls.textAdvance(option.label, Theme.fontFamily, menu.textSize))
+		return menu.optionTextLeft + widest + menu.itemPaddingX
+	}
+	readonly property int sortMenuContentHeight: menu.sortOptions.length * menu.optionPitch - menu.searchGap
+	function openSortMenu(byKeys) {
+		menu.sortMenuOpen = true
+		menu.activeIndex = -1
+		if (!byKeys)
+			return
+		const chosen = Math.max(0, menu.sortOptions.findIndex(option => option.mode === appSettings.albumSort))
+		KeyboardFocus.byKeys = true
+		sortOptionRows.itemAt(chosen).box.forceActiveFocus(Qt.TabFocusReason)
+	}
+	// Closing it from inside gives the focus back to the sort order's row.
+	function closeSortMenu() {
+		if (!menu.sortMenuOpen)
+			return
+		let focusInside = false
+		for (let index = 0; index < sortOptionRows.count; ++index)
+			focusInside = focusInside || sortOptionRows.itemAt(index).box.activeFocus
+		menu.sortMenuOpen = false
+		menu.sortHoverIndex = -1
+		if (focusInside)
+			sortRow.forceActiveFocus(Qt.TabFocusReason)
+	}
+	// Choosing an option sorts the albums and closes the menu, as a menu's item does.
+	function chooseSort(mode) {
+		appSettings.albumSort = mode
+		menu.close()
+	}
 
 	// Opens at point (in the window) on the scope, with the items.
-	function openAt(point, scope, items) {
+	function openAt(point, scope, items, albumControls) {
 		menu.anchor = point
 		menu.scope = scope
 		menu.items = items
+		menu.albumControls = albumControls === true
+		menu.trapBefore = KeyboardFocus.trap
+		KeyboardFocus.trap = panel
 		menu.activeIndex = -1
+		menu.sortMenuOpen = false
+		menu.sortHoverIndex = -1
 		searchBar.text = scope !== null ? scope.text : ""
 		menu.visible = true
 		searchBar.field.forceActiveFocus()
@@ -82,7 +173,15 @@ Item {
 		if (!menu.visible)
 			return
 		menu.visible = false
+		menu.sortMenuOpen = false
+		menu.sortHoverIndex = -1
 		searchBar.field.focus = false
+		sortRow.focus = false
+		for (let index = 0; index < sortOptionRows.count; ++index)
+			sortOptionRows.itemAt(index).box.focus = false
+		zoomSlider.focus = false
+		KeyboardFocus.trap = menu.trapBefore
+		menu.trapBefore = null
 		menu.closed()
 	}
 	function trigger(index) {
@@ -139,8 +238,236 @@ Item {
 			onAccepted: menu.activeIndex >= 0 ? menu.trigger(menu.activeIndex) : menu.close()
 			onEscaped: menu.close()
 			onStepped: (step) => menu.moveActive(step)
+			HoverHandler { onHoveredChanged: if (hovered) menu.closeSortMenu() }
 		}
 
+		// The album size: the scale icon, then the slider, its groove ending where the faces above end.
+		AlbumScaleIcon {
+			id: zoomIcon
+			visible: menu.albumControls
+			x: panel.contentLeft
+			y: panel.contentTop + menu.zoomTop + Math.floor((zoomSlider.handleHeight - height) / 2)
+		}
+		VolumeSlider {
+			id: zoomSlider
+			objectName: "menuZoom"
+			visible: menu.albumControls
+			readonly property int iconStep: Math.round(zoomIcon.inkRight + menu.searchGap - zoomSlider.headroom)
+			x: panel.contentLeft + iconStep
+			y: panel.contentTop + menu.zoomTop - Math.floor((height - zoomSlider.handleHeight) / 2)
+			width: menu.contentWidth - iconStep + zoomSlider.headroom
+			height: menu.sliderHeight
+			windowX: panel.mapToItem(null, 0, 0).x + x
+			viewWidth: panel.Window.width
+			minimum: menu.smallestScale
+			maximum: menu.largestScale
+			value: appSettings.albumScale
+			onMoved: (value) => appSettings.albumScale = value
+			Keys.onEscapePressed: menu.close()
+			HoverHandler { onHoveredChanged: if (hovered) menu.closeSortMenu() }
+		}
+
+		// The sort order's row: its text, and the arrow at its right end; underlined as the menu's active row while its
+		// options show, or as a control holding the keyboard focus. Right, Return, Enter or Space opens the options
+		// with the chosen one's box holding the focus.
+		Item {
+			id: sortRow
+			objectName: "sortRow"
+			visible: menu.albumControls
+			activeFocusOnTab: menu.albumControls
+			x: panel.contentLeft
+			y: panel.contentTop + menu.sortRowTop
+			width: menu.contentWidth
+			height: menu.itemHeight
+			readonly property int textRoom: sortRow.width - 2 * menu.itemPaddingX - menu.sortArrowGap - menu.sortArrowSize
+			Keys.onPressed: (event) => {
+				if (event.key === Qt.Key_Right || event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+						|| event.key === Qt.Key_Space) {
+					menu.openSortMenu(true)
+					event.accepted = true
+				} else if (event.key === Qt.Key_Escape) {
+					menu.close()
+					event.accepted = true
+				}
+			}
+			Text {
+				id: sortRowText
+				x: menu.itemPaddingX
+				y: Math.floor((sortRow.height - menu.metrics.height) / 2) + menu.metrics.ascent - baselineOffset
+				width: sortRow.textRoom
+				elide: Text.ElideRight
+				text: menu.sortTitle
+				color: Theme.text
+				font.family: Theme.fontFamily
+				font.pixelSize: menu.textSize
+				font.bold: true
+			}
+			// The underline, as the items' active one.
+			Rectangle {
+				visible: menu.sortMenuOpen || KeyboardFocus.shows(sortRow)
+				readonly property int rectBottom: sortRow.height - 1
+				readonly property int rectCenter: Math.floor(rectBottom / 2)
+				readonly property real lineY: Math.min(rectBottom - menu.underlineBottomGap,
+					rectCenter + menu.metrics.height / 2 + 1)
+				x: menu.itemPaddingX
+				y: controls.pythonRound(lineY - menu.underlineThickness / 2)
+				width: Math.min(sortRow.textRoom, controls.textAdvance(menu.sortTitle, Theme.fontFamily, menu.textSize))
+				height: menu.underlineThickness
+				radius: (controls.revision, controls.grooveRadius(width, height, menu.underlineRoundness))
+				color: Theme.accent
+			}
+			// The arrow, centred on the row's middle at its right end inside the padding.
+			Item {
+				x: sortRow.width - menu.itemPaddingX - menu.sortArrowSize
+				y: Math.round((sortRow.height - menu.sortArrowSize) / 2)
+				width: menu.sortArrowSize
+				height: menu.sortArrowSize
+				Item {
+					width: menu.sortArrowUnits
+					height: menu.sortArrowUnits
+					transform: Scale {
+						xScale: menu.sortArrowSize / menu.sortArrowUnits
+						yScale: menu.sortArrowSize / menu.sortArrowUnits
+					}
+					Repeater {
+						model: menu.sortArrowPieces
+						delegate: Shape {
+							id: arrowPiece
+							required property var modelData
+							preferredRendererType: Shape.CurveRenderer
+							ShapePath {
+								fillColor: arrowPiece.modelData.filled ? Theme.text : "transparent"
+								fillRule: arrowPiece.modelData.fillRule
+								strokeColor: arrowPiece.modelData.strokeWidth > 0 ? Theme.text : "transparent"
+								strokeWidth: arrowPiece.modelData.strokeWidth
+								capStyle: ShapePath.RoundCap
+								joinStyle: ShapePath.RoundJoin
+								PathSvg { path: arrowPiece.modelData.svg }
+							}
+						}
+					}
+				}
+			}
+			MouseArea {
+				anchors.fill: parent
+				hoverEnabled: true
+				onEntered: menu.openSortMenu(false)
+				onPressed: KeyboardFocus.press(sortRow)
+				onClicked: menu.openSortMenu(false)
+			}
+		}
+
+		// The sort options' panel, a raised panel like the menu's beside it: its face the controls' gap past the
+		// menu's face, on the right where the window has room, else on the left; its first option level with the
+		// sort order's row's text, moved up where the window has no room below.
+		Item {
+			id: sortPanel
+			objectName: "sortPanel"
+			visible: menu.albumControls && menu.sortMenuOpen
+			// Over the menu's own rows and controls where it overlaps them (a narrow window).
+			z: 1
+			readonly property real faceWidth: menu.sortMenuContentWidth + 2 * menu.faceInset
+			readonly property real restingFaceLeft: menu.controlHeadroom
+			readonly property real menuFaceRight: menu.controlHeadroom + menu.contentWidth + 2 * menu.faceInset
+			readonly property real rightX: sortPanel.menuFaceRight + menu.sortArrowGap - sortPanel.restingFaceLeft
+			readonly property real leftX: sortPanel.restingFaceLeft - menu.sortArrowGap - sortPanel.faceWidth
+				- sortPanel.restingFaceLeft
+			readonly property bool roomRight: panel.x + sortPanel.rightX + sortPanel.width <= menu.width
+			// The first option's text on the sort order's text's line: each line centred in its row (the menu's row,
+			// the option's check box face), so the two baselines sit those centring gaps below the row tops.
+			readonly property real levelY: sortRow.y + Math.floor((menu.itemHeight - menu.metrics.height) / 2)
+				- (sortPanel.face.y + menu.faceInset + Math.floor((menu.checkFaceHeight - menu.metrics.height) / 2))
+			x: sortPanel.roomRight ? sortPanel.rightX : Math.max(-panel.x, sortPanel.leftX)
+			y: Math.max(-panel.y, Math.min(sortPanel.levelY, menu.height - panel.y - sortPanel.height))
+			width: menu.sortMenuContentWidth + 2 * (menu.faceInset + menu.controlHeadroom)
+			height: menu.sortMenuContentHeight + 2 * menu.faceInset + menu.controlHeadroom + 2 * menu.buttonShadow
+			readonly property var shapes: (controls.revision, controls.button(sortPanel.mapToItem(null, 0, 0).x,
+				sortPanel.width, sortPanel.height, Window.width, false, false, 0))
+			readonly property rect face: sortPanel.shapes.faceRect
+			readonly property real contentLeft: sortPanel.face.x + menu.faceInset
+			readonly property real contentTop: sortPanel.face.y + menu.faceInset
+
+			// The panel takes its own presses and keeps its options showing.
+			MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; hoverEnabled: true }
+
+			FilledPath { pathData: sortPanel.shapes.shadow; fill: controls.shadowColor(Theme.background) }
+			FilledPath { pathData: sortPanel.shapes.body; fill: controls.darker(panel.fill, menu.bodyDarkerPercent) }
+			FilledPath { pathData: sortPanel.shapes.face; fill: panel.fill }
+
+			// Each option with its check box, the chosen one ticked; a press on the box or the option's text, or Space
+			// or Return on the box, chooses it. Up and Down go between the boxes.
+			Repeater {
+				id: sortOptionRows
+				model: menu.albumControls ? menu.sortOptions : []
+				delegate: Item {
+					id: option
+					required property var modelData
+					required property int index
+					objectName: "sortOption-" + option.modelData.mode
+					readonly property bool chosen: appSettings.albumSort === option.modelData.mode
+					property alias box: optionBox
+					x: sortPanel.contentLeft - menu.controlHeadroom
+					y: sortPanel.contentTop + option.index * menu.optionPitch - menu.controlHeadroom
+					width: menu.sortMenuContentWidth + 2 * menu.controlHeadroom
+					height: optionBox.height
+					function choose() { menu.chooseSort(option.modelData.mode) }
+					function step(offset) {
+						const next = sortOptionRows.itemAt((option.index + offset + sortOptionRows.count) % sortOptionRows.count)
+						KeyboardFocus.byKeys = true
+						next.box.forceActiveFocus(Qt.TabFocusReason)
+					}
+					MouseArea {
+						anchors.fill: parent
+						hoverEnabled: true
+						onEntered: menu.sortHoverIndex = option.index
+						onExited: if (menu.sortHoverIndex === option.index) menu.sortHoverIndex = -1
+						onPressed: KeyboardFocus.press(optionBox)
+						onClicked: option.choose()
+					}
+					ChunkyCheckBox {
+						id: optionBox
+						objectName: "sortBox-" + option.modelData.mode
+						width: implicitWidth
+						height: menu.checkFaceHeight + menu.controlHeadroom + menu.buttonShadow
+						checked: option.chosen
+						windowX: sortPanel.mapToItem(null, 0, 0).x + option.x
+						viewWidth: sortPanel.Window.width
+						onToggled: option.choose()
+						Keys.onUpPressed: option.step(-1)
+						Keys.onDownPressed: option.step(1)
+						Keys.onLeftPressed: menu.closeSortMenu()
+						Keys.onEscapePressed: menu.closeSortMenu()
+						Keys.onReturnPressed: option.choose()
+						Keys.onEnterPressed: option.choose()
+					}
+					Text {
+						id: optionText
+						x: menu.controlHeadroom + menu.optionTextLeft
+						y: menu.controlHeadroom + Math.floor((menu.checkFaceHeight - menu.metrics.height) / 2)
+							+ menu.metrics.ascent - baselineOffset
+						width: Math.max(0, menu.sortMenuContentWidth - menu.optionTextLeft)
+						elide: Text.ElideRight
+						text: option.modelData.label
+						color: Theme.text
+						font.family: Theme.fontFamily
+						font.pixelSize: menu.textSize
+						font.bold: true
+					}
+					// The hovered option's underline, as the menu's active item's, under its text.
+					Rectangle {
+						visible: menu.sortHoverIndex === option.index
+						readonly property real lineBottom: optionText.y + optionText.baselineOffset + menu.metrics.descent
+						x: optionText.x
+						y: controls.pythonRound(lineBottom + 1 - menu.underlineThickness / 2)
+						width: Math.min(optionText.width, controls.textAdvance(option.modelData.label, Theme.fontFamily,
+							menu.textSize))
+						height: menu.underlineThickness
+						radius: (controls.revision, controls.grooveRadius(width, height, menu.underlineRoundness))
+						color: Theme.accent
+					}
+				}
+			}
+		}
 		Repeater {
 			model: menu.items
 			delegate: Item {
@@ -184,7 +511,7 @@ Item {
 				MouseArea {
 					anchors.fill: parent
 					hoverEnabled: true
-					onEntered: menu.activeIndex = row.index
+					onEntered: { menu.closeSortMenu(); menu.activeIndex = row.index }
 					onExited: if (menu.activeIndex === row.index) menu.activeIndex = -1
 					onClicked: menu.trigger(row.index)
 				}

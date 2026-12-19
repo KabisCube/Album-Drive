@@ -1,5 +1,5 @@
-// For the development checks (Drive.qml): presses and lets go of a key in a window, as the keyboard would, so the
-// routes can try the keyboard focus without a person at the keys.
+// For the development checks (Drive.qml): presses and lets go of a key in a window, as the keyboard would, or of the
+// left mouse button at a point, as the mouse would, so the routes can try them without a person at the computer.
 #pragma once
 
 #include <QObject>
@@ -17,4 +17,11 @@ public:
 
 	// The key goes to the window's focused item, with these modifiers (Qt.ShiftModifier and so on).
 	Q_INVOKABLE void press(QWindow *window, int key, int modifiers = 0) const;
+	// A left click at the point, in the window's coordinates.
+	Q_INVOKABLE void click(QWindow *window, const QPointF &point) const;
+	// The pointer moved to the point with no button held, in the window's coordinates (hover).
+	Q_INVOKABLE void move(QWindow *window, const QPointF &point) const;
+	// A scroll event at the point: pixelY as a touchpad gives it (0 for a wheel), angleY as a wheel's (or the
+	// touchpad's matching angle), phase a Qt::ScrollPhase (Qt.NoScrollPhase for a wheel).
+	Q_INVOKABLE void scroll(QWindow *window, const QPointF &point, int pixelY, int angleY, int phase) const;
 };

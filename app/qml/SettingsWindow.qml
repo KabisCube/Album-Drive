@@ -39,6 +39,16 @@ FramedPage {
 		settings.pageShown = !settings.compact
 		settings.visible = true
 	}
+	// ThemeSettingsDialog.keyPressEvent: Escape and Back go from a compact page back to the tabs; otherwise Escape
+	// keeps the settings (accept), and so does Back except on Android, where it drops them (reject).
+	onEscaped: (back) => {
+		if (settings.compact && settings.pageShown)
+			settings.showList()
+		else if (back && Qt.platform.os === "android")
+			settings.reject()
+		else
+			settings.accept()
+	}
 	onRejected: {
 		settings.restoreOriginals()
 		if (settings.libraryFolder !== settings.originalRoot)
@@ -318,11 +328,11 @@ FramedPage {
 			return settings.rowText(row.kind === "text" ? row.textId : row.noteId)
 		return row.labelId !== undefined ? settings.rowText(row.labelId) : row.label
 	}
-	// The page's last part: no heading, just its Restore defaults (shown while the search is empty, as it restores
-	// the whole page).
+	// The page's last part: a Defaults section with the tab's Restore defaults, its row named after the tab (the
+	// user's design; shown while the search is empty, as it restores the whole page).
 	function restoreSection(tabIndex) {
-		return {title: "", rows: [{kind: "button", label: "", text: "Restore defaults", shortText: "Reset defaults",
-			action: "restoreTab", tab: tabIndex}]}
+		return {title: "Defaults", rows: [{kind: "button", label: (settings.tabs[tabIndex]?.title ?? "") + " settings",
+			text: "Restore defaults", shortText: "Reset defaults", action: "restoreTab", tab: tabIndex}]}
 	}
 	function shownSections(tabIndex, filter) {
 		const sections = settings.tabs[tabIndex]?.sections ?? []
@@ -585,6 +595,7 @@ FramedPage {
 		}
 		settings.originals = originals
 		settings.values = values
+		settings.persistThemes()
 	}
 	function value(row) {
 		return settings.values[row.key] ?? row.fallback
@@ -662,6 +673,10 @@ FramedPage {
 			else
 				appSettings.remove(key)
 		}
+		if (settings.persistedThemes.present)
+			appSettings.setValue("saved_color_themes", settings.persistedThemes.value)
+		else
+			appSettings.remove("saved_color_themes")
 	}
 
 	// The texts the rows show.
@@ -738,8 +753,99 @@ FramedPage {
 		return settings.value(settings.dynamicThemeRow) && row.colorId !== undefined ? Theme[row.colorId]
 			: settings.swatchValue(row)
 	}
+	// choose_color and choose_marker_color: the colour picker over the settings, titled with the row's label, from
+	// the swatch's colour.
+	property ColorPicker colorPicker: null
 	function chooseColor(row) {
-		console.log("settings: choosing a colour is not ported yet (" + row.key + ")")
+		if (settings.colorPicker !== null)
+			return
+		settings.colorPicker = colorPickerComponent.createObject(null, {
+			appFrame: settings.appFrame,
+			transientParent: settings.Window.window,
+			title: row.label,
+			initialColor: settings.swatchValue(row),
+			row: row
+		})
+		settings.colorPicker.show()
+	}
+	Component {
+		id: colorPickerComponent
+		ColorPicker {
+			property var row
+			onPicked: (color) => settings.setSettingColor(row, color)
+			onAccepted: settings.forgetColorPicker()
+			onRejected: settings.forgetColorPicker()
+		}
+	}
+	function forgetColorPicker() {
+		settings.colorPicker.destroy()
+		settings.colorPicker = null
+	}
+	// set_setting_color: a theme colour turns the dynamic theme off; a default theme (or no saved theme) is never
+	// edited, a copy of it is (modify_default_theme), and a saved theme of the user's own takes the change (save's
+	// selected['colors']). The marker's text colour is only kept.
+	function setSettingColor(row, color) {
+		const name = settings.colorName(color)
+		if (!Object.values(Theme.colorKeys).includes(row.key)) {
+			settings.setValue(row, name)
+			return
+		}
+		const dynamic = settings.value(settings.dynamicThemeRow)
+		if (name === settings.colorName(settings.swatchValue(row)) && !dynamic)
+			return
+		settings.chooseThemeSetting(settings.dynamicThemeRow, false)
+		const chosen = settings.value(settings.rowOf("selected_color_theme"))
+		if (chosen === "" || chosen.startsWith(Theme.defaultThemePrefix))
+			settings.modifyDefaultTheme()
+		settings.storeValue(row, name)
+		settings.updateChosenTheme()
+	}
+	// QColor.name(): #rrggbb.
+	function colorName(color) {
+		return String(Qt.color(color)).slice(0, settings.colorNameLength).toLowerCase()
+	}
+	readonly property int colorNameLength: 7
+	// The swatches' colours by key (the theme's colours as Python's buttons hold them).
+	function swatchColors() {
+		const colors = {}
+		for (const role in Theme.colorKeys)
+			colors[Theme.colorKeys[role]] = settings.colorName(settings.swatchValue(settings.rowOf(Theme.colorKeys[role])))
+		return colors
+	}
+	// The user's own saved themes (the defaults are not stored), and keeping them.
+	function storedThemes() {
+		return Theme.savedThemes.filter(theme => !theme.id.startsWith(Theme.defaultThemePrefix))
+			.map(theme => ({id: theme.id, name: theme.name, colors: Object.assign({}, theme.colors)}))
+	}
+	function writeThemes(themes) {
+		appSettings.setValue("saved_color_themes", JSON.stringify(themes))
+	}
+	function newThemeId() {
+		let id = ""
+		while (id.length < settings.themeIdLength)
+			id += Math.floor(Math.random() * settings.hexadecimal).toString(settings.hexadecimal)
+		return id
+	}
+	// modify_default_theme: "Default <brightness> (modified)", with the colours shown before the change, chosen.
+	function modifyDefaultTheme() {
+		const brightness = settings.fixedBrightness()
+		const defaultTheme = Theme.savedThemes.find(theme => theme.id === Theme.defaultThemePrefix + brightness)
+		const themes = settings.storedThemes()
+		const id = settings.newThemeId()
+		themes.push({id: id, name: settings.uniqueThemeName(defaultTheme.name + " (modified)"),
+			colors: settings.swatchColors()})
+		settings.writeThemes(themes)
+		settings.storeValue(settings.rowOf("selected_color_theme"), id)
+	}
+	// save: the chosen saved theme of the user's own takes the swatches' colours.
+	function updateChosenTheme() {
+		const chosen = settings.value(settings.rowOf("selected_color_theme"))
+		const themes = settings.storedThemes()
+		const theme = themes.find(saved => saved.id === chosen)
+		if (theme === undefined)
+			return
+		theme.colors = settings.swatchColors()
+		settings.writeThemes(themes)
 	}
 	// ---- The theme rows (theme_settings: update_brightness_options, show_default_theme, select_saved_theme,
 	// select_fixed_brightness, save_current_theme) ----
@@ -836,15 +942,21 @@ FramedPage {
 	readonly property int themeIdLength: 32
 	readonly property int hexadecimal: 16
 	function saveCurrentTheme() {
-		let id = ""
-		while (id.length < settings.themeIdLength)
-			id += Math.floor(Math.random() * settings.hexadecimal).toString(settings.hexadecimal)
 		const colors = {}
 		for (const role in Theme.colorKeys)
 			colors[Theme.colorKeys[role]] = String(Theme[role])
-		const stored = Theme.savedThemes.filter(theme => !theme.id.startsWith(Theme.defaultThemePrefix))
-		stored.push({id: id, name: settings.uniqueThemeName(settings.themeNameSuggestion()), colors: colors})
-		appSettings.setValue("saved_color_themes", JSON.stringify(stored))
+		const stored = settings.storedThemes()
+		stored.push({id: settings.newThemeId(), name: settings.uniqueThemeName(settings.themeNameSuggestion()),
+			colors: colors})
+		settings.writeThemes(stored)
+		settings.persistThemes()
+	}
+	// persisted_presets: the saved themes as last written for good (on opening, and by Save, which writes every
+	// theme the settings hold then); Cancel goes back to them.
+	property var persistedThemes: ({present: false, value: undefined})
+	function persistThemes() {
+		settings.persistedThemes = {present: appSettings.contains("saved_color_themes"),
+			value: appSettings.value("saved_color_themes")}
 	}
 	function actionEnabled(action) {
 		switch (action) {

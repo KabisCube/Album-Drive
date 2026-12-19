@@ -30,6 +30,10 @@ Item {
 	// The title as the logo is drawn (set by the holder from its logo): the lettering's box and its middle across it.
 	property rect letteringRect: Qt.rect(0, 0, 0, 0)
 	property real letteringCenter: 0
+	// Where the title's first letter starts in the window (the holder's logo's first letter), or NaN to centre it.
+	property real letteringLeft: NaN
+	// Where its baseline is in the window (the holder's logo's), or NaN to centre it down.
+	property real letteringBaseline: NaN
 	// The title bar: as tall as the holder's title band beside its logo, so the title fits above the opening.
 	property real titleBarHeight: 32
 
@@ -63,7 +67,15 @@ Item {
 	onVisibleChanged: page.claimFocus()
 	Component.onCompleted: page.claimFocus()
 	Component.onDestruction: if (KeyboardFocus.trap === page) KeyboardFocus.trap = null
-	Keys.onPressed: (event) => KeyboardFocus.handleTab(page, event)
+	// Escape and Android's Back, when nothing inside the page used them (QDialog.keyPressEvent); the holder decides.
+	signal escaped(bool back)
+	Keys.onPressed: (event) => {
+		KeyboardFocus.handleTab(page, event)
+		if (event.key === Qt.Key_Escape || event.key === Qt.Key_Back) {
+			event.accepted = true
+			page.escaped(event.key === Qt.Key_Back)
+		}
+	}
 
 	Connections {
 		target: page.Window.window
@@ -98,6 +110,10 @@ Item {
 		width: page.letteringRect.width
 		height: page.letteringRect.height
 		letteringCenter: page.letteringCenter
+		letteringLeft: page.letteringLeft - page.letteringRect.x
+		baselineY: page.letteringBaseline - page.letteringRect.y
+		// The title's letters may reach below the app's name's (its descenders): it is not cut to the logo's rect.
+		clipped: false
 	}
 	Item {
 		id: body

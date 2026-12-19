@@ -225,12 +225,9 @@ Window {
 	// buttons; when it can't fit there (smallest_width) it wraps onto a line of its own below them. The bar grows to
 	// hold it (title_bar_height), and the header rises so the sort dropdown's face starts where the window buttons'
 	// faces do (align_title_content), its empty headroom running past the window's top.
-	// TitleBar's layout margins (left, and FRAME_BAND on the right), TITLE_BUTTON_ROOM,
-	// TITLE_BAR_HEIGHT and TITLE_PANEL_PADDING; the window buttons' size and spacing (TITLE_BUTTON_SIZE,
-	// TITLE_BUTTON_SPACING), three of them.
+	// TitleBar's left layout margin, TITLE_BAR_HEIGHT and TITLE_PANEL_PADDING; the window buttons' size and spacing
+	// (TITLE_BUTTON_SIZE, TITLE_BUTTON_SPACING), three of them.
 	readonly property real titleMarginLeft: 12
-	readonly property real titleMarginRight: window.frameBand
-	readonly property real titleButtonRoom: 4
 	readonly property real titleBarHeight: 32
 	readonly property real titlePanelPadding: 5
 	readonly property real titleButtonWidth: 38
@@ -241,30 +238,24 @@ Window {
 	readonly property real titleBarWidth: window.width - window.titleLeft
 	// update_compact_navigation: compact, the header shows on the album page only.
 	readonly property bool headerShown: window.appFrame && (!window.compact || window.compactPage === "library")
-	readonly property real titleEdge: window.titleBarWidth - window.titleMarginRight + window.controlHeadroom
-		- window.titleButtonRoom
 	// The first window button's left edge, and its face (TitleBar.align_content and place_album_scale_icon read it).
 	readonly property real titleFirstButtonX: window.width - window.frameBand
 		- window.titleButtonCount * window.titleButtonWidth - (window.titleButtonCount - 1) * window.titleButtonSpacing
 	readonly property var titleFirstButton: (controls.revision, controls.titleButton(window.titleFirstButtonX, window.titleButtonWidth,
 		window.titleBarHeight, window.width, false))
 	readonly property rect titleButtonFace: window.titleFirstButton.faceRect
-	// The header ends so the dropdown's face rests the controls' gap before the first window button's face, its
-	// empty side room reaching past (user's choice; Python leaves about 15 px there).
+	// The header ends the controls' gap before the first window button's face (user's choice; Python leaves about
+	// 15 px there).
 	readonly property real headerRight: window.titleFirstButtonX + window.titleFirstButton.restingFaceRect.x
 		- albumHeader.controlGap + window.controlHeadroom
-	readonly property real titleRoom: window.headerRight - window.titleLeft - window.titleMarginLeft
-	readonly property bool titleWrapped: albumHeader.smallestWidth > window.titleRoom
-	// align_header_to_window_buttons: the sort dropdown's face top as far down the header as it is (its own y in
-	// the header and its face's rounded top in it), level with the window buttons' face top.
-	readonly property real titleContentTop: Math.round(window.titleButtonFace.y)
-		- (albumHeader.sortDropdown.y + Math.round(albumHeader.sortDropdown.face.y))
-	readonly property real titleWrappedTop: window.titleContentTop
-		+ (window.titleWrapped ? window.titleBarHeight - window.titlePanelPadding : 0)
-	// fit_title_bar: the bar holds the header when it shows. (Compact, Python aligns the header while it is still
-	// springing up flat from hidden, which leaves its bar 4 px short, 44 rather than 48; the settled 48 is used.)
-	readonly property real framedTitleHeight: window.headerShown ? Math.max(window.titleBarHeight,
-		window.titleWrappedTop + albumHeader.height) : window.titleBarHeight
+	// The header holds only the album count now (its controls are in the album grid's menu), which hides when it
+	// does not fit, so the bar never wraps, and it keeps the bar's own height (the user's choice).
+	// The header spans the bar as it shows, from the window's top edge to where the frame's face opens (the bar's
+	// height less the frame's depth, as ControlShapes::windowFrame cuts it), so the count is centred on it (the
+	// user's choice).
+	readonly property real headerTop: 0
+	// fit_title_bar: the bar's own height (the header fits in it now).
+	readonly property real framedTitleHeight: window.titleBarHeight
 	// WindowFrame's beside_top: the frame's band around the merged logo ends its background's height below its top.
 	readonly property real framedLogoBottom: logo.y + logo.shapes.backgroundHeight
 	readonly property real framedGridRightMargin: 16
@@ -334,6 +325,8 @@ Window {
 			// The title written as the logo is, where the logo is; the title bar as tall as the band beside the logo.
 			letteringRect: Qt.rect(window.frameBand, logo.y, logo.width, logo.height)
 			letteringCenter: logo.letteringCenter
+			letteringLeft: logo.x + logo.inkLeft
+			letteringBaseline: logo.y + logo.shownBaseline
 			titleBarHeight: Math.max(window.framedLogoBottom, window.framedTitleHeight)
 			onLibraryPreviewed: (root, folder) => {
 				if (root !== folders.rootPath)
@@ -361,7 +354,6 @@ Window {
 	property alias albumViewItem: albumView
 	property alias folderTreeItem: folderTree
 	property alias albumHeaderItem: albumHeader
-	property alias sortPopupItem: sortPopup
 	property alias logoItem: logo
 	property alias settingsButtonItem: settingsButton
 	property alias nowPlayingItem: nowPlaying
@@ -540,22 +532,11 @@ Window {
 	AlbumHeader {
 		id: albumHeader
 		visible: window.headerShown
-		x: window.titleLeft + (window.titleWrapped ? window.titleBarWidth - window.titleEdge
-			+ window.controlHeadroom : window.titleMarginLeft)
-		y: window.titleWrappedTop
-		width: Math.max(0, (window.titleWrapped ? window.titleEdge + window.titleLeft : window.headerRight) - x)
-		windowX: x
-		viewWidth: window.width
-		wrapped: window.titleWrapped
-		centerX: albumGrid.x + albumGrid.viewWidth / 2 - x
-		// place_album_scale_icon: the icon's middle on the window buttons' faces' middle.
-		wrappedIconY: Math.round(window.titleButtonFace.y + window.titleButtonFace.height / 2
-			- albumHeader.scaleIcon.height / 2) - y
-		interactive: albumView.album === null
+		x: window.titleLeft + window.titleMarginLeft
+		y: window.headerTop
+		width: Math.max(0, window.headerRight - x)
+		height: window.framedTitleHeight - (controls.revision, controls.surfaceDepth())
 		fade: 1 - albumView.gridDimming
-		sortDropdown.onPopupRequested: sortPopup.show()
-		sortDropdown.onStepped: (index) => appSettings.albumSort = albumHeader.sortDropdown.options[index].mode
-		sortDropdown.textSize: window.buttonTextSize
 	}
 	// change_album_size: while the slider is held the grid follows it on a timer (album_scale_timer), at once
 	// otherwise.
@@ -569,7 +550,7 @@ Window {
 	Connections {
 		target: appSettings
 		function onAlbumScaleChanged() {
-			if (albumHeader.sizeSlider.dragging) {
+			if (contextMenu.zoomDragging) {
 				if (!albumScaleTimer.running)
 					albumScaleTimer.start()
 			} else {
@@ -784,18 +765,10 @@ Window {
 	onThemeSettingsChanged: themeColors.configure(Theme.savedColors, Theme.dynamicTheme, Theme.themeBrightness,
 		Theme.themeFadeSeconds)
 	// The sort dropdown's list, over everything.
-	DropdownPopup {
-		id: sortPopup
-		anchors.fill: parent
-		dropdown: albumHeader.sortDropdown
-		onChosen: (index) => appSettings.albumSort = albumHeader.sortDropdown.options[index].mode
-	}
 
 	// ButtonTextSizing: the text buttons showing share the largest size that fits all of them.
 	readonly property int buttonTextSize: {
 		let size = Theme.buttonFontSize
-		if (albumHeader.visible)
-			size = Math.min(size, albumHeader.sortDropdown.fittedTextSize)
 		if (window.libraryPage)
 			size = Math.min(size, controls.fittedButtonTextSize("Back", Theme.fontFamily, Theme.buttonFontSize,
 				transport.backFace, false))
@@ -823,7 +796,7 @@ Window {
 	}
 	Shortcut {
 		sequences: ["Esc", "Back"]
-		enabled: !settingsLoader.active && !sortPopup.visible && (window.libraryPage || (!window.compact && albumView.album !== null))
+		enabled: !settingsLoader.active && (window.libraryPage || (!window.compact && albumView.album !== null))
 		onActivated: window.navigateBack()
 	}
 	// open_now_playing_album: the playing album, or just its page when it is already open.
@@ -926,7 +899,9 @@ Window {
 	// The right-click menus (user's design): each opens with a search bar that searches only the part of the window
 	// it was opened on (the folders, the albums shown, the open album's tracks), and Python's items for what was
 	// clicked (show_folder_menu, show_metadata_menu).
-	ContextMenu { id: contextMenu }
+	ContextMenu {
+		id: contextMenu
+	}
 	function folderScope() { return {text: folderSearch.query, apply: (text) => { folderSearch.query = text }} }
 	function albumScope() { return {text: albums.filter, apply: (text) => { albums.filter = text }} }
 	function trackScope() { return {text: albumView.trackFilter, apply: (text) => { albumView.trackFilter = text }} }
@@ -961,8 +936,11 @@ Window {
 				: window.fileManagerItem(album.key, ""))
 		return items
 	}
+	// The album grid's menu also holds the sort order and the album size (the user's design: Python has them on the
+	// title bar).
 	function showAlbumMenu(point, row) {
-		contextMenu.openAt(point, window.albumScope(), row >= 0 ? window.albumItems(albums.album(row), -1, false) : [])
+		contextMenu.openAt(point, window.albumScope(), row >= 0 ? window.albumItems(albums.album(row), -1, false) : [],
+			true)
 	}
 	function showOpenAlbumMenu(point, trackIndex) {
 		contextMenu.openAt(point, window.trackScope(), window.albumItems(albumView.album, trackIndex, false))

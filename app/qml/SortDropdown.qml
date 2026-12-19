@@ -55,8 +55,10 @@ Item {
 	width: Math.max(dropdown.minimumWidth, dropdown.hintWidth)
 	height: 62
 
-	// paint_control: the body is the face colour darker by this.
+	// paint_control: the body is the face colour darker by this; disabled_text_color darkens a disabled face, and
+	// paintEvent darkens a disabled dropdown's text and chevron the same way.
 	readonly property int bodyDarkerPercent: 125
+	readonly property int disabledDarkerPercent: 120
 	// paintEvent's chevron: this far in from the face's right, its arms this wide and tall, drawn with this pen.
 	readonly property real chevronInset: 16
 	readonly property real chevronHalfWidth: 4
@@ -75,11 +77,14 @@ Item {
 	property int textSize: dropdown.fittedTextSize
 	readonly property var text: controls.buttonText(dropdown.currentText, Theme.fontFamily, dropdown.textSize,
 		dropdown.face, true)
-	readonly property color inkColor: Theme.backgroundAccent
+	readonly property color inkColor: dropdown.enabled ? Theme.backgroundAccent
+		: controls.darker(Theme.backgroundAccent, dropdown.disabledDarkerPercent)
+	readonly property color faceColor: dropdown.enabled ? Theme.accent
+		: controls.darker(Theme.accent, dropdown.disabledDarkerPercent)
 
 	FilledPath { pathData: dropdown.shapes.shadow; fill: controls.shadowColor(Theme.background) }
-	FilledPath { pathData: dropdown.shapes.body; fill: controls.darker(Theme.accent, dropdown.bodyDarkerPercent) }
-	FilledPath { pathData: dropdown.shapes.face; fill: Theme.accent }
+	FilledPath { pathData: dropdown.shapes.body; fill: controls.darker(dropdown.faceColor, dropdown.bodyDarkerPercent) }
+	FilledPath { pathData: dropdown.shapes.face; fill: dropdown.faceColor }
 	FilledPath { pathData: dropdown.text.path; fill: dropdown.inkColor }
 	Shape {
 		id: chevron

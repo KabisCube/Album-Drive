@@ -19,6 +19,7 @@
 #include "playback/playback.h"
 #include "settings/app_settings.h"
 #include "theme/theme_fade.h"
+#include "wheel_log.h"
 
 #include <QCommandLineParser>
 #include <QFontDatabase>
@@ -95,6 +96,8 @@ int main(int argc, char **argv)
 		settings.overrideLibrary(QDir(parser.value(musicOption)).absolutePath());
 	folders.setRootPath(settings.libraryRoot());
 	OpenAlbumLayout openLayout;
+	// ALBUM_DRIVE_WHEEL_LOG: the scroll diagnostic (off unless set).
+	WheelLog wheelLog;
 
 	QQmlApplicationEngine engine;
 	// The engine owns and deletes the providers.
@@ -111,6 +114,7 @@ int main(int argc, char **argv)
 	engine.rootContext()->setContextProperty(QStringLiteral("appSettings"), &settings);
 	engine.rootContext()->setContextProperty(QStringLiteral("openLayout"), &openLayout);
 	engine.rootContext()->setContextProperty(QStringLiteral("bundledFonts"), bundledFonts);
+	engine.rootContext()->setContextProperty(QStringLiteral("wheelLog"), &wheelLog);
 	engine.rootContext()->setContextProperty(QStringLiteral("driveFolder"), parser.value(driveOption));
 	engine.rootContext()->setContextProperty(QStringLiteral("driveFrames"), parser.isSet(framesOption));
 	engine.rootContext()->setContextProperty(QStringLiteral("driveRoute"), parser.value(routeOption));

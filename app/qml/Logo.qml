@@ -8,6 +8,15 @@ Item {
 	required property real letteringCenter
 	// The lettering: the app's name, or a page's title written the same way (the settings).
 	property string name: "Album Drive"
+	// Set instead of centring it: where the lettering's left edge goes, across this item (a page's title starts where
+	// the app's name does, the user's design).
+	property real letteringLeft: NaN
+	// Set instead of centring it down: where the lettering's baseline goes, down this item (a page's title stands on
+	// the app's name's line, the user's design; centring its own letters would drop it for its descenders).
+	property real baselineY: NaN
+	readonly property real shownBaseline: isNaN(logo.baselineY) ? logo.shapes.originY : logo.baselineY
+	// Drawn only inside its own rect, as ChunkyBrand paints; a page's title draws whole.
+	property bool clipped: true
 	// lettering_pixmap: the extrusion is the lettering's colour this much darker.
 	readonly property int extrusionDarkerPercent: 150
 
@@ -15,15 +24,18 @@ Item {
 	readonly property rect bounds: logo.shapes.bounds
 	// lettering_span: the top of the lettering, the bottom of its extrusion and of its shadow, in this item; and the
 	// middle of background_rect, which the settings button lines up with.
-	readonly property real letteringTop: logo.shapes.originY + logo.bounds.y
+	readonly property real letteringTop: logo.shownBaseline + logo.bounds.y
 	readonly property real letteringBottom: logo.letteringTop + logo.bounds.height + logo.shapes.depth
 	readonly property real shadowBottom: logo.letteringBottom + logo.shapes.shadowOffsetY
 	readonly property real backgroundMiddle: logo.shapes.backgroundHeight / 2
-	clip: true
+	// Where the lettering's left edge is drawn, across this item.
+	readonly property real inkLeft: isNaN(logo.letteringLeft) ? logo.letteringCenter - logo.bounds.width / 2
+		: logo.letteringLeft
+	clip: logo.clipped
 
 	Item {
-		x: logo.letteringCenter - (logo.bounds.x + logo.bounds.width / 2)
-		y: logo.shapes.originY
+		x: logo.inkLeft - logo.bounds.x
+		y: logo.shownBaseline
 		FilledPath { pathData: logo.shapes.shadow; fill: controls.shadowColor(Theme.background) }
 		FilledPath { pathData: logo.shapes.body; fill: controls.darker(Theme.highlight, logo.extrusionDarkerPercent) }
 		FilledPath { pathData: logo.shapes.face; fill: Theme.highlight }
