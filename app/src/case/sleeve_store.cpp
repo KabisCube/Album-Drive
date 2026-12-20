@@ -108,6 +108,9 @@ QImage paintSleeve(const Sleeve &sleeve)
 	painter.scale(texturePixelsPerUnit(), texturePixelsPerUnit());
 	const QRectF sleeveRect = textureSleeveRect();
 	painter.setClipRect(sleeveRect);
+	// No title (the blank sleeve a loading case shows): the paper alone, and no font to look up.
+	if (sleeve.title.isEmpty())
+		return image;
 	// case_ink_style passes the font on as its description (QFont.toString), read back with fromString.
 	QFont chosen(sleeve.family);
 	chosen.setStyleName(sleeve.style);

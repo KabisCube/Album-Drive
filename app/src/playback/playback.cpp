@@ -2,6 +2,9 @@
 
 #include "audio_devices.h"
 
+#include <QDebug>
+#include <QMetaEnum>
+#include <QTimer>
 #include <QUrl>
 
 #include <algorithm>
@@ -9,6 +12,8 @@
 namespace {
 // PlayerWindow.previous_track: past this point Previous restarts the track instead of going back one.
 constexpr qint64 kRestartTrackAfterMs = 3000;
+// PlayerWindow.playback_error: a damaged frame mid-track is reported only if playback is still stuck this long after.
+constexpr int kPlaybackStallMs = 1500;
 }
 
 Playback::Playback(QObject *parent)
@@ -35,6 +40,24 @@ Playback::Playback(QObject *parent)
 			play(m_trackIndex + 1);
 		else
 			emit albumEnded(true);
+	});
+	// PlayerWindow.playback_error: logged, and shown unless it is a damaged frame the player skips while playing on.
+	connect(&m_player, &QMediaPlayer::errorOccurred, this, [this](QMediaPlayer::Error error, const QString &message) {
+		qWarning().noquote() << "Playback error" << QMetaEnum::fromType<QMediaPlayer::Error>().valueToKey(error)
+			<< "for" << m_player.source().toDisplayString() << ":" << message;
+		if (error == QMediaPlayer::FormatError && m_player.playbackState() == QMediaPlayer::PlayingState
+				&& m_player.position() > 0) {
+			// report_playback_stall: still the same track, at the same place, and meant to be playing.
+			const QUrl source = m_player.source();
+			const qint64 position = m_player.position();
+			QTimer::singleShot(kPlaybackStallMs, this, [this, source, position, message] {
+				if (m_player.source() == source && m_player.position() == position
+						&& m_player.playbackState() == QMediaPlayer::PlayingState)
+					emit playbackError(message);
+			});
+			return;
+		}
+		emit playbackError(message);
 	});
 }
 

@@ -16,8 +16,8 @@ FramedWindow {
 
 	title: dialog.key !== "" ? "Edit metadata tag" : "Add metadata tag"
 	// ScreenFit(self, 620, 440).
-	width: 620
-	height: 440
+	fitWidth: 620
+	fitHeight: 440
 	modality: Qt.WindowModal
 	Shortcut {
 		sequences: [StandardKey.Cancel, "Back"]

@@ -12,6 +12,8 @@ Item {
 	required property real viewWidth
 	// The state a press asks for; the holder sets checked.
 	signal toggled(bool checked)
+	// The box's own text, beside it (QCheckBox's text; the settings rows have none).
+	property string text: ""
 
 	// sizeHint with no text: the box's room (42 at the button scale) and the headroom on both sides; the box's
 	// height (36 at the scale, or the font's height and 6) with the headroom and one shadow.
@@ -20,7 +22,8 @@ Item {
 	readonly property int textRoom: 6
 	readonly property int controlHeadroom: 12
 	readonly property int buttonShadow: 9
-	implicitWidth: Theme.scaledButton(box.boxRoom) + 2 * box.controlHeadroom
+	implicitWidth: (box.text !== "" ? controls.textAdvance(box.text, Theme.fontFamily, Theme.mainFontSize,
+		Theme.interfaceBold) : 0) + Theme.scaledButton(box.boxRoom) + 2 * box.controlHeadroom
 	implicitHeight: Math.max(Theme.scaledButton(box.boxHeight),
 		controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold).height + box.textRoom)
 		+ box.controlHeadroom + box.buttonShadow
@@ -83,6 +86,30 @@ Item {
 		lineBottom: Infinity
 		floor: box.shapes.faceRect.y + box.shapes.faceRect.height - box.faceBottomGap
 		color: box.tickColor
+	}
+
+	// paintEvent's text: in the text colour (darker when disabled), left in the rect past the box (40 at the button
+	// scale and the headroom on both sides), from the headroom down to the shadow; QPainter centres a line of the
+	// font's height (QFontMetrics) in it, on the device pixel Theme.paintedLineOffset finds. The holder bumps
+	// placeRevision once the box has moved in the window.
+	property int placeRevision: 0
+	readonly property int textIndent: 40
+	readonly property var textMetrics: controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold)
+	Text {
+		id: boxText
+		visible: box.text !== ""
+		x: Theme.scaledButton(box.textIndent) + 2 * box.controlHeadroom
+		topPadding: (box.placeRevision, Theme.paintedLineOffset(boxText.mapToItem(null, 0, 0).y,
+			box.controlHeadroom + (box.height - box.controlHeadroom - box.buttonShadow - box.textMetrics.height) / 2,
+			box.Window.window !== null ? box.Window.window.devicePixelRatio : 1))
+		width: Math.max(0, box.width - x)
+		text: box.text
+		textFormat: Text.PlainText
+		elide: Text.ElideNone
+		color: box.enabled ? Theme.text : controls.darker(Theme.text, box.disabledDarkerPercent)
+		font.family: Theme.fontFamily
+		font.pixelSize: Theme.mainFontSize
+		font.bold: Theme.interfaceBold
 	}
 
 	MouseArea {

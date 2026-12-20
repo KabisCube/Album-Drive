@@ -82,7 +82,9 @@ Item {
 		const below = nowPlaying.titleHeight - (nowPlaying.titleBaseline + nowPlaying.titleMetrics.descent)
 		return Math.max(0, Math.trunc(above - below))
 	}
-	implicitHeight: nowPlaying.otherHeight + nowPlaying.coverHeight
+	// The size the panel asks for on the desktop, read only there: never from its own height, so the moment the layout
+	// turns resizable before its height follows can't loop.
+	implicitHeight: nowPlaying.otherHeight + Math.min(nowPlaying.fullCoverHeight, Math.max(0, nowPlaying.coverLimit))
 
 	// The holder interface the case stage uses: where the case rests, and taking it there.
 	property alias slot: caseSlot

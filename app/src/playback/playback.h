@@ -84,6 +84,8 @@ signals:
 	// Next went past the album's last track; playedOut is true when the track ended by itself rather than Next
 	// being pressed.
 	void albumEnded(bool playedOut);
+	// playback_error: what to show on the status bar ("Playback error: " and this).
+	void playbackError(const QString &message);
 
 private:
 	void play(int trackIndex);

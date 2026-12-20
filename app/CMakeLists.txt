@@ -1,11 +1,12 @@
 cmake_minimum_required(VERSION 3.21)
-project(AlbumDrive VERSION 0.1.0 LANGUAGES CXX)
+# 0.3.0 and up: the self-update offers no release below 0.3.0, which are the Python app's (app_updates.h).
+project(AlbumDrive VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Quick Concurrent Multimedia ShaderTools Sql)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Quick Concurrent Multimedia ShaderTools Sql Network)
 qt_standard_project_setup(REQUIRES 6.5)
 # Qt's recommended setting for QML files in sub-folders (https://doc.qt.io/qt-6/qt-cmake-policy-qtp0004.html).
 qt_policy(SET QTP0004 NEW)
@@ -31,9 +32,11 @@ add_library(album_drive_core STATIC
 	src/library/album_list_model.cpp src/library/album_list_model.h
 	src/library/folder_browser.cpp src/library/folder_browser.h
 	src/library/folder_listing.cpp src/library/folder_listing.h
+	src/library/folder_probe.cpp src/library/folder_probe.h
 	src/library/folder_search.cpp src/library/folder_search.h
 	src/library/library_scan.cpp src/library/library_scan.h
 	src/settings/app_settings.cpp src/settings/app_settings.h
+	src/settings/first_run_examples.cpp src/settings/first_run_examples.h
 	src/tags/tag_fields.cpp src/tags/tag_fields.h
 	src/theme/artwork_theme.cpp src/theme/artwork_theme.h
 	src/theme/color_rules.cpp src/theme/color_rules.h
@@ -63,6 +66,9 @@ target_link_libraries(open_album_layout_dump PRIVATE album_drive_core)
 add_executable(theme_colors_dump tests/theme_colors_dump.cpp)
 target_link_libraries(theme_colors_dump PRIVATE album_drive_core)
 
+add_executable(first_run_example_dump tests/first_run_example_dump.cpp)
+target_link_libraries(first_run_example_dump PRIVATE album_drive_core)
+
 add_executable(sleeve_dump tests/sleeve_dump.cpp)
 target_link_libraries(sleeve_dump PRIVATE album_drive_core)
 
@@ -81,6 +87,31 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	find_package(Qt6 REQUIRED COMPONENTS DBus)
 	target_link_libraries(album-drive PRIVATE Qt6::DBus)
 	target_compile_definitions(album-drive PRIVATE ALBUM_DRIVE_MPRIS)
+endif()
+# Check for updates (Qt6::Network) and, on Windows and Linux, installing them: release zips unpacked with minizip-ng
+# (zlib license). Only a release build replaces its own files (ALBUM_DRIVE_SELF_UPDATE); any other build reports a
+# newer release.
+option(ALBUM_DRIVE_SELF_UPDATE "Let the app replace its own files with a newer release" OFF)
+# --releases <url> points Check for updates at another release list, for checks. A build that installs updates
+# accepts it only when asked (for the install check), so a release build never fetches from anywhere but GitHub.
+option(ALBUM_DRIVE_RELEASES_OPTION "Accept --releases <url> in a build that installs updates (for checks only)" OFF)
+if(NOT ALBUM_DRIVE_SELF_UPDATE OR ALBUM_DRIVE_RELEASES_OPTION)
+	target_compile_definitions(album-drive PRIVATE ALBUM_DRIVE_RELEASES_OPTION)
+endif()
+target_sources(album-drive PRIVATE src/settings/app_updates.cpp src/settings/app_updates.h)
+target_link_libraries(album-drive PRIVATE Qt6::Network)
+if(NOT ANDROID)
+	# minizip-ng's CMake config links ZLIB::ZLIB without finding it.
+	find_package(ZLIB REQUIRED)
+	find_package(minizip-ng CONFIG REQUIRED)
+	target_link_libraries(album-drive PRIVATE MINIZIP::minizip-ng)
+	if(ALBUM_DRIVE_SELF_UPDATE)
+		target_compile_definitions(album-drive PRIVATE ALBUM_DRIVE_SELF_UPDATE)
+	endif()
+	# Checks install_archive's unpacking on its own: app_update_install <zip> <folder> [program name].
+	add_executable(app_update_install tests/app_update_install.cpp src/settings/app_updates.cpp src/settings/app_updates.h)
+	target_link_libraries(app_update_install PRIVATE Qt6::Core Qt6::Network MINIZIP::minizip-ng)
+	target_include_directories(app_update_install PRIVATE src/settings)
 endif()
 # The app's version (the settings' Updates row shows it), from project().
 target_compile_definitions(album-drive PRIVATE ALBUM_DRIVE_VERSION="${PROJECT_VERSION}")
@@ -102,7 +133,7 @@ qt_add_qml_module(album-drive
 		qml/MarqueeTitle.qml qml/AlbumHeader.qml qml/AlbumScaleIcon.qml qml/SortDropdown.qml qml/DropdownPopup.qml
 		qml/FramedWindow.qml qml/FramedPage.qml qml/KeyboardFocus.qml qml/Sounds.qml qml/FocusUnderline.qml qml/FolderPicker.qml qml/ColorPicker.qml qml/ColorField.qml qml/SettingsWindow.qml qml/ThemedField.qml qml/SearchBar.qml qml/ContextMenu.qml qml/MenuPress.qml
 		qml/ToolTips.qml qml/ToolTipArea.qml qml/RaisedToolTip.qml
-		qml/ChunkyTabBar.qml qml/ThemedTextArea.qml qml/TagTable.qml qml/TagValueDialog.qml qml/MetadataEditor.qml qml/ChunkyCheckBox.qml qml/SettingsForm.qml qml/SettingsCatalog.js qml/ListeningText.js qml/Recap.qml
+		qml/ChunkyTabBar.qml qml/ThemedTextArea.qml qml/TagTable.qml qml/TagValueDialog.qml qml/MetadataEditor.qml qml/ChunkyCheckBox.qml qml/SettingsForm.qml qml/SettingsCatalog.js qml/ListeningText.js qml/Recap.qml qml/FirstRun.qml qml/StatusBar.qml
 	SOURCES
 		src/qml_support/once_per_frame.cpp src/qml_support/once_per_frame.h
 		src/qml_support/halftone_fade.cpp src/qml_support/halftone_fade.h

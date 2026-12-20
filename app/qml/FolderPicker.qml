@@ -16,8 +16,8 @@ FramedWindow {
 	signal fileChosen(string path)
 
 	// ScreenFit(self, 480, 680), and responsive.SHORT_HEIGHT: shorter than that the heading hides.
-	width: 480
-	height: 680
+	fitWidth: 480
+	fitHeight: 680
 	readonly property real shortHeight: 480
 	// The dialog's layout: margins 12, the QVBoxLayout's and QHBoxLayout's spacing (Fusion's 6).
 	readonly property real layoutMargin: 12

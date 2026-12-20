@@ -17,9 +17,8 @@ FramedWindow {
 	readonly property real preferredWidth: 500
 	readonly property real preferredHeight: 1000
 	readonly property real titleBarRoom: 48
-	readonly property size screenRoom: windowPlace.availableSize(recap.transientParent)
-	width: Math.min(recap.preferredWidth, recap.screenRoom.width)
-	height: Math.min(recap.preferredHeight, recap.screenRoom.height - recap.titleBarRoom, recap.screenRoom.height)
+	fitWidth: recap.preferredWidth
+	fitHeight: Math.min(recap.preferredHeight, recap.screenRoom.height - recap.titleBarRoom)
 	minimumWidth: recap.contentLeft + recap.contentRight + 2 * recap.layoutMargin + recap.buttonsLeastWidth
 	minimumHeight: recap.contentTop + recap.contentBottom + 2 * recap.layoutMargin + recap.pagesLeastHeight
 		+ recap.spacing + recap.buttonLeastHeight
@@ -324,13 +323,6 @@ FramedWindow {
 			readonly property var page: recap.page
 			readonly property real caseViewHeight: Math.max(0, winner.height - recap.winnerTextHeight(winner.page))
 			readonly property real headerRoom: recap.caseHeaderRoom(winner.page)
-			// The light's field: paint_case_finish lights its painter's device, here the case view, divided by its pixel
-			// ratio (right for a pixmap, whose size is in device pixels; a widget's is not, so on a screen scaled past 1x
-			// the Python app's field is the case view shrunk toward its top left, and that is what it shows).
-			readonly property real pixelRatio: (recap.width, recap.screen, windowPlace.pixelRatio(recap))
-			readonly property size caseView: Qt.size(winner.width / winner.pixelRatio, winner.caseViewHeight / winner.pixelRatio)
-			onCaseViewChanged: recapLight.setView(winner.caseView.width, winner.caseView.height)
-			Component.onCompleted: recapLight.setView(winner.caseView.width, winner.caseView.height)
 			readonly property rect caseRect: openLayout.fittedCase(Qt.rect(0, winner.headerRoom, winner.width,
 				Math.max(0, winner.caseViewHeight - winner.headerRoom)), true)
 			RecapLabel {
@@ -353,10 +345,10 @@ FramedWindow {
 				trayColor: winner.page.album.trayColor
 				artworkUrl: winner.page.album.artworkUrl
 				caseColors: recapFactory.palette(Theme.background)
+				// Lit across the recap's window, as every case in the main window is lit across that window (Python lit
+				// the case view divided by its pixel ratio, which shrank the light toward its top left on a scaled
+				// screen).
 				caseFactory: recapFactory
-				lightFactory: recapLight
-				lightX: x
-				lightY: y
 			}
 			RecapLabel {
 				id: name

@@ -36,8 +36,10 @@ const QStringList &audioExtensions();
 // library.natural_key as a comparison: digit runs compare as numbers and sort before text, text compares case-folded.
 bool naturalLess(const QString &first, const QString &second);
 
-// Albums sorted by natural title, then folder. cancelled is polled between folders and tracks.
-QVector<Album> scanLibrary(const QString &root, const std::function<bool()> &cancelled = {});
+// Albums sorted by natural title, then folder. cancelled is polled between folders and tracks. Folders that could not
+// be listed are passed over; skipped, when given, gets why (as os.walk's onerror sees each).
+QVector<Album> scanLibrary(const QString &root, const std::function<bool()> &cancelled = {},
+	QStringList *skipped = nullptr);
 
 // library.folder_art: the album's front cover file, empty if none is readable.
 QByteArray folderArt(const QString &folder);

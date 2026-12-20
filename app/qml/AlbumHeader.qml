@@ -11,9 +11,11 @@ Item {
 	// The gap the holder leaves before the window buttons' faces (the user's choice).
 	readonly property int controlGap: 8
 
+	// While no folder is open: the holder's note on the saved library being reached (open_library_when_reachable).
+	property string libraryNote: ""
 	// main: the count label's text, in its 'muted' style (the secondary font size, the text colour).
 	readonly property string countText: albums.scanning ? "Scanning folders…"
-		: albums.folder === "" ? "No folder selected"
+		: albums.folder === "" ? (header.libraryNote !== "" ? header.libraryNote : "No folder selected")
 		: albums.count > 0 ? albums.count + " albums" : "No music found."
 	readonly property int countWidth: controls.textAdvance(header.countText, Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold)
 	readonly property bool countShown: header.width >= header.countWidth

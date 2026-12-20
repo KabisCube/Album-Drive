@@ -36,8 +36,24 @@ Item {
 		}
 	}
 
+	// MainWindow.loading_case_icon: until the art is decoded, a blank sleeve (cd_case_image without art or title;
+	// the sleeve store paints one for a key no album has) shows where it goes.
+	readonly property string blankSleeveUrl: "image://sleeve/blank/0"
 	Image {
 		z: texture.textureData.fills.length + 1
+		visible: art.status !== Image.Ready
+		x: texture.textureData.artworkRect.x
+		y: texture.textureData.artworkRect.y
+		width: texture.textureData.artworkRect.width
+		height: texture.textureData.artworkRect.height
+		source: visible ? texture.blankSleeveUrl : ""
+		sourceSize: Qt.size(width, height)
+		fillMode: Image.Stretch
+		smooth: true
+	}
+	Image {
+		id: art
+		z: texture.textureData.fills.length + 2
 		x: texture.textureData.artworkRect.x
 		y: texture.textureData.artworkRect.y
 		width: texture.textureData.artworkRect.width

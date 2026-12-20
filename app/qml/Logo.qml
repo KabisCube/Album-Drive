@@ -32,6 +32,21 @@ Item {
 	readonly property real inkLeft: isNaN(logo.letteringLeft) ? logo.letteringCenter - logo.bounds.width / 2
 		: logo.letteringLeft
 	clip: logo.clipped
+	// Off the app's frame (the system's window frame): ChunkyBrand paints its own raised background, in the logo
+	// background colour (brandLineColor, which follows the theme's background), rounded from 6.
+	property bool raised: false
+	property real windowX: 0
+	property real viewWidth: 0
+	readonly property int raisedRounding: 6
+	readonly property int bodyDarkerPercent: 125
+	readonly property var surface: (controls.revision, controls.raisedSurface(Qt.rect(0, 0, logo.width,
+		logo.shapes.backgroundHeight), logo.windowX, logo.viewWidth, logo.raisedRounding))
+	FilledPath {
+		visible: logo.raised
+		pathData: logo.surface.body
+		fill: controls.darker(Theme.background, logo.bodyDarkerPercent)
+	}
+	FilledPath { visible: logo.raised; pathData: logo.surface.face; fill: Theme.background }
 
 	Item {
 		x: logo.inkLeft - logo.bounds.x

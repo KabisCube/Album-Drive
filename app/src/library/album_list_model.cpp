@@ -118,9 +118,11 @@ void AlbumListModel::scan(const QString &folder)
 	emit folderChanged();
 	auto cancel = std::make_shared<std::atomic_bool>(false);
 	m_cancel = cancel;
-	m_watcher.setFuture(QtConcurrent::run([folder, cancel] {
+	auto skipped = std::make_shared<QStringList>();
+	m_scanSkipped = skipped;
+	m_watcher.setFuture(QtConcurrent::run([folder, cancel, skipped] {
 		QVector<ScannedAlbum> scanned;
-		for (const Album &album : scanLibrary(folder, [cancel] { return bool(*cancel); }))
+		for (const Album &album : scanLibrary(folder, [cancel] { return bool(*cancel); }, skipped.get()))
 			scanned.append({album, artworkTrayColor(album.artwork)});
 		return scanned;
 	}));
@@ -132,6 +134,7 @@ void AlbumListModel::finished()
 	// Only the latest scan's result is shown; a cancelled one finishes too, and is dropped here.
 	if (!m_cancel || *m_cancel)
 		return;
+	m_skippedFolders = m_scanSkipped ? *m_scanSkipped : QStringList();
 	beginResetModel();
 	m_albums = m_watcher.result();
 	rememberSleeves(m_albums);

@@ -24,6 +24,8 @@ FramedPage {
 	signal libraryPreviewed(string root, string folder)
 	// show_recap: the shown period's recap, opened by the main window.
 	signal recapRequested(var summary)
+	// open_quick_start: the first time setup, opened by the main window with this colour choice checked.
+	signal firstRunRequested(string choice)
 
 	title: "Settings"
 	darkBase: true
@@ -678,6 +680,31 @@ FramedPage {
 		}
 		return String(saved)
 	}
+	// open_quick_start: the setup's choice for the colours shown now, the dynamic theme's brightness or the fixed theme
+	// of the background's lightness.
+	readonly property real darkLightness: 0.5
+	readonly property var dynamicChoices: ["any", "dark", "light"]
+	function firstRunChoice() {
+		if (settings.value(settings.dynamicThemeRow)) {
+			const mode = String(settings.value(settings.rowOf("artwork_theme_mode")))
+			return settings.dynamicChoices.includes(mode) ? mode : settings.dynamicChoices[0]
+		}
+		return Theme.background.hslLightness < settings.darkLightness ? "fixed_dark" : "fixed_light"
+	}
+	// After the setup is accepted: its choices show in the rows (the library too), and Cancel still puts back what
+	// was saved when this window opened.
+	function reloadValues() {
+		const values = {}
+		for (const row of settings.settingRows)
+			values[row.key] = settings.typed(row, appSettings.contains(row.key) ? appSettings.value(row.key) : undefined)
+		settings.values = values
+		settings.dynamicBrightness = settings.value(settings.dynamicThemeRow)
+			? settings.value(settings.rowOf("artwork_theme_mode")) : "any"
+		if (appSettings.libraryRoot !== settings.libraryFolder) {
+			settings.libraryFolder = appSettings.libraryRoot
+			settings.libraryPreviewed(appSettings.libraryRoot, appSettings.lastFolder)
+		}
+	}
 	function loadValues() {
 		const originals = {}
 		const values = {}
@@ -844,7 +871,7 @@ FramedPage {
 			: "Scale changes apply after a restart."
 		case "frameRestart": return settings.framePending ? "Album Drive restarts to switch the window border."
 			: "Window border changes apply after a restart."
-		case "version": return "Version " + Qt.application.version
+		case "version": return settings.updateNote !== "" ? settings.updateNote : "Version " + appUpdates.version
 		// stats_summary with nothing tracked yet.
 		case "stats": return settings.statsSummary.plays > 0 ? ListeningText.totalText(settings.statsSummary)
 			: "Nothing yet."
@@ -1110,6 +1137,8 @@ FramedPage {
 			return settings.themeSaved ? "Theme saved" : "Save"
 		if (row.action === "clearStats")
 			return settings.clearArmed ? "Click again to clear" : "Clear"
+		if (row.action === "checkForUpdates" && settings.availableUpdate !== null)
+			return "Install " + settings.availableUpdate.version
 		return undefined
 	}
 	// theme_name_suggestion and unique_theme_name.
@@ -1151,8 +1180,50 @@ FramedPage {
 		case "restartForFrame": return settings.framePending
 		// The recap opens once there is something to show (show_recap).
 		case "showRecap": return settings.statsSummary.plays > 0
+		case "checkForUpdates": return !settings.updateBusy
 		}
 		return true
+	}
+	// add_update_check: the Updates row's note (the version, then what the check found) and its button (Install, once
+	// there is a release to install).
+	property string updateNote: ""
+	property bool updateBusy: false
+	property var availableUpdate: null
+	function checkForUpdates() {
+		settings.updateBusy = true
+		if (settings.availableUpdate !== null) {
+			settings.updateNote = "Downloading…"
+			appUpdates.install(settings.availableUpdate)
+		} else {
+			settings.updateNote = "Checking…"
+			appUpdates.check()
+		}
+	}
+	Connections {
+		target: appUpdates
+		// show_update.
+		function onFound(release) {
+			settings.updateBusy = false
+			if (release === null || !release.newer)
+				settings.updateNote = "Version " + appUpdates.version + " is the latest."
+			else if (appUpdates.canInstall) {
+				settings.availableUpdate = release
+				settings.updateNote = "Version " + release.version + " is available."
+			} else
+				settings.updateNote = "Version " + release.version + " is on GitHub. Pull it to update this source copy."
+		}
+		function onFailed(message) {
+			settings.updateBusy = false
+			settings.updateNote = "Could not update: " + message
+		}
+		function onProgress(percent) {
+			settings.updateNote = "Downloading… " + percent + "%"
+		}
+		// finish_update: the app restarts into the new version.
+		function onInstalled() {
+			settings.restartRequested = true
+			settings.accept()
+		}
 	}
 	// restart_for_scale: OK keeps every setting (they are saved as they change); the app restarts once the page has
 	// closed (the holder sees restartRequested).
@@ -1172,6 +1243,10 @@ FramedPage {
 			settings.restartForScale()
 		else if (action === "clearStats")
 			settings.clearStats()
+		else if (action === "checkForUpdates")
+			settings.checkForUpdates()
+		else if (action === "firstTimeSetup")
+			settings.firstRunRequested(settings.firstRunChoice())
 		else if (action === "showRecap") {
 			if (settings.statsSummary.plays > 0)
 				settings.recapRequested(settings.statsSummary)
@@ -1182,17 +1257,26 @@ FramedPage {
 
 	// restore_defaults, for one tab (the user's design): its rows back to their defaults. The album size is left as
 	// it is (the user's choice), and text scales without a row here are not touched (their rows are not ported).
-	// The colours of the system's theme are not ported yet.
+	// The theme's colours go back to the system's fixed theme (restore_defaults: FIXED_THEMES[system_theme_choice()]);
+	// with no system colour scheme, to the colours the rewrite shows when none are saved (Default light, Theme's
+	// savedColors), where Python goes back to COLOR_SETTINGS' greys.
 	function restoreTabDefaults(tabIndex) {
+		let themeColorsShown = false
+		const themeColorKeys = Object.values(Theme.colorKeys)
 		for (const section of settings.tabs[tabIndex]?.sections ?? [])
 			for (const row of section.rows) {
-				if (row.resettable && (row.fallback !== undefined || settings.swatchDefault(row) !== undefined))
+				if (row.kind === "swatch" && themeColorKeys.includes(row.key))
+					themeColorsShown = true
+				else if (row.resettable && (row.fallback !== undefined || settings.swatchDefault(row) !== undefined))
 					settings.reset(row)
 				// restore_defaults: show_default_theme, no saved theme chosen.
 				else if (row.key === "selected_color_theme")
 					settings.storeValue(row, "")
 			}
+		if (themeColorsShown)
+			settings.setColors(Theme.fixedThemes[Theme.systemTheme() || settings.unsavedColorsBrightness])
 	}
+	readonly property string unsavedColorsBrightness: "light"
 
 	RaisedButton {
 		id: backButton

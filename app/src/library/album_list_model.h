@@ -36,6 +36,8 @@ class AlbumListModel : public QAbstractListModel
 	Q_PROPERTY(int count READ count NOTIFY countChanged)
 	Q_PROPERTY(bool scanning READ scanning NOTIFY scanningChanged)
 	Q_PROPERTY(QString folder READ folder NOTIFY folderChanged)
+	// The last finished scan's folders that could not be listed (why, as Python's OSError reads), for the status bar.
+	Q_PROPERTY(QStringList skippedFolders READ skippedFolders NOTIFY scanningChanged)
 	// PlayerWindow.apply_album_sort's modes: alphabetical, oldest, newest or custom.
 	Q_PROPERTY(QString sortMode READ sortMode WRITE setSortMode NOTIFY sortModeChanged)
 	// The album view's search (its right-click menu): only the albums whose title or artist holds this text show;
@@ -63,6 +65,7 @@ public:
 	int count() const;
 	bool scanning() const;
 	QString folder() const;
+	QStringList skippedFolders() const { return m_skippedFolders; }
 	QString sortMode() const { return m_sortMode; }
 	void setSortMode(const QString &mode);
 	QString filter() const { return m_filter; }
@@ -117,6 +120,8 @@ private:
 	ArtworkStore *m_artworks;
 	SleeveStore *m_sleeves;
 	QVector<ScannedAlbum> m_albums;
+	QStringList m_skippedFolders;
+	std::shared_ptr<QStringList> m_scanSkipped;
 	// The rows that show: indexes into m_albums, in its order.
 	QVector<int> m_shown;
 	QString m_filter;

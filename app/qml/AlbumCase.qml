@@ -13,11 +13,6 @@ Item {
 	property real windowY: 0
 	// What builds its shapes and lights it: the main window's (factory), or another window's own (the recap's).
 	property var caseFactory: factory
-	// The light's field and where the case is in it: the window's, unless the case is painted in a view of its own
-	// (the recap's CaseView: case_finish.paint_case_finish lights the painter's device, the widget painted).
-	property var lightFactory: albumCase.caseFactory
-	property real lightX: albumCase.windowX
-	property real lightY: albumCase.windowY
 	property real angle: 0
 	// Set by the case stage: the flight moving the case, and whether it is coming out of a folder name (fading in).
 	property var flight: null
@@ -87,9 +82,9 @@ Item {
 			scratchImage: albumCase.caseFactory.scratchUrl(albumCase.key)
 			textureData: albumCase.caseFactory.texture(albumCase.trayColor, albumCase.artworkUrl)
 			shellLayer: false
-			caseFactory: albumCase.lightFactory
-			lightOriginX: albumCase.lightX
-			lightOriginY: albumCase.lightY
+			caseFactory: albumCase.caseFactory
+			lightOriginX: albumCase.windowX
+			lightOriginY: albumCase.windowY
 			shadowShift: Qt.point(Theme.floatingShadowX * albumCase.floating, Theme.floatingShadowY * albumCase.floating)
 			shadowShown: albumCase.ownShadow
 		}

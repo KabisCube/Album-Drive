@@ -45,8 +45,3 @@ QSize WindowPlace::availableSize(QWindow *window) const
 	QScreen *screen = window != nullptr && window->screen() != nullptr ? window->screen() : QGuiApplication::primaryScreen();
 	return screen != nullptr ? screen->availableGeometry().size() : QSize();
 }
-
-qreal WindowPlace::pixelRatio(QWindow *window) const
-{
-	return window != nullptr ? window->devicePixelRatio() : 1.0;
-}

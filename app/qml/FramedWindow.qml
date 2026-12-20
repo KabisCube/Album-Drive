@@ -38,6 +38,22 @@ Window {
 	readonly property real contentBottom: dialog.appFrame && isNaN(dialog.footerTop) ? dialog.frameBand : 0
 
 	flags: dialog.appFrame ? Qt.Dialog | Qt.FramelessWindowHint : Qt.Dialog
+
+	// responsive.ScreenFit: a dialog opens at its preferred size (fitWidth, fitHeight) within the screen's available
+	// room; on Android, a screen narrower than NARROW_WIDTH either way round is filled (setGeometry of the available
+	// room, which is what maximized is).
+	property real fitWidth: 0
+	property real fitHeight: 0
+	readonly property real narrowWidth: 640
+	readonly property size screenRoom: windowPlace.availableSize(dialog.transientParent)
+	readonly property bool fillsScreen: Qt.platform.os === "android"
+		&& Math.min(dialog.screenRoom.width, dialog.screenRoom.height) < dialog.narrowWidth
+	width: Math.min(dialog.fitWidth, dialog.screenRoom.width)
+	height: Math.min(dialog.fitHeight, dialog.screenRoom.height)
+	onVisibleChanged: {
+		if (dialog.visible && dialog.fillsScreen)
+			dialog.showMaximized()
+	}
 	// With the app's frame the window is see-through, so its rounded corners show the desktop past them.
 	color: "transparent"
 

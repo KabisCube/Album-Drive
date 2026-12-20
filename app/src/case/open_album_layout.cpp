@@ -362,15 +362,19 @@ QVariantMap OpenAlbumLayout::presentation(qreal pageX, qreal pageY, qreal pageWi
 	QRectF rect;
 	QVariantMap layout;
 	for (int round = 0; round < kSettleRounds; ++round) {
-		const double fullRoom = frameRoom + kAlbumPageSide + kPortraitSideRoom + faceInset;
-		const double squeeze = std::max(0.0, kAlbumRoomShrinkWidth - windowWidth);
-		const double room = std::max(kMinAlbumSideRoom, fullRoom - squeeze);
-		const double adjustable = room - frameRoom - faceInset;
-		pageRoom = std::max(0.0, std::min(kAlbumPageSide, adjustable));
-		sideRoom = std::max(-faceInset, std::min(kPortraitSideRoom, adjustable - pageRoom));
+		// shrink_album_side_room runs only on the app's frame; without it the page keeps ALBUM_PAGE_SIDE on its left
+		// alone (album_page's layout margins) and the album its full side room.
+		if (framed) {
+			const double fullRoom = frameRoom + kAlbumPageSide + kPortraitSideRoom + faceInset;
+			const double squeeze = std::max(0.0, kAlbumRoomShrinkWidth - windowWidth);
+			const double room = std::max(kMinAlbumSideRoom, fullRoom - squeeze);
+			const double adjustable = room - frameRoom - faceInset;
+			pageRoom = std::max(0.0, std::min(kAlbumPageSide, adjustable));
+			sideRoom = std::max(-faceInset, std::min(kPortraitSideRoom, adjustable - pageRoom));
+		}
 		// place_album_header: as much room to the opening's right edge as to its left one.
 		const double rightMargin = framed
-			? std::max(0.0, pageX + pageWidth - openingRight + (pageX + pageRoom - openingLeft)) : pageRoom;
+			? std::max(0.0, pageX + pageWidth - openingRight + (pageX + pageRoom - openingLeft)) : 0;
 		rect = QRectF(pageX + pageRoom, pageY + topRoom, std::max(1.0, pageWidth - pageRoom - rightMargin),
 			std::max(1.0, pageHeight - topRoom));
 		layout = layouts(rect.x(), rect.width(), rect.height(), sideRoom, windowWidth, title, numbers, fontFamily);

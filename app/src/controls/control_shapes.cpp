@@ -412,6 +412,9 @@ QVariantMap ControlShapes::logo(const QString &text, const QString &family, int 
 		{QStringLiteral("bounds"), bounds}, {QStringLiteral("depth"), depth},
 		{QStringLiteral("shadowOffsetY"), offset.y()},
 		{QStringLiteral("backgroundHeight"), backgroundHeight},
+		// ChunkyBrand.sizeHint off the frame: the raised background, its trim and the shadow at LOGO_MAX_DEPTH.
+		{QStringLiteral("raisedHeight"), std::ceil(backgroundHeight + kLogoBackgroundTrim
+			+ raised::controlShadow(kLogoMaxDepth).y())},
 		{QStringLiteral("originY"), base - depth - bounds.center().y() + kLogoVerticalOffset}};
 }
 
@@ -869,6 +872,27 @@ qreal ControlShapes::titleDepthCap() const
 qreal ControlShapes::surfaceDepth() const
 {
 	return std::min(uiDepth(), kSurfaceMaxDepth);
+}
+
+QVariantMap ControlShapes::raisedSurface(const QRectF &rect, qreal windowX, qreal viewWidth, qreal baseRadius,
+	qreal depth) const
+{
+	const double surface = depth < 0 ? surfaceDepth() : depth;
+	const QPointF offset = controlOffset(windowX + rect.center().x(), viewWidth, surface);
+	// raised_surface_face: the face gives up room on the sides the body extrudes toward.
+	QRectF face(rect);
+	if (offset.x() >= 0)
+		face.setRight(rect.right() - offset.x());
+	else
+		face.setLeft(rect.left() - offset.x());
+	face.setBottom(rect.bottom() - offset.y());
+	const double radius = ::cornerRadius(baseRadius, face.width(), face.height());
+	QVariantMap result{{QStringLiteral("face"), shape(raised::roundedRectPath(face, radius))},
+		{QStringLiteral("faceRect"), face}};
+	result.insert(QStringLiteral("body"), offset.isNull() ? QVariant()
+		: QVariant(shape(raised::controlBody(face.width(), face.height(), radius, offset.x(), offset.y())
+			.translated(face.topLeft()))));
+	return result;
 }
 
 QVariantMap ControlShapes::titleButton(qreal windowX, qreal width, qreal height, qreal viewWidth, bool pressed) const

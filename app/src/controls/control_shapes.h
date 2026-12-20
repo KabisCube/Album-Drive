@@ -109,6 +109,12 @@ public:
 		qreal outerRadius) const;
 	// themes.surface_depth: how deep raised surfaces (the window frame, the booklet's well) are at the UI thickness.
 	Q_INVOKABLE qreal surfaceDepth() const;
+	// themes.paint_raised_surface / raised_surface_face: a large panel (the browser column, the album header's panel, the
+	// logo's background) with the controls' body: its face (the rect less the room the body extrudes into), the face's
+	// rounded path (corner_radius of baseRadius) and the body below it (the fill darker by 125 %), or no body at zero
+	// thickness. rect is in the item's coordinates, windowX the item's left in the window. depth < 0: surfaceDepth().
+	Q_INVOKABLE QVariantMap raisedSurface(const QRectF &rect, qreal windowX, qreal viewWidth, qreal baseRadius = 8,
+		qreal depth = -1) const;
 	// window_frame.TitleButton: a window button of width x height with its left edge at windowX: shadow, body
 	// (undefined when pressed) and face as {svg, fillRule}, and iconRect, the square its icon is drawn in; faceRect,
 	// the face as drawn, and restingFaceRect, where it rests at zero thickness.

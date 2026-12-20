@@ -13,6 +13,14 @@
 #include <algorithm>
 #include <tuple>
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#else
+#include <cerrno>
+#include <cstring>
+#include <dirent.h>
+#endif
+
 namespace {
 
 constexpr qsizetype kMaxArtBytes = 20 * 1024 * 1024;  // library.MAX_ART_BYTES
@@ -87,6 +95,56 @@ int compareNatural(const QVector<KeyPart> &first, const QVector<KeyPart> &second
 			return order;
 	}
 	return first.size() == second.size() ? 0 : (first.size() < second.size() ? -1 : 1);
+}
+
+// repr() of a path as Python's OSError shows it: in single quotes (double ones when it holds a single quote and no
+// double one), backslashes doubled.
+QString pythonPathRepr(const QString &path)
+{
+	QString escaped = path;
+	escaped.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
+	const bool doubleQuoted = escaped.contains(QLatin1Char('\'')) && !escaped.contains(QLatin1Char('"'));
+	if (!doubleQuoted)
+		escaped.replace(QLatin1Char('\''), QStringLiteral("\\'"));
+	const QChar quote = doubleQuoted ? QLatin1Char('"') : QLatin1Char('\'');
+	return quote + escaped + quote;
+}
+
+// os.walk's onerror: why a folder could not be listed, as str() of Python's OSError ("[Errno 13] Permission
+// denied: '/path'"; on Windows "[WinError 5] Access is denied: 'C:\\path'"), or empty when it can be.
+QString listingProblem(const QString &directory)
+{
+#ifdef Q_OS_WIN
+	// os.scandir: FindFirstFileW on the folder's entries. Not checked on Windows yet.
+	const QString pattern = QDir::toNativeSeparators(directory) + QStringLiteral("\\*");
+	WIN32_FIND_DATAW found;
+	const HANDLE search = FindFirstFileW(reinterpret_cast<LPCWSTR>(pattern.utf16()), &found);
+	if (search != INVALID_HANDLE_VALUE) {
+		FindClose(search);
+		return {};
+	}
+	const DWORD error = GetLastError();
+	if (error == ERROR_FILE_NOT_FOUND)
+		return {};  // An empty folder (no entries at all) still lists.
+	wchar_t *text = nullptr;
+	FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr,
+		error, 0, reinterpret_cast<LPWSTR>(&text), 0, nullptr);
+	QString message = text != nullptr ? QString::fromWCharArray(text).trimmed() : QString();
+	LocalFree(text);
+	// Python drops the system message's closing full stop.
+	if (message.endsWith(QLatin1Char('.')))
+		message.chop(1);
+	return QStringLiteral("[WinError %1] %2: %3").arg(error).arg(message, pythonPathRepr(QDir::toNativeSeparators(directory)));
+#else
+	DIR *listing = opendir(QFile::encodeName(directory).constData());
+	if (listing != nullptr) {
+		closedir(listing);
+		return {};
+	}
+	const int error = errno;
+	return QStringLiteral("[Errno %1] %2: %3").arg(error).arg(QString::fromLocal8Bit(std::strerror(error)),
+		pythonPathRepr(directory));
+#endif
 }
 
 // The child folders of a directory as os.walk sees them, minus symbolic links, in natural order; and its files.
@@ -296,7 +354,7 @@ QByteArray folderArt(const QString &folder)
 	return {};
 }
 
-QVector<Album> scanLibrary(const QString &root, const std::function<bool()> &cancelled)
+QVector<Album> scanLibrary(const QString &root, const std::function<bool()> &cancelled, QStringList *skipped)
 {
 	// Album folders in walk order, each with its tracks; a disc folder's tracks go to its parent.
 	QStringList albumOrder;
@@ -306,6 +364,11 @@ QVector<Album> scanLibrary(const QString &root, const std::function<bool()> &can
 		if (cancelled && cancelled())
 			return {};
 		const QString directory = pending.takeLast();
+		if (const QString problem = listingProblem(directory); !problem.isEmpty()) {
+			if (skipped != nullptr)
+				skipped->append(problem);
+			continue;
+		}
 		QStringList folders, files;
 		listDirectory(directory, folders, files);
 		for (auto child = folders.crbegin(); child != folders.crend(); ++child)

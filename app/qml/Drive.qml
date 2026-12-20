@@ -43,6 +43,10 @@ Item {
 		: driveRoute === "nowplayinggap" ? drive.nowPlayingGapSteps
 		: driveRoute === "stylesettings" ? drive.styleSettingSteps
 		: driveRoute === "buttonsizes" ? drive.buttonSizeSteps
+		: driveRoute === "buttoniconsizes" ? drive.buttonIconSizeSteps
+		: driveRoute === "statusbar" ? drive.statusBarSteps
+		: driveRoute === "libraryprobe" ? drive.libraryProbeSteps
+		: driveRoute === "loadingsleeve" ? drive.loadingSleeveSteps
 		: driveRoute === "settingslayout" ? drive.settingsLayoutSteps
 		: driveRoute === "tabtiming" ? drive.tabTimingSteps
 		: driveRoute === "nothingplaying" ? drive.nothingPlayingSteps
@@ -58,6 +62,8 @@ Item {
 		: driveRoute === "restart" ? drive.restartSteps
 		: driveRoute === "stats" ? drive.statsSteps
 		: driveRoute === "recap" ? drive.recapSteps
+		: driveRoute === "firstrun" ? drive.firstRunSteps
+		: driveRoute === "updates" ? drive.updateSteps
 		: driveRoute === "restorerows" ? drive.restoreRowSteps
 		: driveRoute === "albummenu" ? drive.albumMenuSteps
 		: driveRoute === "sortjump" ? drive.sortJumpSteps
@@ -127,7 +133,9 @@ Item {
 		console.log("window parts " + JSON.stringify({size: size, compact: w.compact, page: w.compactPage,
 			titleHeight: w.framedTitleHeight, sidebarPane: [w.sidebarPane.x, w.sidebarPane.y, w.sidebarPane.width,
 			w.sidebarPane.height], libraryPane: [w.libraryPane.x, w.libraryPane.y, w.libraryPane.width,
-			w.libraryPane.height], brand: rectOf(w.logoItem), tree: rectOf(w.folderTreeItem),
+			w.libraryPane.height], headerPanel: w.appFrame ? null : [w.headerPanelRect.x, w.headerPanelRect.y,
+			w.headerPanelRect.width, w.headerPanelRect.height], gridBar: w.appFrame || !w.systemGridBarItem.visible ? null
+			: rectOf(w.systemGridBarItem), brand: rectOf(w.logoItem), tree: rectOf(w.folderTreeItem),
 			nowPlaying: rectOf(w.nowPlayingItem), settings: rectOf(w.settingsButtonItem),
 			settingsShown: w.settingsButtonItem.visible, transport: rectOf(t), play: inTransport(t.places.play),
 			previous: inTransport(t.places.previous), seek: inTransport(t.places.seek), next: inTransport(t.places.next),
@@ -1289,7 +1297,7 @@ Item {
 			base: String(recap.baseColor), index: recap.pageIndex, count: recap.pages.length, music: recap.page.path,
 			pages: [recap.left, recap.top, recap.innerWidth, recap.pagesHeight], closing: recap.closing,
 			hostPlaying: playback.playing, hostVolume: playback.volume,
-			light: [recapLight.viewWidth, recapLight.viewHeight, recapLight.reflectionStart, recapLight.reflectionEnd],
+			light: [recapFactory.reflectionStart, recapFactory.reflectionEnd],
 			view: [recapFactory.viewWidth, recapFactory.viewHeight], parts: parts}))
 		recap.contentItem.grabToImage(result => {
 			result.saveToFile(drive.folder + "/recap-" + name + ".png")
@@ -1330,6 +1338,115 @@ Item {
 			[drive.stepMs, () => recap().close()],
 			[drive.grabMs, () => drive.logRecap("close-fading")],
 			[drive.recapCloseMs, () => drive.logRecap("closed")],
+			[drive.grabMs, () => Qt.quit()]]
+	}
+	// The first time setup (route "firstrun", with settings that show no use yet): it opens by itself at start; at
+	// each of reference-app/dump_first_run.py's sizes each step is logged as that logs the Python app's and pictured.
+	// Then a colour and the buttons previewed and dropped (the library opens after), and the setup from the settings,
+	// accepted, and the settings cancelled.
+	readonly property var firstRunSizes: [Qt.size(900, 680), Qt.size(600, 680), Qt.size(900, 480), Qt.size(901, 680)]
+	readonly property var firstRunKeys: ["theme_background_color", "theme_text_color", "selected_color_theme",
+		"artwork_theme_enabled", "artwork_theme_mode", "ui_thickness", "corner_roundness", "button_sound_volume",
+		"welcome_started", "welcome_complete", "browser_root", "folder"]
+	function logFirstRun(name, picture) {
+		const setup = drive.window.firstRunWindow
+		const keys = {}
+		for (const key of drive.firstRunKeys)
+			keys[key] = appSettings.contains(key) ? appSettings.value(key) : null
+		const state = {name: name, open: setup !== null, needed: drive.window.firstRunNeeded, keys: keys,
+			root: folders.rootPath, albums: albums.count, background: String(Theme.background)}
+		if (setup === null) {
+			console.log("firstrun " + JSON.stringify(state))
+			return
+		}
+		const parts = []
+		const visit = (item) => {
+			if (!item.visible)
+				return
+			if (item.objectName !== "" && item.width > 0) {
+				const part = {name: item.objectName, rect: drive.windowRect(item), enabled: item.enabled}
+				if (item.text !== undefined)
+					part.text = item.text
+				if (item.font !== undefined)
+					part.font = [item.font.pixelSize, item.font.bold]
+				if (item.color !== undefined)
+					part.color = String(item.color)
+				if (item.checked !== undefined)
+					part.checked = item.checked
+				if (item.value !== undefined && item.maximum !== undefined)
+					part.value = [item.minimum ?? 0, item.maximum, item.value]
+				parts.push(part)
+			}
+			for (const child of item.children)
+				visit(child)
+		}
+		visit(setup.contentItem)
+		Object.assign(state, {size: [setup.width, setup.height], title: setup.title, step: setup.step,
+			choice: setup.choice, startChoice: setup.startChoice, scroll: [0, setup.scrollMaximum, setup.scroll],
+			viewport: [setup.left, setup.top, setup.viewWidth, setup.areaHeight], parts: parts})
+		console.log("firstrun " + JSON.stringify(state))
+		if (picture)
+			setup.contentItem.grabToImage(result => {
+				result.saveToFile(drive.folder + "/first-run-" + name + ".png")
+				console.log("shot", name)
+			})
+	}
+	readonly property var firstRunSteps: {
+		const setup = () => drive.window.firstRunWindow
+		const steps = [[drive.settleMs, () => drive.logFirstRun("start", false)]]
+		for (const size of drive.firstRunSizes) {
+			const label = size.width + "x" + size.height
+			steps.push([drive.grabMs, () => { setup().width = size.width; setup().height = size.height }])
+			for (let step = 0; step < 3; ++step) {
+				steps.push([drive.grabMs, () => setup().setStep(step)])
+				steps.push([drive.stepMs, () => drive.logFirstRun(label + "-step" + step, true)])
+			}
+		}
+		return steps.concat([
+			[drive.grabMs, () => { setup().width = 900; setup().height = 680; setup().setStep(1); setup().pick("fixed_dark") }],
+			[drive.stepMs, () => drive.logFirstRun("fixed-dark", true)],
+			[drive.grabMs, () => { setup().setStep(2); appSettings.setValue("ui_thickness", 0) }],
+			[drive.stepMs, () => drive.logFirstRun("flat", true)],
+			[drive.grabMs, () => setup().reject()],
+			[drive.settleMs, () => drive.logFirstRun("rejected", false)],
+			[drive.grabMs, () => drive.window.editSettings()],
+			[drive.stepMs, () => drive.window.settingsWindow.runAction("firstTimeSetup", null)],
+			[drive.stepMs, () => drive.logFirstRun("from-settings", false)],
+			[drive.grabMs, () => { setup().pick("dark"); appSettings.setValue("corner_roundness", 80) }],
+			[drive.stepMs, () => { setup().advance(); setup().advance(); setup().advance() }],
+			[drive.stepMs, () => drive.logFirstRun("accepted", false)],
+			[drive.grabMs, () => console.log("firstrun-settings " + JSON.stringify({
+				mode: drive.window.settingsWindow.values["artwork_theme_mode"],
+				roundness: drive.window.settingsWindow.values["corner_roundness"]}))],
+			[drive.grabMs, () => drive.window.settingsWindow.reject()],
+			[drive.stepMs, () => drive.logFirstRun("settings-cancelled", false)],
+			[drive.grabMs, () => Qt.quit()]])
+	}
+	// Check for updates (route "updates", with --releases naming a made-up release list): the Updates row's note and
+	// button after checking, and, in a build that installs updates, after installing (the app restarts; the restarted
+	// run finds the marker file the update brought and logs what is left of the old files).
+	readonly property string updateMarker: "update-marker.txt"
+	function logUpdates(name) {
+		const settings = drive.window.settingsWindow
+		const buttonRow = {action: "checkForUpdates"}
+		console.log("updates " + JSON.stringify({name: name, canInstall: appUpdates.canInstall,
+			version: appUpdates.version, note: settings !== null ? settings.rowText("version", 0) : null,
+			button: settings !== null ? (settings.actionText(buttonRow) ?? "Check for updates") : null,
+			enabled: settings !== null ? settings.actionEnabled("checkForUpdates") : null,
+			marker: folderListing.isFile(appUpdates.installFolder + "/" + drive.updateMarker),
+			leftovers: folderListing.isFile(appUpdates.installFolder + "/.replaced-files")}))
+	}
+	readonly property var updateSteps: {
+		if (folderListing.isFile(appUpdates.installFolder + "/" + drive.updateMarker))
+			return [[drive.stepMs, () => drive.logUpdates("restarted")], [drive.grabMs, () => Qt.quit()]]
+		return [[drive.settleMs, () => drive.window.editSettings()],
+			[drive.grabMs, () => drive.logUpdates("opened")],
+			[drive.grabMs, () => { drive.window.settingsWindow.runAction("checkForUpdates", null);
+				drive.logUpdates("checking") }],
+			[drive.stepMs, () => drive.logUpdates("checked")],
+			[drive.grabMs, () => { drive.window.settingsWindow.runAction("checkForUpdates", null);
+				drive.logUpdates("second press") }],
+			[drive.stepMs, () => drive.logUpdates("after second press")],
 			[drive.grabMs, () => Qt.quit()]]
 	}
 	readonly property int statsJumpMs: 15000
@@ -1648,12 +1765,18 @@ Item {
 		const find = (key) => drive.window.settingsWindow.settingRows.find(row => row.key === key)
 		const report = (name) => console.log("tab restore " + JSON.stringify({name: name,
 			case_speed: appSettings.value("case_speed", "unset"),
-			continuous_playback: appSettings.value("continuous_playback", "unset")}))
+			continuous_playback: appSettings.value("continuous_playback", "unset"),
+			systemTheme: Theme.systemTheme(),
+			colors: Object.values(Theme.colorKeys).map(key => appSettings.value(key, "unset")),
+			shown: drive.window.settingsWindow?.settingRows.filter(row => Object.values(Theme.colorKeys).includes(row.key))
+				.map(row => String(drive.window.settingsWindow.swatchValue(row)))}))
 		return [[drive.settleMs, () => drive.window.editSettings()],
 			[drive.stepMs, () => {
 				const settings = drive.window.settingsWindow
 				settings.setSliderPosition(find("case_speed"), 150)
 				settings.setValue(find("continuous_playback"), false)
+				settings.setValue(find("theme_background_color"), "#123456")
+				settings.setValue(find("theme_text_color"), "#abcdef")
 				report("changed")
 			}],
 			[drive.stepMs, () => {
@@ -2254,6 +2377,87 @@ Item {
 					"settings-" + size + "-tab" + tab)])
 			}
 			steps.push([drive.grabMs, () => drive.window.settingsWindow.reject()])
+		}
+		steps.push([drive.grabMs, () => Qt.quit()])
+		return steps
+	}
+	// The status bar (route "statusbar"), at the times dump_status_bar.py looks: before, shown (a message for 1 s),
+	// fading and after; then an "open in file manager" failure and, with --music naming a library whose first
+	// album's track is not audio, a playback error.
+	readonly property string statusMessage: "Playback error: The file could not be read."
+	function logStatus(name) {
+		const main = drive.window
+		const bar = main.statusBarItem
+		console.log("status " + JSON.stringify({name: name, window: [main.width, main.height], bar_visible: bar.visible,
+			bar: drive.windowRect(bar), play: drive.windowRect(main.transportItem.playItem),
+			grid: drive.windowRect(main.albumGridItem), message: bar.message, opacity: Math.round(bar.opacity * 1000) / 1000}))
+		if (name !== "open folder failed" && name !== "playback failed")
+			drive.shot("status-" + main.width + "x" + main.height + "-" + name)
+	}
+	readonly property var statusBarSteps: [
+		[drive.settleMs, () => drive.window.openFolder(folders.rootPath)],
+		[drive.settleMs, () => drive.logStatus("before")],
+		[100, () => drive.window.statusBarItem.showMessage(drive.statusMessage, 1000)],
+		[400, () => drive.logStatus("shown")],
+		[850, () => drive.logStatus("fading")],
+		[800, () => drive.logStatus("after")],
+		[drive.stepMs, () => drive.window.openInFileManager(folders.rootPath + "/no such folder", "")],
+		[drive.stepMs, () => drive.logStatus("open folder failed")],
+		[drive.stepMs, () => { drive.window.statusBarItem.clearMessage(); playback.playAlbum(albums.album(0), 0) }],
+		[drive.settleMs * 3, () => drive.logStatus("playback failed")],
+		[drive.grabMs, () => Qt.quit()]]
+	// The blank sleeve a case shows until its art is decoded (route "loadingsleeve", on screen, with --music naming a
+	// library whose covers include one that cannot be decoded, so it keeps the blank sleeve): the grid, and each
+	// album's artwork address.
+	readonly property var loadingSleeveSteps: [
+		[drive.settleMs, () => drive.window.openFolder(folders.rootPath + "/Test Artist")],
+		[drive.settleMs, () => {
+			for (let row = 0; row < albums.count; ++row)
+				console.log("loading sleeve " + JSON.stringify({title: albums.album(row).title, artworkUrl: albums.album(row).artworkUrl}))
+			drive.shot("loading-sleeve-grid")
+		}],
+		// A case texture whose art never loads (an address nothing answers), as a case shows while its art decodes.
+		[drive.grabMs, () => {
+			drive.loadingTexture = loadingTextureComponent.createObject(drive.window.contentItem,
+				{textureData: factory.texture("", "image://artwork/never"), useLayer: false})
+		}],
+		[drive.settleMs, () => drive.loadingTexture.grabToImage(result => {
+			result.saveToFile(drive.folder + "/loading-texture.png")
+			console.log("loading sleeve texture " + JSON.stringify({width: drive.loadingTexture.width,
+				height: drive.loadingTexture.height}))
+		}, Qt.size(drive.loadingTexture.width, drive.loadingTexture.height))],
+		[drive.grabMs, () => Qt.quit()]]
+	property Item loadingTexture: null
+	Component {
+		id: loadingTextureComponent
+		CaseTexture {}
+	}
+	// Reaching the saved library (route "libraryprobe", with --music naming a folder the check script makes only a few
+	// seconds in): the album header's note, the status bar and the open folder, once a second for 16 s.
+	readonly property int libraryProbeLooks: 16
+	readonly property var libraryProbeSteps: {
+		const steps = []
+		for (let look = 0; look < drive.libraryProbeLooks; ++look)
+			steps.push([1000, () => console.log("library probe " + JSON.stringify({second: look + 1,
+				note: drive.window.albumHeaderItem.countText, status: drive.window.statusBarItem.message,
+				folder: albums.folder, albums: albums.count, skipped: albums.skippedFolders}))])
+		steps.push([drive.grabMs, () => Qt.quit()])
+		return steps
+	}
+	// The button icon size setting applied live (route "buttoniconsizes", only with a copy of the config: it saves
+	// it), at the sizes dump_button_icon_size.py shows: the transport's rects and a picture of the main window.
+	readonly property var comparedButtonIconSizes: [8, 28, 60]
+	readonly property var buttonIconSizeSteps: {
+		const steps = [[drive.settleMs, () => drive.window.openFolder(folders.rootPath)]]
+		for (const size of drive.comparedButtonIconSizes) {
+			steps.push([drive.grabMs, () => appSettings.setValue("button_icon_size", size)])
+			steps.push([drive.settleMs, () => {
+				const transport = drive.window.transportItem
+				console.log("button icon size main " + JSON.stringify({icon_size: size,
+					play: drive.windowRect(transport.playItem), previous: drive.windowRect(transport.previousItem),
+					next: drive.windowRect(transport.nextItem)}))
+				drive.shot("main-icon-" + size)
+			}])
 		}
 		steps.push([drive.grabMs, () => Qt.quit()])
 		return steps

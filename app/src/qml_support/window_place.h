@@ -26,7 +26,4 @@ public:
 	// The available area of the screen a window is on (QWidget.screen().availableGeometry()), the primary screen's
 	// without one.
 	Q_INVOKABLE QSize availableSize(QWindow *window) const;
-	// The window's own device pixel ratio (QWidget.devicePixelRatioF), which on a fractionally scaled screen can differ
-	// from its screen's (Screen.devicePixelRatio); 1 without a window.
-	Q_INVOKABLE qreal pixelRatio(QWindow *window) const;
 };

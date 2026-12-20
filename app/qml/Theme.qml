@@ -89,6 +89,12 @@ QtObject {
 		var touchBase = Qt.platform.os === "android" ? Math.max(base, minimumTouchTarget - 2 * controlHeadroom) : base
 		return 2 * controls.pythonRound(touchBase * buttonScale / 2)
 	}
+	// The Button icon size setting (themes.NUMERIC_DEFAULTS 28; the slider runs 8 to 96 px) on the play, previous, next
+	// and open playing album buttons (MainWindow.update_transport_icons: round(buttonIconSize or 20), so 0 gives 20).
+	readonly property int defaultButtonIconSize: 28
+	readonly property int emptyButtonIconSize: 20
+	readonly property int buttonIconSize: (appSettings.revision,
+		Math.trunc(setting("button_icon_size", defaultButtonIconSize)) || emptyButtonIconSize)
 	readonly property real playFaceBase: 44
 	readonly property real skipFaceBase: 32
 	readonly property real playButtonFace: evenButtonFace(playFaceBase)
@@ -161,6 +167,20 @@ QtObject {
 			theme_background_accent_color: "#97774b", theme_text_color: "#816555"},
 		dark: {theme_accent_color: "#d77341", theme_highlight_color: "#815948", theme_background_color: "#2e2426",
 			theme_background_accent_color: "#4a322d", theme_text_color: "#bfa799"}})
+	// Where QPainter draws a line of text that starts offset below an item's top (top, in the window): on the device
+	// pixel nearest (a half up from one rounds to it), where Text would put a line starting between pixels on the
+	// next one down (measured at 1.5x: one pixel apart on labels at every other height). Gives the offset that starts
+	// Text's line on QPainter's pixel, just above it so it rounds no further.
+	readonly property real paintedPixelMargin: 1 / 64
+	function paintedLineOffset(top, offset, ratio) {
+		const pixelHalf = 0.5
+		return (Math.ceil((top + offset) * ratio - pixelHalf) - paintedPixelMargin) / ratio - top
+	}
+	// first_run.system_theme_choice: the fixed theme of the system's colour scheme, or none ("") when it has none.
+	function systemTheme() {
+		return Qt.styleHints.colorScheme === Qt.ColorScheme.Dark ? "dark"
+			: Qt.styleHints.colorScheme === Qt.ColorScheme.Light ? "light" : ""
+	}
 	readonly property string defaultThemePrefix: "album-drive-default-"
 	readonly property var themeBrightnesses: ["light", "dark"]
 	function settingFlag(key, fallback) {

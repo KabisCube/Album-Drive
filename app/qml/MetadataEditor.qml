@@ -24,8 +24,8 @@ FramedWindow {
 
 	title: editor.wholeAlbum ? "Album metadata" : "Track metadata"
 	// ScreenFit(self, 800, 720).
-	width: 800
-	height: 720
+	fitWidth: 800
+	fitHeight: 720
 	modality: Qt.WindowModal
 
 	property alias session: metadata

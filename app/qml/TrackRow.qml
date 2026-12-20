@@ -23,7 +23,8 @@ Item {
 	// line gap in, its middle on the row's, its pen origin rounded to device pixels. The number always fits its
 	// column (the column is fitted to the widest number), so it is never shrunk.
 	readonly property var ink: controls.textInk(row.number, Theme.fontFamily, row.fontSize)
-	readonly property real pixelRatio: Screen.devicePixelRatio
+	// The window's device pixels (Screen's ratio is the screen's own, 2 on a screen scaled to 1.5).
+	readonly property real pixelRatio: row.Window.window !== null ? row.Window.window.devicePixelRatio : 1
 	readonly property real originX: Math.round((row.lineGap - row.ink.x) * row.pixelRatio) / row.pixelRatio
 	readonly property real originY: Math.round((row.height / 2 - (row.ink.y + row.ink.height / 2)) * row.pixelRatio)
 		/ row.pixelRatio

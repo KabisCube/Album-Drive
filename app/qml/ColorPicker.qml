@@ -15,8 +15,8 @@ FramedWindow {
 	// added, so with the app's frame the body scrolls a little at the size it opens at, as it does in Python.
 	readonly property real openWidth: 510
 	readonly property real leastOpenHeight: 590
-	width: picker.openWidth
-	height: Math.max(picker.leastOpenHeight, picker.layoutMargin + picker.bodyHint + picker.spacing + picker.buttonHeight
+	fitWidth: picker.openWidth
+	fitHeight: Math.max(picker.leastOpenHeight, picker.layoutMargin + picker.bodyHint + picker.spacing + picker.buttonHeight
 		+ picker.layoutMargin)
 
 	// The layouts: the window's margins (12) and spacing (Fusion's 6), the body's margins (8) and spacing (12), the

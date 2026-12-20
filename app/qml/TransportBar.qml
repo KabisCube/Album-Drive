@@ -200,6 +200,7 @@ Item {
 		width: transport.places.play.width
 		height: transport.places.play.height
 		iconName: playback.playing ? "pause" : "play"
+		iconSize: Theme.buttonIconSize
 		highlighted: true
 		centerFlatFace: true
 		enabled: transport.queued
@@ -214,6 +215,7 @@ Item {
 		width: transport.places.previous.width
 		height: transport.places.previous.height
 		iconName: "previous"
+		iconSize: Theme.buttonIconSize
 		centerFlatFace: true
 		enabled: transport.queued
 		windowX: transport.windowX + x
@@ -245,6 +247,7 @@ Item {
 		width: transport.places.next.width
 		height: transport.places.next.height
 		iconName: "next"
+		iconSize: Theme.buttonIconSize
 		centerFlatFace: true
 		enabled: transport.nextEnabled
 		windowX: transport.windowX + x
@@ -284,6 +287,7 @@ Item {
 		width: transport.places.album.width
 		height: transport.places.album.height
 		iconName: "album"
+		iconSize: Theme.buttonIconSize
 		centerFlatFace: true
 		enabled: transport.albumEnabled
 		windowX: transport.windowX + x
