@@ -29,7 +29,6 @@ FramedPage {
 
 	title: "Settings"
 	darkBase: true
-	minimumWidth: settings.leastWidth
 	footerTop: settings.pageBottom
 	// Compact, the page fills the opening; the tab list on its own leaves no opening (the frame shows round it).
 	leftColumnRight: !settings.compact ? settings.tabColumnRight
@@ -107,9 +106,12 @@ FramedPage {
 	readonly property real buttonFaceHeight: 44
 	readonly property real buttonHeight: Theme.scaledButton(settings.buttonFaceHeight) + settings.controlHeadroom
 		+ 2 * settings.buttonShadow
+	// ThemedButton.sizeHint's width, or the text's least width at the size it is drawn at when that is wider (a
+	// small button size or a larger button text scale): no button is narrower than its text (the user's design).
 	function buttonWidth(text) {
-		return Theme.scaledButton(controls.textAdvance(text, Theme.fontFamily, Theme.defaultButtonFontSize, Theme.interfaceBold)
-			+ settings.buttonTextRoom) + 2 * settings.controlHeadroom
+		return Math.max(Theme.scaledButton(controls.textAdvance(text, Theme.fontFamily, Theme.defaultButtonFontSize, Theme.interfaceBold)
+			+ settings.buttonTextRoom) + 2 * settings.controlHeadroom,
+			controls.leastButtonWidth(text, Theme.fontFamily, Theme.buttonFontSize, Theme.interfaceBold))
 	}
 	// layout_actions: narrower than responsive.NARROW_WIDTH, Restore defaults and Check for updates say less.
 	readonly property real narrowWidth: 640
@@ -121,9 +123,12 @@ FramedPage {
 	// its scroll strip's room, which counts while hidden) and the page strip would be narrower than
 	// COMPACT_PAGE_MIN_WIDTH, and always on Android; the list first (show_page), the page once a tab opens.
 	readonly property real compactPageMinWidth: 420
-	// The tab column is as wide as its widest tab asks (the tab list's QVBoxLayout).
-	readonly property real wideTabButtonWidth: Math.min(settings.controlMaxWidth,
-		Math.max(...settings.tabs.map(tab => settings.buttonWidth(tab.title))))
+	// The tab column is as wide as its widest tab asks (the tab list's QVBoxLayout), capped, though never narrower
+	// than a tab's text (the user's design).
+	readonly property real wideTabButtonWidth: Math.max(Math.min(settings.controlMaxWidth,
+		Math.max(...settings.tabs.map(tab => settings.buttonWidth(tab.title)))),
+		...settings.tabs.map(tab => controls.leastButtonWidth(tab.title, Theme.fontFamily, Theme.buttonFontSize,
+			Theme.interfaceBold)))
 	readonly property real compactBelowWidth: settings.contentLeft + settings.stripWidth + settings.wideTabButtonWidth
 		+ 2 * settings.tabColumnPadding + settings.compactPageMinWidth + settings.stripWidth
 	readonly property bool compact: Qt.platform.os === "android" || settings.width < settings.compactBelowWidth
@@ -142,16 +147,80 @@ FramedPage {
 	readonly property real actionsTop: settings.height - settings.actionFrameGap - settings.buttonHeight
 	readonly property real actionWidth: Math.max(settings.buttonWidth("Cancel"), settings.buttonWidth("OK"))
 	readonly property bool cancelShown: Qt.platform.os !== "android"
-	readonly property real actionButtonsWidth: settings.cancelShown ? 2 * settings.actionWidth + settings.actionSpacing
-		: settings.actionWidth
-	readonly property real countLabelRoom: 16
+	readonly property int actionCount: settings.cancelShown ? 2 : 1
 	readonly property real actionRowWidth: settings.width - settings.contentLeft - settings.contentRight
 	readonly property real backWidth: settings.buttonWidth("Back")
-	readonly property real backLeft: settings.contentLeft + (settings.actionRowWidth >= settings.backWidth
-		+ settings.actionSpacing + settings.actionButtonsWidth + settings.countLabelRoom ? settings.countLabelRoom : 0)
-	// The overflowing row's arrows are not ported: the window stays wide enough for Back, Cancel and OK side by side.
-	readonly property real leastWidth: settings.contentLeft + settings.contentRight + settings.backWidth
-		+ settings.actionSpacing + settings.actionButtonsWidth
+	// layout_actions: Cancel and OK are as wide as the wider one only while the row holds that (with Back when it
+	// shows); otherwise each is its own size hint.
+	readonly property bool actionsEqual: (settings.backShown ? settings.backWidth + settings.actionSpacing : 0)
+		+ settings.actionCount * settings.actionWidth + (settings.actionCount - 1) * settings.actionSpacing
+		<= settings.actionRowWidth
+	readonly property real cancelWidth: settings.actionsEqual ? settings.actionWidth : settings.buttonWidth("Cancel")
+	readonly property real okWidth: settings.actionsEqual ? settings.actionWidth : settings.buttonWidth("OK")
+	// OverflowControls.refresh (fill): the row's buttons (Back, then a stretch, which takes no spacing, then Cancel
+	// and OK) after the count label (an empty QLabel, 10 wide, and the row's spacing) while there is room for it.
+	// While they fit they fill the row, Back at its left and the others at its right; otherwise they page
+	// (SnapPager) between scroll arrows that take their room only while there is somewhere to go, clipped to the
+	// page.
+	readonly property real countLabelRoom: 16
+	readonly property var actionExtents: {
+		const widths = []
+		if (settings.backShown)
+			widths.push(settings.backWidth)
+		if (settings.cancelShown)
+			widths.push(settings.cancelWidth)
+		widths.push(settings.okWidth)
+		const extents = []
+		let x = 0
+		for (const width of widths) {
+			extents.push([x, x + width])
+			x += width + settings.actionSpacing
+		}
+		return extents
+	}
+	readonly property real actionContentWidth: settings.actionExtents[settings.actionExtents.length - 1][1]
+	readonly property real actionLeft: settings.actionRowWidth >= settings.actionContentWidth + settings.countLabelRoom
+		? settings.countLabelRoom : 0
+	readonly property real actionAvailable: Math.max(1, settings.actionRowWidth - settings.actionLeft)
+	readonly property bool actionsFit: settings.actionContentWidth <= settings.actionAvailable
+	// OverflowControls.arrow_width: round(32 at the button scale) and a headroom on both sides.
+	readonly property real actionArrowFaceRoom: 32
+	readonly property real actionArrowWidth: Theme.scaledButton(settings.actionArrowFaceRoom) + 2 * settings.controlHeadroom
+	SnapPager { id: actionPager }
+	readonly property alias actionPager: actionPager
+	function layoutActions(animate) {
+		actionPager.update(settings.actionExtents, settings.actionAvailable,
+			settings.actionArrowWidth, animate)
+	}
+	onActionExtentsChanged: settings.layoutActions(false)
+	onActionAvailableChanged: settings.layoutActions(false)
+	onActionsFitChanged: settings.layoutActions(false)
+	// reveal_focus: a button the keyboard focus reaches is paged into view.
+	function revealAction(index) {
+		if (!actionPager.paging)
+			return
+		actionPager.reveal(index)
+		settings.layoutActions(true)
+	}
+	function scrollActions(direction) {
+		actionPager.scroll(direction)
+		settings.layoutActions(true)
+	}
+	// The page the buttons show through: from the left arrow to the page's end (or the right arrow) while paging.
+	readonly property real actionViewportLeft: settings.contentLeft + settings.actionLeft
+		+ (actionPager.paging ? actionPager.leftArrow : 0)
+	readonly property real actionViewportWidth: !actionPager.paging ? settings.actionAvailable
+		: Math.max(1, Math.min(actionPager.pageWidth,
+			settings.actionRowWidth - actionPager.rightArrow - settings.actionLeft - actionPager.leftArrow))
+	// A button's left in the window: filling the row while they fit, else as the pager has scrolled them.
+	function actionX(index) {
+		if (!actionPager.paging) {
+			const fromRight = settings.actionContentWidth - settings.actionExtents[index][0]
+			return index === 0 && settings.backShown ? settings.actionViewportLeft
+				: settings.actionViewportLeft + settings.actionAvailable - fromRight
+		}
+		return settings.actionViewportLeft - Math.round(actionPager.offset) + settings.actionExtents[index][0]
+	}
 	// The page and the tab list end a frame band above the action row; compact, the row is under both, the window's
 	// layout spacing (Fusion's 6) above it.
 	readonly property real compactActionGap: 6
@@ -978,7 +1047,10 @@ FramedPage {
 			onRejected: settings.forgetColorPicker()
 		}
 	}
+	// Closing at quit can reject the picker again after it is forgotten: nothing is left to forget then.
 	function forgetColorPicker() {
+		if (settings.colorPicker === null)
+			return
 		settings.colorPicker.destroy()
 		settings.colorPicker = null
 	}
@@ -1278,17 +1350,24 @@ FramedPage {
 	}
 	readonly property string unsavedColorsBrightness: "light"
 
+	Item {
+		id: actionViewport
+		x: settings.actionViewportLeft
+		y: settings.actionsTop
+		width: settings.actionViewportWidth
+		height: settings.buttonHeight
+		clip: actionPager.paging
 	RaisedButton {
 		id: backButton
 		objectName: "back"
 		visible: settings.backShown
-		x: settings.backLeft
-		y: settings.actionsTop
+		x: settings.actionX(0) - actionViewport.x
 		width: settings.backWidth
+		onActiveFocusChanged: if (activeFocus) settings.revealAction(0)
 		height: settings.buttonHeight
 		text: "Back"
 		textSize: settings.buttonTextSize
-		windowX: x
+		windowX: actionViewport.x + x
 		viewWidth: settings.width
 		onClicked: settings.showList()
 	}
@@ -1298,13 +1377,13 @@ FramedPage {
 		visible: settings.cancelShown
 		readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily, Theme.buttonFontSize,
 			shapes.faceRect, false, Theme.interfaceBold)
-		x: okButton.x - settings.actionSpacing - width
-		y: settings.actionsTop
-		width: settings.actionWidth
+		x: settings.actionX(settings.backShown ? 1 : 0) - actionViewport.x
+		width: settings.cancelWidth
+		onActiveFocusChanged: if (activeFocus) settings.revealAction(settings.backShown ? 1 : 0)
 		height: settings.buttonHeight
 		text: "Cancel"
 		textSize: settings.buttonTextSize
-		windowX: x
+		windowX: actionViewport.x + x
 		viewWidth: settings.width
 		onClicked: settings.reject()
 	}
@@ -1313,16 +1392,47 @@ FramedPage {
 		objectName: "ok"
 		readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily, Theme.buttonFontSize,
 			shapes.faceRect, false, Theme.interfaceBold)
-		x: settings.width - settings.contentRight - width
-		y: settings.actionsTop
-		width: settings.actionWidth
+		x: settings.actionX(settings.actionExtents.length - 1) - actionViewport.x
+		width: settings.okWidth
+		onActiveFocusChanged: if (activeFocus) settings.revealAction(settings.actionExtents.length - 1)
 		height: settings.buttonHeight
 		text: "OK"
 		textSize: settings.buttonTextSize
 		highlighted: true
-		windowX: x
+		windowX: actionViewport.x + x
 		viewWidth: settings.width
 		onClicked: settings.accept()
+	}
+	}
+	// OverflowControls' arrows: no focus, not lifted, the row's height, at its left (after the count label's room) and
+	// right ends.
+	TabScrollButton {
+		objectName: "scrollControlsLeft"
+		direction: -1
+		takesFocus: false
+		x: settings.contentLeft + settings.actionLeft
+		y: settings.actionsTop
+		width: settings.actionArrowWidth
+		height: settings.buttonHeight
+		shown: actionPager.leftArrow > 0
+		accessibleName: "Scroll controls left"
+		windowX: x
+		viewWidth: settings.width
+		onClicked: settings.scrollActions(-1)
+	}
+	TabScrollButton {
+		objectName: "scrollControlsRight"
+		direction: 1
+		takesFocus: false
+		x: settings.width - settings.contentRight - width
+		y: settings.actionsTop
+		width: settings.actionArrowWidth
+		height: settings.buttonHeight
+		shown: actionPager.rightArrow > 0
+		accessibleName: "Scroll controls right"
+		windowX: x
+		viewWidth: settings.width
+		onClicked: settings.scrollActions(1)
 	}
 
 	// choose_library: the folder picker, from the shown library (or the music folder).

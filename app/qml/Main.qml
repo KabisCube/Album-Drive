@@ -1451,16 +1451,19 @@ Window {
 			})
 	}
 
-	// The settings, over everything but the window's buttons and grips.
+	// The settings, over everything but the window's buttons and grips: at the header's z (1), which it follows, so the
+	// album count stays under it; the grips, the context menu and the tooltip after it take the same z to stay above.
 	Loader {
 		id: settingsLoader
 		anchors.fill: parent
+		z: 1
 		active: false
 		sourceComponent: settingsComponent
 	}
 
 	WindowEdges {
 		anchors.fill: parent
+		z: 1
 		visible: window.appFrame
 		frame: windowFrame
 	}
@@ -1641,6 +1644,7 @@ Window {
 	// clicked (show_folder_menu, show_metadata_menu).
 	ContextMenu {
 		id: contextMenu
+		z: 1
 	}
 	function folderScope() { return {text: folderSearch.query, apply: (text) => { folderSearch.query = text }} }
 	function albumScope() { return {text: albums.filter, apply: (text) => { albums.filter = text }} }
@@ -1769,5 +1773,5 @@ Window {
 	}
 
 	// The tooltips shown in this window (raised_tooltip), over everything.
-	RaisedToolTip {}
+	RaisedToolTip { z: 1 }
 }

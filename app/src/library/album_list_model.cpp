@@ -4,12 +4,20 @@
 #include "case/tray_color.h"
 #include "library/folder_search.h"
 
+#include <QCryptographicHash>
+#include <QDir>
+#include <QSettings>
 #include <QUrl>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
 
 namespace {
+const QString kCustomSortMode = QStringLiteral("custom");
+// PlayerWindow.custom_order_key: each folder's custom order is kept under this group, by the SHA-256 of the folder's
+// path (forward slashes, case folded).
+const QString kCustomOrderGroup = QStringLiteral("album_custom_order");
+
 // Each refreshed album's cover revision (see artworkUrl); albums never refreshed are at revision 0. Used on the
 // GUI thread only.
 QHash<QString, int> &artworkRevisions()
@@ -184,8 +192,16 @@ void AlbumListModel::filterAlbums()
 void AlbumListModel::sortAlbums()
 {
 	// apply_album_sort: alphabetical is (natural title, natural folder); oldest and newest put dated albums first, by
-	// the date's digits as one number, then alphabetical. Custom is the order the user dragged the albums into,
-	// which the rewrite does not keep yet, so it falls back to alphabetical (every album is unplaced).
+	// the date's digits as one number, then alphabetical. Custom is the order the user dragged the albums into (the
+	// folder's saved list of album folders); albums not in it come after, alphabetical.
+	const bool custom = m_sortMode == kCustomSortMode;
+	QHash<QString, int> positions;
+	if (custom) {
+		const QStringList saved = savedCustomOrder();
+		for (int index = 0; index < saved.size(); ++index)
+			positions.insert(saved.at(index), index);
+	}
+	const int unplaced = int(positions.size());
 	const auto alphabetical = [](const Album &first, const Album &second) {
 		if (naturalLess(first.title, second.title))
 			return true;
@@ -201,6 +217,12 @@ void AlbumListModel::sortAlbums()
 		return ok ? number : 0;
 	};
 	std::stable_sort(m_albums.begin(), m_albums.end(), [&](const ScannedAlbum &first, const ScannedAlbum &second) {
+		if (custom) {
+			const int firstPosition = positions.value(first.album.folder, unplaced);
+			const int secondPosition = positions.value(second.album.folder, unplaced);
+			if (firstPosition != secondPosition)
+				return firstPosition < secondPosition;
+		}
 		if (byDate) {
 			const bool firstUndated = first.album.releaseDate.isEmpty();
 			const bool secondUndated = second.album.releaseDate.isEmpty();
@@ -213,6 +235,44 @@ void AlbumListModel::sortAlbums()
 		}
 		return alphabetical(first.album, second.album);
 	});
+}
+
+QString AlbumListModel::customOrderKey() const
+{
+	const QString identity = QDir::cleanPath(m_folder).replace(QLatin1Char('\\'), QLatin1Char('/')).toCaseFolded();
+	return kCustomOrderGroup + QLatin1Char('/')
+		+ QString::fromLatin1(QCryptographicHash::hash(identity.toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+
+QStringList AlbumListModel::savedCustomOrder() const
+{
+	QSettings settings(QStringLiteral("Album Drive"), QStringLiteral("Album Drive"));
+	return settings.value(customOrderKey()).toStringList();
+}
+
+bool AlbumListModel::moveAlbum(int from, int to)
+{
+	// AlbumGrid.move_album: only in the custom order, between two shown albums.
+	if (m_sortMode != kCustomSortMode || from == to || from < 0 || to < 0 || from >= m_shown.size()
+			|| to >= m_shown.size())
+		return false;
+	const int moving = m_shown.at(from);
+	const int beside = m_shown.at(to);
+	// The album goes to the shown row it was dropped on: after that album when it moved down, before it when up
+	// (QListWidget.takeItem then insertItem); albums the search hides keep their places among the rest.
+	beginMoveRows({}, from, from, {}, to > from ? to + 1 : to);
+	const ScannedAlbum album = m_albums.takeAt(moving);
+	const int besideNow = beside > moving ? beside - 1 : beside;
+	m_albums.insert(to > from ? besideNow + 1 : besideNow, album);
+	filterAlbums();
+	endMoveRows();
+	// save_custom_order: every album's folder, in the order shown.
+	QStringList folders;
+	for (const ScannedAlbum &scanned : m_albums)
+		folders.append(scanned.album.folder);
+	QSettings settings(QStringLiteral("Album Drive"), QStringLiteral("Album Drive"));
+	settings.setValue(customOrderKey(), folders);
+	return true;
 }
 
 QVariantList AlbumListModel::trackList(const Album &album)

@@ -152,22 +152,16 @@ FramedWindow {
 		recap.bottom - recap.top - recap.pagesLeastHeight - recap.spacing))
 	readonly property real buttonsTop: recap.bottom - recap.shownButtonHeight
 	readonly property real pagesHeight: Math.max(0, recap.buttonsTop - recap.spacing - recap.top)
-	// ThemedButton.sizeHint's width, which is also its least.
+	// ThemedButton.sizeHint's width, or the text's least width at the size it is drawn at when that is wider (a
+	// small button size or a larger button text scale): no button is narrower than its text (the user's design).
 	function buttonWidth(text) {
-		return Theme.scaledButton(controls.textAdvance(text, Theme.fontFamily, Theme.buttonFontSize, true)
-			+ recap.buttonTextRoom) + 2 * Theme.controlHeadroom
+		return Math.max(Theme.scaledButton(controls.textAdvance(text, Theme.fontFamily, Theme.buttonFontSize, true)
+			+ recap.buttonTextRoom) + 2 * Theme.controlHeadroom,
+			controls.leastButtonWidth(text, Theme.fontFamily, Theme.buttonFontSize, Theme.interfaceBold))
 	}
 	readonly property real buttonTextRoom: 40
 	readonly property real buttonsLeastWidth: recap.buttonWidth(backButton.text) + recap.spacing
 		+ recap.buttonWidth(nextButton.text)
-	function cellLeft(index) {
-		const share = (recap.innerWidth - recap.spacing) / 2
-		return Math.round(index * (share + recap.spacing))
-	}
-	function cellWidth(index) {
-		const share = (recap.innerWidth - recap.spacing) / 2
-		return Math.round(index * (share + recap.spacing) + share) - recap.cellLeft(index)
-	}
 	readonly property int buttonTextSize: Math.min(backButton.fittedSize, nextButton.fittedSize)
 
 	// Each page's least height (the stack's is the tallest's); a winner page's case view at its least.
@@ -425,41 +419,45 @@ FramedWindow {
 	// Back (Dismiss on the first page) and Next (Check it out first, Done last; the default button, highlighted). On a
 	// page with colours Back's face is the page's accent with its background accent's text, and Next's the page's
 	// highlight with its accent's text, as any highlighted button's text takes the accent.
-	RaisedButton {
-		id: backButton
-		objectName: "back"
-		readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily, Theme.buttonFontSize,
-			shapes.faceRect, false, Theme.interfaceBold)
-		x: recap.left + recap.cellLeft(0)
+	PagedRow {
+		id: actionRow
+		x: recap.left
 		y: recap.buttonsTop
-		width: recap.cellWidth(0)
+		width: recap.innerWidth
 		height: recap.shownButtonHeight
-		text: recap.pageIndex === 0 ? "Dismiss" : "Back"
-		textSize: recap.buttonTextSize
-		enabled: !recap.closing
-		ownFaceColor: recap.colors !== null ? recap.colors.accent : "transparent"
-		ownTextColor: recap.colors !== null ? recap.colors.backgroundAccent : "transparent"
+		spacing: recap.spacing
 		windowX: x
 		viewWidth: recap.width
-		onClicked: recap.goBack()
-	}
-	RaisedButton {
-		id: nextButton
-		objectName: "next"
-		readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily, Theme.buttonFontSize,
-			shapes.faceRect, false, Theme.interfaceBold)
-		x: recap.left + recap.cellLeft(1)
-		y: recap.buttonsTop
-		width: recap.cellWidth(1)
-		height: recap.shownButtonHeight
-		text: recap.pageIndex === 0 ? "Check it out" : recap.pageIndex === recap.pages.length - 1 ? "Done" : "Next"
-		textSize: recap.buttonTextSize
-		highlighted: true
-		enabled: !recap.closing
-		ownFaceColor: recap.colors !== null ? recap.colors.highlight : "transparent"
-		ownTextColor: recap.colors !== null ? recap.colors.accent : "transparent"
-		windowX: x
-		viewWidth: recap.width
-		onClicked: recap.turn(1)
+		RaisedButton {
+			id: backButton
+			objectName: "back"
+			readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily, Theme.buttonFontSize,
+				shapes.faceRect, false, Theme.interfaceBold)
+			height: recap.shownButtonHeight
+			text: recap.pageIndex === 0 ? "Dismiss" : "Back"
+			textSize: recap.buttonTextSize
+			enabled: !recap.closing
+			ownFaceColor: recap.colors !== null ? recap.colors.accent : "transparent"
+			ownTextColor: recap.colors !== null ? recap.colors.backgroundAccent : "transparent"
+			windowX: actionRow.contentWindowX + x
+			viewWidth: recap.width
+			onClicked: recap.goBack()
+		}
+		RaisedButton {
+			id: nextButton
+			objectName: "next"
+			readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily, Theme.buttonFontSize,
+				shapes.faceRect, false, Theme.interfaceBold)
+			height: recap.shownButtonHeight
+			text: recap.pageIndex === 0 ? "Check it out" : recap.pageIndex === recap.pages.length - 1 ? "Done" : "Next"
+			textSize: recap.buttonTextSize
+			highlighted: true
+			enabled: !recap.closing
+			ownFaceColor: recap.colors !== null ? recap.colors.highlight : "transparent"
+			ownTextColor: recap.colors !== null ? recap.colors.accent : "transparent"
+			windowX: actionRow.contentWindowX + x
+			viewWidth: recap.width
+			onClicked: recap.turn(1)
+		}
 	}
 }

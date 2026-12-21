@@ -23,6 +23,11 @@ public:
 	Q_INVOKABLE void click(QWindow *window, const QPointF &point) const;
 	// The pointer moved to the point with no button held, in the window's coordinates (hover).
 	Q_INVOKABLE void move(QWindow *window, const QPointF &point) const;
+	// A drag with the left button, in the window's coordinates: the press, the pointer moving with the button held,
+	// and the release.
+	Q_INVOKABLE void pressAt(QWindow *window, const QPointF &point) const;
+	Q_INVOKABLE void moveHeld(QWindow *window, const QPointF &point) const;
+	Q_INVOKABLE void releaseAt(QWindow *window, const QPointF &point) const;
 	// A scroll event at the point: pixelY as a touchpad gives it (0 for a wheel), angleY as a wheel's (or the
 	// touchpad's matching angle), phase a Qt::ScrollPhase (Qt.NoScrollPhase for a wheel).
 	Q_INVOKABLE void scroll(QWindow *window, const QPointF &point, int pixelY, int angleY, int phase) const;

@@ -76,10 +76,12 @@ Item {
 	readonly property real compactPlayWidth: transport.iconButtonWidth
 	readonly property real compactSkipWidth: Theme.scaledButton(transport.compactSkipFaceWidth)
 		+ 2 * transport.controlHeadroom
-	// ThemedButton.sizeHint for text: its advance and 40, scaled, with the headroom on both sides.
+	// ThemedButton.sizeHint for text: its advance and 40, scaled, with the headroom on both sides; or the text's least
+	// width at the size it is drawn at when that is wider: no button is narrower than its text (the user's design).
 	readonly property real textRoom: 40
-	readonly property real backWidth: Theme.scaledButton(controls.textAdvance("Back", Theme.fontFamily,
-		Theme.defaultButtonFontSize, Theme.interfaceBold) + transport.textRoom) + 2 * transport.controlHeadroom
+	readonly property real backWidth: Math.max(Theme.scaledButton(controls.textAdvance("Back", Theme.fontFamily,
+		Theme.defaultButtonFontSize, Theme.interfaceBold) + transport.textRoom) + 2 * transport.controlHeadroom,
+		controls.leastButtonWidth("Back", Theme.fontFamily, transport.textSize, Theme.interfaceBold))
 	readonly property real percent: 100
 	// The volume slider's value: the music's gain through audio_levels.volume_gain's square-law taper, undone.
 	readonly property int volumePercent: Math.round(Math.sqrt(playback.volume) * transport.percent)

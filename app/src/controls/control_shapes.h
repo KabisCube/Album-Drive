@@ -145,11 +145,16 @@ public:
 	Q_INVOKABLE int wrappedTextWidth(const QString &text, const QString &family, int pixelSize, int width,
 		bool bold = true) const;
 	// ButtonTextSizing for one button: the largest pixel size up to requested at which text fits its button_text_rect
-	// in face (dropdown: with the arrow's room). The window's text buttons all use the smallest of theirs.
+	// in face (dropdown: with the arrow's room), by height only (the width never shrinks text: the user's design).
+	// The window's text buttons all use the smallest of theirs.
 	Q_INVOKABLE int fittedButtonTextSize(const QString &text, const QString &family, int requested, const QRectF &face,
 		bool dropdown, bool bold = true) const;
+	// The least width of a text button: its text's letters at pixelSize, the least padding on both sides of them and a
+	// headroom on both sides of the face (no button is narrower than its text: the user's design). 0 without text.
+	Q_INVOKABLE qreal leastButtonWidth(const QString &text, const QString &family, int pixelSize, bool bold = true) const;
 	// A text button's label (ThemedComboBox.paintEvent with draw_centered_text's fit): the outline in the bold family
-	// at pixelSize, centred in button_text_rect of face, elided or shrunk to fit; path ({svg, fillRule}) and textRect.
+	// at pixelSize, centred in button_text_rect of face (widened for it), a dropdown's elided; path ({svg, fillRule}), textRect and
+	// scale (below 1 only when even the least padding cannot hold the text: a last resort).
 	Q_INVOKABLE QVariantMap buttonText(const QString &text, const QString &family, int pixelSize, const QRectF &face,
 		bool dropdown, bool bold = true) const;
 	// A widget's whole-pixel font metrics (QWidget::fontMetrics, a QFontMetrics) of the bold UI font at a size:

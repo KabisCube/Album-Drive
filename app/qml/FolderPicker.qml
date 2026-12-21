@@ -167,15 +167,6 @@ FramedWindow {
 		onAccepted: picker.goToTypedPath()
 	}
 
-	// QHBoxLayout with equal stretch: each cell's edges rounded from the evenly shared width.
-	function cellLeft(index, count) {
-		const share = (picker.innerWidth - (count - 1) * picker.spacing) / count
-		return Math.round(index * (share + picker.spacing))
-	}
-	function cellWidth(index, count) {
-		const share = (picker.innerWidth - (count - 1) * picker.spacing) / count
-		return Math.round(index * (share + picker.spacing) + share) - picker.cellLeft(index, count)
-	}
 	readonly property real placesTop: pathField.y + pathField.height + picker.spacing
 	// The places: Up (not at the top of a drive), Home, and Music (only if that folder is there).
 	function placeFolder(place) {
@@ -188,21 +179,28 @@ FramedWindow {
 			return folderListing.parentFolder(picker.directory) !== picker.directory
 		return place === "Home" || folderListing.isFolder(folderListing.musicFolder)
 	}
-	Repeater {
-		model: ["Up", "Home", "Music"]
-		delegate: RaisedButton {
-			required property string modelData
-			required property int index
-			objectName: "place-" + modelData
-			x: picker.left + picker.cellLeft(index, 3)
-			y: picker.placesTop
-			width: picker.cellWidth(index, 3)
-			height: picker.buttonHeight
-			text: modelData
-			enabled: picker.directory !== "" && picker.placeEnabled(modelData)
-			windowX: x
-			viewWidth: picker.width
-			onClicked: picker.openDirectory(picker.placeFolder(modelData))
+	PagedRow {
+		id: placesRow
+		x: picker.left
+		y: picker.placesTop
+		width: picker.innerWidth
+		height: picker.buttonHeight
+		spacing: picker.spacing
+		windowX: x
+		viewWidth: picker.width
+		Repeater {
+			model: ["Up", "Home", "Music"]
+			delegate: RaisedButton {
+				required property string modelData
+				required property int index
+				objectName: "place-" + modelData
+				height: picker.buttonHeight
+				text: modelData
+				enabled: picker.directory !== "" && picker.placeEnabled(modelData)
+				windowX: placesRow.contentWindowX + x
+				viewWidth: picker.width
+				onClicked: picker.openDirectory(picker.placeFolder(modelData))
+			}
 		}
 	}
 
@@ -359,30 +357,36 @@ FramedWindow {
 		onMoved: (value) => picker.scrollTo(value)
 	}
 
-	RaisedButton {
-		// Alone in the row when there is no Select button.
-		x: picker.left + picker.cellLeft(0, picker.picksFiles ? 1 : 2)
+	PagedRow {
+		id: actionRow
+		x: picker.left
 		y: picker.actionsTop
-		width: picker.cellWidth(0, picker.picksFiles ? 1 : 2)
+		width: picker.innerWidth
 		height: picker.buttonHeight
-		objectName: "cancel"
-		text: "Cancel"
+		spacing: picker.spacing
 		windowX: x
 		viewWidth: picker.width
-		onClicked: picker.reject()
-	}
-	RaisedButton {
-		x: picker.left + picker.cellLeft(1, 2)
-		y: picker.actionsTop
-		width: picker.cellWidth(1, 2)
-		height: picker.buttonHeight
-		objectName: "select"
-		visible: !picker.picksFiles
-		text: "Select"
-		highlighted: true
-		enabled: picker.selectable
-		windowX: x
-		viewWidth: picker.width
-		onClicked: picker.choose()
+		RaisedButton {
+			id: cancelButton
+			// Alone in the row when there is no Select button.
+			height: picker.buttonHeight
+			objectName: "cancel"
+			text: "Cancel"
+			windowX: actionRow.contentWindowX + x
+			viewWidth: picker.width
+			onClicked: picker.reject()
+		}
+		RaisedButton {
+			id: selectButton
+			height: picker.buttonHeight
+			objectName: "select"
+			visible: !picker.picksFiles
+			text: "Select"
+			highlighted: true
+			enabled: picker.selectable
+			windowX: actionRow.contentWindowX + x
+			viewWidth: picker.width
+			onClicked: picker.choose()
+		}
 	}
 }

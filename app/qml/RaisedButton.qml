@@ -115,6 +115,9 @@ Item {
 	readonly property color textColor: button.hasOwnText ? button.ownTextColor
 		: button.highlighted || button.hasOwnFace ? Theme.accent : Theme.backgroundAccent
 	readonly property bool showsText: button.text !== "" && !button.isSwatch
+	// No layout makes a text button narrower than this: its text and the least padding (the user's design).
+	readonly property real leastWidth: button.showsText
+		? controls.leastButtonWidth(button.text, Theme.fontFamily, button.textSize, Theme.interfaceBold) : 0
 	readonly property var drawnText: button.showsText ? controls.buttonText(button.text, Theme.fontFamily, button.textSize,
 		button.shapes.faceRect, false, Theme.interfaceBold) : null
 	FilledPath {

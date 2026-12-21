@@ -129,45 +129,40 @@ FramedWindow {
 		onTextEdited: dialog.valueModified = true
 	}
 
-	// QHBoxLayout with equal stretch.
-	function cellLeft(index) {
-		const share = (dialog.innerWidth - dialog.spacing) / 2
-		return Math.round(index * (share + dialog.spacing))
-	}
-	function cellWidth(index) {
-		const share = (dialog.innerWidth - dialog.spacing) / 2
-		return Math.round(index * (share + dialog.spacing) + share) - dialog.cellLeft(index)
-	}
-	RaisedButton {
-		id: cancelButton
-		objectName: "cancel"
-		readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily, Theme.buttonFontSize,
-			shapes.faceRect, false, Theme.interfaceBold)
-		x: dialog.left + dialog.cellLeft(0)
+	PagedRow {
+		id: actionRow
+		x: dialog.left
 		y: dialog.actionsTop
-		width: dialog.cellWidth(0)
+		width: dialog.innerWidth
 		height: dialog.buttonHeight
-		text: "Cancel"
-		textSize: dialog.buttonTextSize
+		spacing: dialog.spacing
 		windowX: x
 		viewWidth: dialog.width
-		onClicked: dialog.reject()
-	}
-	RaisedButton {
-		id: useButton
-		objectName: "use"
-		readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily, Theme.buttonFontSize,
-			shapes.faceRect, false, Theme.interfaceBold)
-		x: dialog.left + dialog.cellLeft(1)
-		y: dialog.actionsTop
-		width: dialog.cellWidth(1)
-		height: dialog.buttonHeight
-		text: "Use value"
-		textSize: dialog.buttonTextSize
-		highlighted: true
-		windowX: x
-		viewWidth: dialog.width
-		onClicked: dialog.use()
+		RaisedButton {
+			id: cancelButton
+			objectName: "cancel"
+			readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily, Theme.buttonFontSize,
+				shapes.faceRect, false, Theme.interfaceBold)
+			height: dialog.buttonHeight
+			text: "Cancel"
+			textSize: dialog.buttonTextSize
+			windowX: actionRow.contentWindowX + x
+			viewWidth: dialog.width
+			onClicked: dialog.reject()
+		}
+		RaisedButton {
+			id: useButton
+			objectName: "use"
+			readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily, Theme.buttonFontSize,
+				shapes.faceRect, false, Theme.interfaceBold)
+			height: dialog.buttonHeight
+			text: "Use value"
+			textSize: dialog.buttonTextSize
+			highlighted: true
+			windowX: actionRow.contentWindowX + x
+			viewWidth: dialog.width
+			onClicked: dialog.use()
+		}
 	}
 	// For Drive.qml.
 	property alias keyText: keyField.text

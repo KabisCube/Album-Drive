@@ -84,6 +84,11 @@ public:
 	// when they are not in the grid (the playing album may be from another folder).
 	Q_INVOKABLE void refreshFolder(const QString &folder);
 	Q_INVOKABLE QVariantMap refreshedAlbum(const QString &key) const;
+	// AlbumGrid.move_album and save_custom_order: in the custom order, moves the shown album at row from to row to
+	// (a drop on another album) and saves the folder's order. False, and nothing moves, in another sort.
+	Q_INVOKABLE bool moveAlbum(int from, int to);
+	// The shown folder's saved custom order: its album folders, as moveAlbum saved them.
+	Q_INVOKABLE QStringList savedCustomOrder() const;
 	// restore_last_session's Scanner: reads the albums in folder (the saved session's album) without showing them;
 	// albumsRead gives their data (as album() does) once they are in.
 	Q_INVOKABLE void readAlbums(const QString &folder);
@@ -113,6 +118,8 @@ private:
 	static QVariantList trackList(const Album &album);
 	// Puts m_albums in the sort mode's order (the model is reset around it by the caller).
 	void sortAlbums();
+	// The settings key of the shown folder's custom order (PlayerWindow.custom_order_key).
+	QString customOrderKey() const;
 	// Picks the rows that show (m_shown) from m_albums by the filter (the model is reset around it by the caller).
 	void filterAlbums();
 	const ScannedAlbum &shownAlbum(int row) const { return m_albums.at(m_shown.at(row)); }

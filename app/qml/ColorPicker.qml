@@ -387,36 +387,33 @@ FramedWindow {
 		onMoved: (value) => picker.scrollTo(value)
 	}
 
-	// QHBoxLayout with equal stretch: each cell's edges rounded from the evenly shared width.
-	function cellLeft(index, count) {
-		const share = (picker.innerWidth - (count - 1) * picker.spacing) / count
-		return Math.round(index * (share + picker.spacing))
-	}
-	function cellWidth(index, count) {
-		const share = (picker.innerWidth - (count - 1) * picker.spacing) / count
-		return Math.round(index * (share + picker.spacing) + share) - picker.cellLeft(index, count)
-	}
-	RaisedButton {
-		objectName: "cancel"
-		x: picker.left + picker.cellLeft(0, 2)
+	PagedRow {
+		id: actionRow
+		x: picker.left
 		y: picker.actionsTop
-		width: picker.cellWidth(0, 2)
+		width: picker.innerWidth
 		height: picker.buttonHeight
-		text: "Cancel"
+		spacing: picker.spacing
 		windowX: x
 		viewWidth: picker.width
-		onClicked: picker.reject()
-	}
-	RaisedButton {
-		objectName: "use"
-		x: picker.left + picker.cellLeft(1, 2)
-		y: picker.actionsTop
-		width: picker.cellWidth(1, 2)
-		height: picker.buttonHeight
-		text: "Use color"
-		enabled: picker.hexValid
-		windowX: x
-		viewWidth: picker.width
-		onClicked: picker.use()
+		RaisedButton {
+			id: cancelButton
+			objectName: "cancel"
+			height: picker.buttonHeight
+			text: "Cancel"
+			windowX: actionRow.contentWindowX + x
+			viewWidth: picker.width
+			onClicked: picker.reject()
+		}
+		RaisedButton {
+			id: useButton
+			objectName: "use"
+			height: picker.buttonHeight
+			text: "Use color"
+			enabled: picker.hexValid
+			windowX: actionRow.contentWindowX + x
+			viewWidth: picker.width
+			onClicked: picker.use()
+		}
 	}
 }

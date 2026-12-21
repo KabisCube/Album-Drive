@@ -204,9 +204,12 @@ FramedWindow {
 	readonly property real buttonHeight: Theme.scaledButton(Theme.buttonFaceBase) + Theme.controlHeadroom
 		+ 2 * Theme.buttonShadow
 	readonly property real buttonTextRoom: 40
+	// ThemedButton.sizeHint's width, or the text's least width at the size it is drawn at when that is wider (a
+	// small button size or a larger button text scale): no button is narrower than its text (the user's design).
 	function buttonWidth(text) {
-		return Theme.scaledButton(controls.textAdvance(text, Theme.fontFamily, Theme.buttonFontSize, true)
-			+ setup.buttonTextRoom) + 2 * Theme.controlHeadroom
+		return Math.max(Theme.scaledButton(controls.textAdvance(text, Theme.fontFamily, Theme.buttonFontSize, true)
+			+ setup.buttonTextRoom) + 2 * Theme.controlHeadroom,
+			controls.leastButtonWidth(text, Theme.fontFamily, Theme.buttonFontSize, Theme.interfaceBold))
 	}
 
 	// ---- The layout ----

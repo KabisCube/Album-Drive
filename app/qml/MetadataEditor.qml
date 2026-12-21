@@ -27,6 +27,15 @@ FramedWindow {
 	fitWidth: 800
 	fitHeight: 720
 	modality: Qt.WindowModal
+	// The settings window's frame (the user's design): the page in the frame's opening on the darker panel base, the
+	// heading on the frame above it, the tab column merged into its left band, the Fields page's scroll bar on its
+	// right band and the status lines and buttons in its footer.
+	darkBase: true
+	openingTop: editor.tabsTop
+	footerTop: editor.pageBottom
+	leftColumnRight: !editor.tabsCompact ? editor.tabColumnRight
+		: editor.listAlone ? editor.width - editor.stripWidth : NaN
+	rightColumnLeft: editor.width - editor.stripWidth
 
 	property alias session: metadata
 	MetadataSession {
@@ -48,9 +57,10 @@ FramedWindow {
 			metadata.cancel()
 		}
 	}
+	// Escape and Back: from an open page of the compact layout to the tab list, otherwise closing.
 	Shortcut {
 		sequences: [StandardKey.Cancel, "Back"]
-		onActivated: editor.close()
+		onActivated: editor.listReachable ? editor.showList() : editor.close()
 	}
 
 	// responsive.NARROW_WIDTH and SHORT_HEIGHT.
@@ -59,11 +69,17 @@ FramedWindow {
 	readonly property bool narrow: editor.width < editor.narrowWidth
 	readonly property bool compact: editor.narrow || editor.height < editor.shortHeight
 
-	// The dialog's layout margins and spacing, and the pages' (a QWidget's layout inside the tab widget), measured
-	// from the Python app (reference-app/editor-probe: content 19 px in from the window's edge, the pages' 9 px in).
+	// The dialog's layout margin above the heading and its spacing (measured from the Python app,
+	// reference-app/editor-probe); the settings window's TAB_COLUMN_PADDING and ACTION_FRAME_GAP (both FRAME_BAND),
+	// its strips' width (60), its form margin (16, here round the Artwork and All tags pages) and the gap above its
+	// compact action row (6).
 	readonly property real layoutMargin: 11
-	readonly property real pageMargin: 9
 	readonly property real spacing: 6
+	readonly property real tabColumnPadding: editor.frameBand
+	readonly property real actionFrameGap: editor.frameBand
+	readonly property real stripWidth: 60
+	readonly property real pageMargin: 16
+	readonly property real compactActionGap: 6
 	// A ThemedButton's height (sizeHint: a 44 px face at the button scale, a headroom and two shadows).
 	readonly property real buttonHeight: Theme.scaledButton(Theme.buttonFaceBase) + Theme.controlHeadroom + 2 * Theme.buttonShadow
 	// ButtonTextSizing: every text button in the window shares the smallest size at which all of theirs fit.
@@ -71,20 +87,13 @@ FramedWindow {
 		replaceButton.fittedSize, removeArtworkButton.fittedSize, addTagButton.fittedSize, editTagButton.fittedSize,
 		removeTagButton.fittedSize)
 
-	readonly property real left: editor.contentLeft + editor.layoutMargin
-	readonly property real innerWidth: Math.max(0, editor.width - editor.left - editor.contentRight - editor.layoutMargin)
+	// The text on the frame (the heading, the hint and the footer's lines) lines up with the tab buttons' faces.
+	readonly property real tabLeft: editor.contentLeft + editor.tabColumnPadding
+	readonly property real left: editor.tabLeft + Theme.controlHeadroom
+	readonly property real innerWidth: Math.max(0, editor.width - editor.contentRight - editor.tabColumnPadding
+		- Theme.controlHeadroom - editor.left)
 	readonly property real top: editor.contentTop + editor.layoutMargin
-	readonly property real bottom: editor.height - editor.contentBottom - editor.layoutMargin
 
-	// QHBoxLayout with equal stretch: each cell's edges rounded from the evenly shared width.
-	function cellLeft(index, count, width) {
-		const share = (width - (count - 1) * editor.spacing) / count
-		return Math.round(index * (share + editor.spacing))
-	}
-	function cellWidth(index, count, width) {
-		const share = (width - (count - 1) * editor.spacing) / count
-		return Math.round(index * (share + editor.spacing) + share) - editor.cellLeft(index, count, width)
-	}
 	// bold: the scope heading's (settingsSection's font-weight: bold); otherwise the interface font's weight.
 	function labelHeight(text, pixelSize, width, bold) {
 		return controls.wrappedTextHeight(text, Theme.fontFamily, pixelSize, width, bold ?? Theme.interfaceBold)
@@ -129,8 +138,9 @@ FramedWindow {
 		font.bold: Theme.interfaceBold
 	}
 
-	// From the bottom: the buttons, the write hint, the error details and the status line.
-	readonly property real actionsTop: editor.bottom - editor.buttonHeight
+	// The footer, from the bottom: the buttons a frame band above the window's bottom, the write hint, the error
+	// details and the status line; the page ends a frame band above it (compact, the layout spacing).
+	readonly property real actionsTop: editor.height - editor.actionFrameGap - editor.buttonHeight
 	readonly property real writeHintHeight: editor.compact ? 0 : editor.labelHeight(writeHint.text, Theme.mainFontSize,
 		editor.innerWidth)
 	// Each part's top; a hidden part takes no room and no spacing.
@@ -142,6 +152,8 @@ FramedWindow {
 		- (editor.errorsShown ? editor.spacing + editor.errorDetailsMaxHeight : 0)
 	readonly property real statusHeight: editor.labelHeight(metadata.status, Theme.mainFontSize, editor.innerWidth)
 	readonly property real statusTop: editor.errorsTop - editor.spacing - editor.statusHeight
+	readonly property real pageBottom: editor.statusTop - (editor.tabsCompact ? editor.compactActionGap
+		: editor.actionFrameGap)
 	Text {
 		objectName: "status"
 		x: editor.left
@@ -183,59 +195,161 @@ FramedWindow {
 		font.pixelSize: Theme.mainFontSize
 		font.bold: Theme.interfaceBold
 	}
-	RaisedButton {
-		id: cancelButton
-		objectName: "cancel"
-		readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily, Theme.buttonFontSize,
-			shapes.faceRect, false, Theme.interfaceBold)
-		x: editor.left + editor.cellLeft(0, 2, editor.innerWidth)
+	// The settings window's action row: Cancel and Save as wide as the wider one's size hint at the row's right end,
+	// Back at its left while a compact page shows, after OverflowControls' count label room (16); never narrower
+	// than their text.
+	readonly property real countLabelRoom: 16
+	readonly property real actionWidth: Math.max(editor.buttonWidth("Cancel"), editor.buttonWidth("Save"))
+	PagedRow {
+		id: actionRow
+		x: editor.contentLeft + editor.countLabelRoom
 		y: editor.actionsTop
-		width: editor.cellWidth(0, 2, editor.innerWidth)
+		width: Math.max(0, editor.width - editor.contentRight - x)
 		height: editor.buttonHeight
-		text: "Cancel"
-		textSize: editor.buttonTextSize
-		enabled: !metadata.saving
+		spacing: editor.spacing
+		packed: true
+		firstAtLeft: editor.backShown
 		windowX: x
 		viewWidth: editor.width
-		onClicked: editor.close()
-	}
-	RaisedButton {
-		id: saveButton
-		objectName: "save"
-		readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily, Theme.buttonFontSize,
-			shapes.faceRect, false, Theme.interfaceBold)
-		x: editor.left + editor.cellLeft(1, 2, editor.innerWidth)
-		y: editor.actionsTop
-		width: editor.cellWidth(1, 2, editor.innerWidth)
-		height: editor.buttonHeight
-		text: "Save"
-		textSize: editor.buttonTextSize
-		highlighted: true
-		enabled: metadata.canSave
-		windowX: x
-		viewWidth: editor.width
-		onClicked: metadata.save()
+		RaisedButton {
+			id: backButton
+			objectName: "back"
+			readonly property real hintWidth: editor.buttonWidth(text)
+			visible: editor.backShown
+			height: editor.buttonHeight
+			text: "Back"
+			textSize: editor.buttonTextSize
+			windowX: actionRow.contentWindowX + x
+			viewWidth: editor.width
+			onClicked: editor.showList()
+		}
+		RaisedButton {
+			id: cancelButton
+			objectName: "cancel"
+			readonly property real hintWidth: editor.actionWidth
+			readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily, Theme.buttonFontSize,
+				shapes.faceRect, false, Theme.interfaceBold)
+			height: editor.buttonHeight
+			text: "Cancel"
+			textSize: editor.buttonTextSize
+			enabled: !metadata.saving
+			windowX: actionRow.contentWindowX + x
+			viewWidth: editor.width
+			onClicked: editor.close()
+		}
+		RaisedButton {
+			id: saveButton
+			objectName: "save"
+			readonly property real hintWidth: editor.actionWidth
+			readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily, Theme.buttonFontSize,
+				shapes.faceRect, false, Theme.interfaceBold)
+			height: editor.buttonHeight
+			text: "Save"
+			textSize: editor.buttonTextSize
+			highlighted: true
+			enabled: metadata.canSave
+			windowX: actionRow.contentWindowX + x
+			viewWidth: editor.width
+			onClicked: metadata.save()
+		}
 	}
 
-	// The tab widget: its bar, then the page between the hint and the status line.
+	// The tab widget: the frame's opening (the tab column and the page) between the hint and the footer.
 	readonly property real tabsTop: editor.top + editor.scopeHeight + editor.spacing
 		+ (editor.compact ? 0 : editor.hintHeight + editor.spacing)
 	readonly property bool tabsEnabled: metadata.loaded && !metadata.saving
-	ChunkyTabBar {
+	// The tabs as the settings window has them (the user's design; Python's QTabWidget has a bar above the pages): a
+	// column of buttons on the frame's left band, as wide as the widest asks with TAB_COLUMN_PADDING on both sides,
+	// the open one highlighted, the page beside it in the frame's opening. When the page would be narrower than the
+	// settings' COMPACT_PAGE_MIN_WIDTH (update_compact, with the settings' room for a tab strip and the page strip;
+	// always on Android) the tab list is a page of its own on the frame, its buttons as wide as the window and none
+	// highlighted (a menu), and a tab opens its page, filling the opening, with Back before Cancel and Save.
+	readonly property var tabNames: ["Fields", "Artwork", "All tags"]
+	readonly property real buttonTextRoom: 40
+	// ThemedButton.sizeHint's width, or the text's least width at the size it is drawn at when that is wider (a
+	// small button size or a larger button text scale): no button is narrower than its text (the user's design).
+	function buttonWidth(text) {
+		return Math.max(Theme.scaledButton(controls.textAdvance(text, Theme.fontFamily, Theme.defaultButtonFontSize, Theme.interfaceBold)
+			+ editor.buttonTextRoom) + 2 * Theme.controlHeadroom,
+			controls.leastButtonWidth(text, Theme.fontFamily, Theme.buttonFontSize, Theme.interfaceBold))
+	}
+	readonly property real wideTabWidth: Math.max(...editor.tabNames.map(name => editor.buttonWidth(name)))
+	readonly property real compactPageMinWidth: 420
+	readonly property real compactBelowWidth: editor.contentLeft + editor.stripWidth + editor.wideTabWidth
+		+ 2 * editor.tabColumnPadding + editor.compactPageMinWidth + editor.stripWidth
+	readonly property bool tabsCompact: Qt.platform.os === "android" || editor.width < editor.compactBelowWidth
+	property bool pageShown: !editor.tabsCompact
+	onTabsCompactChanged: editor.pageShown = !editor.tabsCompact
+	readonly property bool listAlone: editor.tabsCompact && !editor.pageShown
+	readonly property bool listReachable: editor.tabsCompact && editor.pageShown
+	// Back (not on Android, which has its own).
+	readonly property bool backShown: editor.listReachable && Qt.platform.os !== "android"
+	function showList() {
+		editor.pageShown = false
+	}
+	function openTab(index) {
+		tabBar.currentIndex = index
+		editor.pageShown = true
+	}
+	// The column ends where the page does, above the footer's lines.
+	readonly property real tabsHeight: Math.max(0, editor.pageBottom - editor.tabsTop)
+	readonly property real tabColumnRight: !editor.tabsCompact
+		? editor.contentLeft + editor.wideTabWidth + 2 * editor.tabColumnPadding : editor.width - editor.contentRight
+	readonly property real tabButtonWidth: editor.tabsCompact
+		? Math.max(0, editor.tabColumnRight - editor.tabLeft - editor.tabColumnPadding) : editor.wideTabWidth
+	Item {
 		id: tabBar
 		objectName: "tabBar"
-		x: editor.left
+		property int currentIndex: 0
+		visible: !editor.tabsCompact || editor.listAlone
 		y: editor.tabsTop
-		width: implicitWidth
-		height: implicitHeight
-		tabs: ["Fields", "Artwork", "All tags"]
-		textSize: editor.buttonTextSize
-		enabled: editor.tabsEnabled
-		windowX: x
-		viewWidth: editor.width
+		width: editor.tabColumnRight
+		height: editor.tabsHeight
+		clip: true
+		readonly property int fittedSize: {
+			let size = Theme.buttonFontSize
+			for (let index = 0; index < tabButtons.count; ++index)
+				size = Math.min(size, tabButtons.itemAt(index)?.fittedSize ?? size)
+			return size
+		}
+		Repeater {
+			id: tabButtons
+			model: editor.tabNames
+			delegate: RaisedButton {
+				required property string modelData
+				required property int index
+				objectName: "tab-" + modelData
+				readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily,
+					Theme.buttonFontSize, shapes.faceRect, false, Theme.interfaceBold)
+				x: editor.tabLeft
+				y: index * editor.buttonHeight
+				width: editor.tabButtonWidth
+				height: editor.buttonHeight
+				text: modelData
+				textSize: editor.buttonTextSize
+				enabled: editor.tabsEnabled
+				// mark_current_tab: a tab list on its own is a menu, so no tab there stands out as open.
+				highlighted: index === tabBar.currentIndex && !editor.tabsCompact
+				windowX: x
+				viewWidth: editor.width
+				onClicked: editor.openTab(index)
+			}
+		}
 	}
-	readonly property rect page: Qt.rect(editor.left, editor.tabsTop + tabBar.height, editor.innerWidth,
-		Math.max(0, editor.statusTop - editor.spacing - editor.tabsTop - tabBar.height))
+	// The page: the frame's opening, from the tab column (compact, the frame band) to the page strip.
+	readonly property real pageLeft: editor.tabsCompact ? editor.contentLeft : editor.tabColumnRight
+	readonly property rect page: Qt.rect(editor.pageLeft, editor.tabsTop,
+		Math.max(0, editor.width - editor.stripWidth - editor.pageLeft), editor.tabsHeight)
+	readonly property bool pagesShown: editor.pageShown
+	Rectangle {
+		objectName: "page"
+		visible: editor.pagesShown
+		x: editor.page.x
+		y: editor.page.y
+		width: editor.page.width
+		height: editor.page.height
+		color: Theme.panel
+	}
 
 	// ---- Fields: a scrolled form, a label and an editor a row ----
 	// QFormLayout: margins 18 across (8 narrow) and 16 down, spacing 10; the label column as wide as the widest label;
@@ -270,37 +384,29 @@ FramedWindow {
 		}
 		return {tops: tops, height: y - editor.formSpacing + editor.formMarginY}
 	}
-	// The scroll bar as SCROLLBAR_STYLE sets it (60 wide, its groove 12 from its ends and 6 from its sides); a wheel
-	// notch scrolls QApplication.wheelScrollLines single steps of QScrollArea's 20 px.
-	readonly property real scrollBarWidth: 60
-	readonly property int grooveEnd: 12
-	readonly property int grooveSide: 6
+	// The scroll bar as the settings page's (ScrollStrip on the frame's right band); a wheel notch scrolls
+	// QApplication.wheelScrollLines single steps of QScrollArea's 20 px.
+	readonly property var barMetrics: controls.scrollBarMetrics()
 	readonly property real scrollStep: 20
 	readonly property real fadeHeight: 24
-	// Gives the scroll bar its room when the page does not fit.
-	function scrollLayout(contentHeight, viewHeight, width) {
-		const needsBar = contentHeight > viewHeight
-		return {viewWidth: needsBar ? Math.max(0, width - editor.scrollBarWidth) : width,
-			maximum: Math.max(0, Math.round(contentHeight - viewHeight))}
-	}
 
 	Item {
 		id: fieldsPage
 		objectName: "fieldsPage"
-		visible: tabBar.currentIndex === 0
+		visible: editor.pagesShown && tabBar.currentIndex === 0
 		x: editor.page.x
 		y: editor.page.y
 		width: editor.page.width
 		height: editor.page.height
-		readonly property var layout: editor.scrollLayout(editor.formRows.height, height, width)
+		readonly property real maximum: Math.max(0, Math.round(editor.formRows.height - height))
 		property real scroll: 0
 		function scrollTo(value) {
-			fieldsPage.scroll = Math.max(0, Math.min(fieldsPage.layout.maximum, value))
+			fieldsPage.scroll = Math.max(0, Math.min(fieldsPage.maximum, value))
 		}
-		onLayoutChanged: fieldsPage.scrollTo(fieldsPage.scroll)
+		onMaximumChanged: fieldsPage.scrollTo(fieldsPage.scroll)
 		Item {
 			id: fieldsView
-			width: fieldsPage.layout.viewWidth
+			width: fieldsPage.width
 			height: fieldsPage.height
 			clip: true
 			// ScrollEdgeFade with background_only: the dots are painted on the page's background, under its
@@ -310,7 +416,7 @@ FramedWindow {
 				height: editor.fadeHeight
 				atBottom: false
 				shown: fieldsPage.scroll > 0
-				color: Theme.background
+				color: Theme.panel
 			}
 			EdgeFade {
 				objectName: "bottomFade"
@@ -318,8 +424,8 @@ FramedWindow {
 				width: fieldsView.width
 				height: editor.fadeHeight
 				atBottom: true
-				shown: fieldsPage.scroll < fieldsPage.layout.maximum
-				color: Theme.background
+				shown: fieldsPage.scroll < fieldsPage.maximum
+				color: Theme.panel
 			}
 			Item {
 				y: -fieldsPage.scroll
@@ -344,7 +450,7 @@ FramedWindow {
 							y: row.rowTop
 							width: controls.labelWidth(row.modelData.label, Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold)
 							height: editor.formLabelBoxHeight
-							color: Theme.background
+							color: Theme.panel
 						}
 						Text {
 							objectName: "label-" + row.modelData.id
@@ -389,30 +495,35 @@ FramedWindow {
 			}
 			WheelSteps {
 				value: fieldsPage.scroll
-				maximum: fieldsPage.layout.maximum
+				maximum: fieldsPage.maximum
 				singleStep: editor.scrollStep
 				pageStep: fieldsPage.height
 				onScrollRequested: (value) => fieldsPage.scrollTo(value)
 			}
 		}
-		TrackScrollBar {
-			objectName: "fieldsScrollBar"
-			visible: fieldsPage.layout.maximum > 0
-			x: fieldsView.width
-			width: editor.scrollBarWidth
-			height: fieldsPage.height
-			windowX: editor.page.x + x
-			value: Math.round(fieldsPage.scroll)
-			maximum: fieldsPage.layout.maximum
-			pageStep: Math.round(fieldsPage.height)
-			grooveTop: editor.grooveEnd
-			grooveBottom: editor.grooveEnd
-			grooveSide: editor.grooveSide
-			surface: Theme.background
-			accent: Theme.accent
-			railAccent: Theme.backgroundAccent
-			onMoved: (value) => fieldsPage.scrollTo(value)
-		}
+	}
+	// The settings page's ScrollStrip: the bar on the right band, centred between the page and the window's edge, its
+	// knob's face resting the end gap inside the page at both ends; hidden when the page fits.
+	TrackScrollBar {
+		objectName: "fieldsScrollBar"
+		visible: fieldsPage.visible && fieldsPage.maximum > 0
+		readonly property real endReach: editor.barMetrics.endGap - editor.barMetrics.knobFaceInset
+		width: editor.barMetrics.width
+		x: editor.width - controls.pythonRound(editor.stripWidth / 2 + width / 2)
+		y: editor.page.y + endReach
+		height: Math.max(1, editor.page.height - 2 * endReach)
+		windowX: x
+		value: Math.round(fieldsPage.scroll)
+		maximum: fieldsPage.maximum
+		pageStep: Math.round(fieldsPage.height)
+		grooveTop: editor.barMetrics.grooveEnd
+		grooveBottom: editor.barMetrics.grooveEnd
+		grooveSide: editor.barMetrics.grooveSide
+		fillsSurface: false
+		surface: Theme.background
+		accent: Theme.accent
+		railAccent: Theme.backgroundAccent
+		onMoved: (value) => fieldsPage.scrollTo(value)
 	}
 
 	// ---- Artwork: the embedded cover (at most 360 px, 48 px narrower than the window), a note and two buttons ----
@@ -422,7 +533,7 @@ FramedWindow {
 	Item {
 		id: artworkPage
 		objectName: "artworkPage"
-		visible: tabBar.currentIndex === 1
+		visible: editor.pagesShown && tabBar.currentIndex === 1
 		x: editor.page.x + editor.pageMargin
 		y: editor.page.y + editor.pageMargin
 		width: Math.max(0, editor.page.width - 2 * editor.pageMargin)
@@ -471,37 +582,41 @@ FramedWindow {
 			font.pixelSize: Theme.mainFontSize
 			font.bold: Theme.interfaceBold
 		}
-		RaisedButton {
-			id: replaceButton
-			objectName: "replaceArtwork"
-			readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily,
-				Theme.buttonFontSize, shapes.faceRect, false, Theme.interfaceBold)
-			x: editor.cellLeft(0, 2, artworkPage.width)
+		PagedRow {
+			id: artworkButtons
+			x: 0
 			y: artworkPage.buttonsTop
-			width: editor.cellWidth(0, 2, artworkPage.width)
+			width: artworkPage.width
 			height: editor.buttonHeight
-			text: editor.narrow ? "Replace" : "Replace artwork"
-			textSize: editor.buttonTextSize
-			enabled: editor.tabsEnabled && !metadata.readOnly
+			spacing: editor.spacing
 			windowX: artworkPage.x + x
 			viewWidth: editor.width
-			onClicked: editor.chooseArtwork()
-		}
-		RaisedButton {
-			id: removeArtworkButton
-			objectName: "removeArtwork"
-			readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily,
-				Theme.buttonFontSize, shapes.faceRect, false, Theme.interfaceBold)
-			x: editor.cellLeft(1, 2, artworkPage.width)
-			y: artworkPage.buttonsTop
-			width: editor.cellWidth(1, 2, artworkPage.width)
-			height: editor.buttonHeight
-			text: editor.narrow ? "Remove" : "Remove all artwork"
-			textSize: editor.buttonTextSize
-			enabled: editor.tabsEnabled && !metadata.readOnly
-			windowX: artworkPage.x + x
-			viewWidth: editor.width
-			onClicked: metadata.removeArtwork()
+			RaisedButton {
+				id: replaceButton
+				objectName: "replaceArtwork"
+				readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily,
+					Theme.buttonFontSize, shapes.faceRect, false, Theme.interfaceBold)
+				height: editor.buttonHeight
+				text: editor.narrow ? "Replace" : "Replace artwork"
+				textSize: editor.buttonTextSize
+				enabled: editor.tabsEnabled && !metadata.readOnly
+				windowX: artworkButtons.contentWindowX + x
+				viewWidth: editor.width
+				onClicked: editor.chooseArtwork()
+			}
+			RaisedButton {
+				id: removeArtworkButton
+				objectName: "removeArtwork"
+				readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily,
+					Theme.buttonFontSize, shapes.faceRect, false, Theme.interfaceBold)
+				height: editor.buttonHeight
+				text: editor.narrow ? "Remove" : "Remove all artwork"
+				textSize: editor.buttonTextSize
+				enabled: editor.tabsEnabled && !metadata.readOnly
+				windowX: artworkButtons.contentWindowX + x
+				viewWidth: editor.width
+				onClicked: metadata.removeArtwork()
+			}
 		}
 	}
 
@@ -509,7 +624,7 @@ FramedWindow {
 	Item {
 		id: tagsPage
 		objectName: "tagsPage"
-		visible: tabBar.currentIndex === 2
+		visible: editor.pagesShown && tabBar.currentIndex === 2
 		x: editor.page.x + editor.pageMargin
 		y: editor.page.y + editor.pageMargin
 		width: Math.max(0, editor.page.width - 2 * editor.pageMargin)
@@ -542,63 +657,66 @@ FramedWindow {
 			enabled: editor.tabsEnabled
 			onActivated: (key) => editor.editTag(key)
 		}
-		RaisedButton {
-			id: addTagButton
-			objectName: "addTag"
-			readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily,
-				Theme.buttonFontSize, shapes.faceRect, false, Theme.interfaceBold)
-			x: editor.cellLeft(0, 3, tagsPage.width)
+		PagedRow {
+			id: tagButtons
+			x: 0
 			y: tagsPage.buttonsTop
-			width: editor.cellWidth(0, 3, tagsPage.width)
+			width: tagsPage.width
 			height: editor.buttonHeight
-			text: editor.narrow ? "Add" : "Add tag"
-			textSize: editor.buttonTextSize
-			enabled: editor.tabsEnabled && !metadata.readOnly
+			spacing: editor.spacing
 			windowX: tagsPage.x + x
 			viewWidth: editor.width
-			onClicked: editor.editTag("")
-		}
-		RaisedButton {
-			id: editTagButton
-			objectName: "editTag"
-			readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily,
-				Theme.buttonFontSize, shapes.faceRect, false, Theme.interfaceBold)
-			x: editor.cellLeft(1, 3, tagsPage.width)
-			y: tagsPage.buttonsTop
-			width: editor.cellWidth(1, 3, tagsPage.width)
-			height: editor.buttonHeight
-			text: editor.narrow ? "Edit" : "Edit tag"
-			textSize: editor.buttonTextSize
-			enabled: editor.tabsEnabled && !metadata.readOnly
-			windowX: tagsPage.x + x
-			viewWidth: editor.width
-			onClicked: {
-				if (tagTable.currentKey !== "")
-					editor.editTag(tagTable.currentKey)
+			RaisedButton {
+				id: addTagButton
+				objectName: "addTag"
+				readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily,
+					Theme.buttonFontSize, shapes.faceRect, false, Theme.interfaceBold)
+				height: editor.buttonHeight
+				text: editor.narrow ? "Add" : "Add tag"
+				textSize: editor.buttonTextSize
+				enabled: editor.tabsEnabled && !metadata.readOnly
+				windowX: tagButtons.contentWindowX + x
+				viewWidth: editor.width
+				onClicked: editor.editTag("")
 			}
-		}
-		RaisedButton {
-			id: removeTagButton
-			objectName: "removeTag"
-			readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily,
-				Theme.buttonFontSize, shapes.faceRect, false, Theme.interfaceBold)
-			x: editor.cellLeft(2, 3, tagsPage.width)
-			y: tagsPage.buttonsTop
-			width: editor.cellWidth(2, 3, tagsPage.width)
-			height: editor.buttonHeight
-			text: editor.narrow ? "Remove" : "Remove tag"
-			textSize: editor.buttonTextSize
-			enabled: editor.tabsEnabled && !metadata.readOnly
-			windowX: tagsPage.x + x
-			viewWidth: editor.width
-			onClicked: {
-				if (tagTable.currentKey !== "")
-					metadata.removeTag(tagTable.currentKey)
+			RaisedButton {
+				id: editTagButton
+				objectName: "editTag"
+				readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily,
+					Theme.buttonFontSize, shapes.faceRect, false, Theme.interfaceBold)
+				height: editor.buttonHeight
+				text: editor.narrow ? "Edit" : "Edit tag"
+				textSize: editor.buttonTextSize
+				enabled: editor.tabsEnabled && !metadata.readOnly
+				windowX: tagButtons.contentWindowX + x
+				viewWidth: editor.width
+				onClicked: {
+					if (tagTable.currentKey !== "")
+						editor.editTag(tagTable.currentKey)
+				}
+			}
+			RaisedButton {
+				id: removeTagButton
+				objectName: "removeTag"
+				readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily,
+					Theme.buttonFontSize, shapes.faceRect, false, Theme.interfaceBold)
+				height: editor.buttonHeight
+				text: editor.narrow ? "Remove" : "Remove tag"
+				textSize: editor.buttonTextSize
+				enabled: editor.tabsEnabled && !metadata.readOnly
+				windowX: tagButtons.contentWindowX + x
+				viewWidth: editor.width
+				onClicked: {
+					if (tagTable.currentKey !== "")
+						metadata.removeTag(tagTable.currentKey)
+				}
 			}
 		}
 	}
-	// For Drive.qml.
-	property alias tabs: tabBar
+	// Each text button's own fitted size, for the drive's checks of the shared size.
+	readonly property var fittedSizes: ({tabs: tabBar.fittedSize, cancel: cancelButton.fittedSize, save: saveButton.fittedSize,
+		replace: replaceButton.fittedSize, removeArtwork: removeArtworkButton.fittedSize, addTag: addTagButton.fittedSize,
+		editTag: editTagButton.fittedSize, removeTag: removeTagButton.fittedSize})
 	property alias tagTableItem: tagTable
 
 	// edit_tag: the tag dialog for a tag (empty: a new one); tags TagLib cannot read can only be removed.

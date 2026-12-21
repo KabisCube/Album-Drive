@@ -20,6 +20,9 @@ Window {
 	property alias footerTop: frame.footerTop
 	property alias leftColumnRight: frame.leftColumnRight
 	property alias rightColumnLeft: frame.rightColumnLeft
+	// The opening's top: below the title bar, or lower when the dialog puts more on the frame above it (the metadata
+	// editor's heading, as the settings window's title band).
+	property real openingTop: dialog.titleBarHeight
 	default property alias content: body.data
 	// QDialog.accept and reject; closing the window rejects it.
 	signal accepted()
@@ -113,10 +116,10 @@ Window {
 		id: frame
 		anchors.fill: parent
 		visible: dialog.appFrame
-		titleHeight: dialog.titleBarHeight
+		titleHeight: dialog.openingTop
 		titleLeft: 0
 		// FrameBackdrop.paintEvent: nothing is merged into a dialog's title bar.
-		besideTop: Math.max(dialog.frameBand, dialog.titleBarHeight)
+		besideTop: Math.max(dialog.frameBand, dialog.openingTop)
 		faceColor: dialog.darkBase ? Theme.background : Theme.panel
 		canMaximize: false
 	}

@@ -352,7 +352,8 @@ Item {
 					RaisedButton {
 						x: form.fieldLeft
 						y: line.controlTop
-						width: Math.min(form.controlMaxWidth, form.fieldColumn)
+						// Never narrower than its text (the user's design).
+						width: Math.max(leastWidth, Math.min(form.controlMaxWidth, form.fieldColumn))
 						height: form.buttonHeight
 						text: form.host.actionText(line.row)
 							?? (form.host.shortTexts && line.row.shortText !== undefined ? line.row.shortText : (line.row.text ?? ""))

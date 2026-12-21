@@ -36,6 +36,9 @@ Item {
 		: driveRoute === "albumsizes" ? drive.albumSizeSteps : driveRoute === "foldertree" ? drive.folderTreeSteps
 		: driveRoute === "dialogs" ? drive.dialogSteps : driveRoute === "search" ? drive.searchSteps
 		: driveRoute === "editor" ? drive.editorSteps
+		: driveRoute === "actionarrows" ? drive.actionArrowSteps
+		: driveRoute === "buttontext" ? drive.buttonTextSteps
+		: driveRoute === "customsort" ? drive.customSortSteps
 		: driveRoute === "editorsave" || driveRoute === "editorsavemp3" ? drive.editorSaveSteps
 		: driveRoute === "settingstabs" ? drive.settingsTabSteps
 		: driveRoute === "settingssnap" ? drive.settingsSnapSteps
@@ -2673,13 +2676,249 @@ Item {
 				row => [row.id, row.value, row.mixed])}))
 		drive.dialogShot(editor, name)
 	}
+	readonly property int tabArrowHeight: 700
+	readonly property int springSettleMs: 900
+	// The settings action row's paging (route "actionarrows"), beside dump_overflow_arrows.py's "actions" lines: at
+	// button sizes 44 and 72 the main window (holding the settings) at several widths, then at 320 scrolled right and
+	// left. (The main window is at least 320 wide, so Python's 280 has no counterpart.)
+	readonly property var actionArrowWidths: [480, 400, 360, 320]
+	function logActions(size, name) {
+		const settings = drive.window.settingsWindow
+		const pager = settings.actionPager
+		const rectOf = (objectName) => {
+			const item = drive.findNamed(settings, objectName)
+			if (!item || !item.visible || (item.shown !== undefined && !item.shown))
+				return null
+			const at = item.mapToItem(null, 0, 0)
+			return [at.x, at.y, item.width, item.height]
+		}
+		console.log("action arrows " + JSON.stringify({size: size, name: name, window: [drive.window.width, drive.window.height],
+			viewport: [settings.actionViewportLeft, settings.actionViewportWidth], count: settings.actionLeft > 0,
+			buttons: ["back", "cancel", "ok"].map(objectName => [objectName, rectOf(objectName)]),
+			pager: [pager.start, pager.end, pager.leftArrow, pager.rightArrow, Math.round(pager.offset * 10) / 10, pager.room],
+			extents: pager.extents, left: rectOf("scrollControlsLeft"), right: rectOf("scrollControlsRight")}))
+		drive.shot("actions-" + size + "-" + name)
+	}
+	function clickActionArrow(objectName) {
+		drive.findNamed(drive.window.settingsWindow, objectName).clicked()
+	}
+	property var actionArrowSteps: {
+		const steps = []
+		for (const size of [44, 72]) {
+			steps.push([drive.settleMs, () => appSettings.setValue("button_size", size)])
+			steps.push([drive.stepMs, () => drive.window.editSettings()])
+			for (const width of drive.actionArrowWidths) {
+				steps.push([drive.stepMs, () => {
+					drive.window.width = width
+					drive.window.height = drive.tabArrowHeight
+				}])
+				steps.push([drive.stepMs, () => drive.logActions(size, "w" + width)])
+			}
+			steps.push([drive.grabMs, () => drive.clickActionArrow("scrollControlsRight")])
+			steps.push([drive.springSettleMs, () => drive.logActions(size, "w320-right")])
+			steps.push([drive.grabMs, () => drive.clickActionArrow("scrollControlsLeft")])
+			steps.push([drive.springSettleMs, () => drive.logActions(size, "w320-left")])
+			steps.push([drive.grabMs, () => drive.window.settingsWindow.reject()])
+		}
+		steps.push([drive.stepMs, () => Qt.quit()])
+		return steps
+	}
+	// The custom order (route "customsort"): the library's albums in the custom order, then real mouse drags (press,
+	// moves with the button held, release): the first album onto the third's cell, the third from last onto no album (the
+	// last place, the albums scrolled to their end), the first dropped outside the albums (nothing moves); after each the order and the saved list, with
+	// pictures mid-drag and mid-glide; then the folder read again, and another sort and back, keep the order.
+	readonly property int dragMoveSteps: 6
+	readonly property int dragStepMs: 30
+	readonly property int glideShotMs: 120
+	// The album dragged to the end: the third from last (on screen with the albums scrolled to their end).
+	readonly property int endDragFromLast: 3
+	function customOrderLog(name) {
+		const titles = []
+		for (let row = 0; row < albums.count; ++row)
+			titles.push(albums.album(row).title)
+		const grid = drive.window.albumGridItem
+		const moved = []
+		for (const key in grid.cells)
+			if (grid.cells[key].lift !== 0 || grid.cells[key].tilt !== 0)
+				moved.push([key.split("/").pop(), grid.cells[key].lift, grid.cells[key].tilt])
+		console.log("custom order " + JSON.stringify({name: name, sort: albums.sortMode, titles: titles,
+			dragging: grid.dragKey, hover: grid.hoverKey.split("/").pop(), lifted: moved}))
+	}
+	function caseCentre(row) {
+		const cell = drive.window.albumGridItem.cellOf(albums.album(row).key)
+		const rect = cell.caseWindowRect()
+		return Qt.point(rect.x + rect.width / 2, rect.y + rect.height / 2)
+	}
+	// A drag in steps from the point to the point, then the release (or the release left to a later step).
+	function dragSteps(from, to, name, release) {
+		const steps = [[drive.stepMs, () => KeyPresses.pressAt(drive.window, from())]]
+		for (let step = 1; step <= drive.dragMoveSteps; ++step)
+			steps.push([drive.dragStepMs, () => {
+				const start = from(), end = to()
+				KeyPresses.moveHeld(drive.window, Qt.point(start.x + (end.x - start.x) * step / drive.dragMoveSteps,
+					start.y + (end.y - start.y) * step / drive.dragMoveSteps))
+			}])
+		steps.push([drive.grabMs, () => { drive.customOrderLog(name + "-held"); drive.shot(name + "-held") }])
+		if (release !== false) {
+			steps.push([drive.grabMs, () => KeyPresses.releaseAt(drive.window, to())])
+			steps.push([drive.glideShotMs, () => { drive.customOrderLog(name + "-gliding"); drive.shot(name + "-gliding") }])
+			steps.push([drive.stepMs, () => { drive.customOrderLog(name); drive.shot(name) }])
+		}
+		return steps
+	}
+	property var customSortSteps: {
+		const grid = () => drive.window.albumGridItem
+		// Beside the last row's case (the row is short and centred), the albums scrolled to their end: no album there.
+		const emptyPlace = () => {
+			const last = drive.caseCentre(albums.count - 1)
+			return Qt.point(last.x - grid().cellWidth, last.y)
+		}
+		// An album on screen with the albums at their end.
+		const nearEnd = () => drive.caseCentre(albums.count - drive.endDragFromLast)
+		const outside = () => { const corner = grid().mapToItem(null, 0, 0); return Qt.point(corner.x - 40, corner.y + 40) }
+		const steps = [[drive.settleMs, () => drive.window.openFolder(folders.rootPath)],
+			[drive.settleMs, () => appSettings.albumSort = "custom"],
+			[drive.stepMs, () => { drive.customOrderLog("start"); drive.shot("start") }]]
+		steps.push(...drive.dragSteps(() => drive.caseCentre(0), () => drive.caseCentre(2), "first-onto-third"))
+		steps.push([drive.stepMs, () => grid().scrollTo(grid().scrollMaximum)])
+		steps.push(...drive.dragSteps(nearEnd, emptyPlace, "near-end-to-end"))
+		steps.push([drive.stepMs, () => grid().scrollTo(0)])
+		steps.push(...drive.dragSteps(() => drive.caseCentre(0), outside, "outside"))
+		steps.push([drive.stepMs, () => drive.window.openFolder(folders.rootPath + "/" + drive.comparedFolder)],
+			[drive.settleMs, () => drive.window.openFolder(folders.rootPath)],
+			[drive.settleMs, () => drive.customOrderLog("read-again")],
+			[drive.stepMs, () => appSettings.albumSort = "alphabetical"],
+			[drive.stepMs, () => drive.customOrderLog("alphabetical")],
+			[drive.stepMs, () => appSettings.albumSort = "custom"],
+			[drive.stepMs, () => drive.customOrderLog("custom-again")],
+			// A click with no drag still opens the album.
+			[drive.stepMs, () => KeyPresses.click(drive.window, drive.caseCentre(0))],
+			[drive.settleMs, () => console.log("custom order click " + JSON.stringify({opened:
+				drive.window.albumViewItem.album?.title ?? null, first: albums.album(0).title}))],
+			[drive.stepMs, () => drive.window.closeAlbum()],
+			// No drag in another sort: the press and moves leave the order alone.
+			[drive.stepMs, () => appSettings.albumSort = "alphabetical"])
+		steps.push(...drive.dragSteps(() => drive.caseCentre(0), () => drive.caseCentre(2), "alphabetical-drag"))
+		steps.push([drive.stepMs, () => console.log("saved order " + JSON.stringify(albums.savedCustomOrder()))])
+		steps.push([drive.stepMs, () => Qt.quit()])
+		return steps
+	}
+	// Text buttons at narrow widths (route "buttontext"): every shown text button under a window's content with its
+	// set text size, the drawn text's scale (1 unless the last resort shrank it), its width and least width and its
+	// rect; for the main window and its settings at button sizes 44 and 72, the editor (wide, then compact: the list,
+	// a page, the list again), its tag dialog, the folder picker and the colour picker.
+	readonly property var buttonTextWidths: [800, 560, 480, 400, 320]
+	function logButtonTexts(window, name) {
+		const buttons = []
+		const visit = (item) => {
+			if (!item.visible)
+				return
+			if (item.showsText === true && item.drawnText !== undefined && item.leastWidth !== undefined) {
+				const corner = item.mapToItem(null, 0, 0)
+				const clipped = (() => { for (let up = item.parent; up !== null; up = up.parent)
+					if (up.clip) { const at = up.mapToItem(null, 0, 0)
+						if (corner.x + item.width <= at.x || corner.x >= at.x + up.width) return true }
+					return false })()
+				buttons.push({text: item.text, size: item.textSize, scale: item.drawnText.scale,
+					width: Math.round(item.width * 10) / 10, least: Math.round(item.leastWidth * 10) / 10,
+					rect: [Math.round(corner.x), Math.round(corner.y), Math.round(item.width), Math.round(item.height)],
+					clipped: clipped})
+			}
+			for (const child of item.children)
+				visit(child)
+		}
+		visit(window.contentItem)
+		console.log("button text " + JSON.stringify({name: name, window: [window.width, window.height], buttons: buttons}))
+	}
+	// Long enough for a resize's layout and a window to open offscreen; the route has some 80 steps.
+	readonly property int buttonTextStepMs: 400
+	// The "text-large" style case's main font size.
+	readonly property int largeMainFontSize: 20
+	property var buttonTextSteps: {
+		const steps = [[drive.settleMs, () => drive.window.openFolder(folders.rootPath + "/" + drive.comparedFolder)]]
+		const sized = (window, width, height) => () => { window().width = width; window().height = height }
+		for (const width of drive.buttonTextWidths) {
+			steps.push([drive.buttonTextStepMs, sized(() => drive.window, width, drive.tabArrowHeight)])
+			steps.push([drive.buttonTextStepMs, () => drive.logButtonTexts(drive.window, "main-w" + width)])
+		}
+		for (const size of [44, 72]) {
+			steps.push([drive.buttonTextStepMs, () => appSettings.setValue("button_size", size)])
+			steps.push([drive.buttonTextStepMs, () => drive.window.editSettings()])
+			for (const width of drive.buttonTextWidths) {
+				steps.push([drive.buttonTextStepMs, sized(() => drive.window, width, drive.tabArrowHeight)])
+				steps.push([drive.buttonTextStepMs, () => { drive.logButtonTexts(drive.window, "settings-" + size + "-w" + width)
+					drive.shot("settings-" + size + "-w" + width) }])
+			}
+			steps.push([drive.grabMs, () => drive.window.settingsWindow.reject()])
+		}
+		steps.push([drive.buttonTextStepMs, () => appSettings.setValue("button_size", Theme.defaultButtonSize)])
+		// The largest text: the size hints (at the default text size) are narrower than the text there. (Smaller
+		// buttons fit their text to the face's height, which no window width changes.)
+		const largeText = (on) => () => {
+			appSettings.setValue("button_font_scale", on ? Theme.maximumFontScale : Theme.fullScale)
+			appSettings.setValue("main_font_size", on ? drive.largeMainFontSize : Theme.defaultMainFontSize)
+		}
+		steps.push([drive.buttonTextStepMs, largeText(true)])
+		steps.push([drive.buttonTextStepMs, () => drive.window.editSettings()])
+		for (const width of [800, 320]) {
+			steps.push([drive.buttonTextStepMs, sized(() => drive.window, width, drive.tabArrowHeight)])
+			steps.push([drive.buttonTextStepMs, () => drive.logButtonTexts(drive.window, "settings-large-w" + width)])
+		}
+		steps.push([drive.grabMs, () => drive.window.settingsWindow.reject()])
+		steps.push([drive.buttonTextStepMs, () => drive.window.openMetadataEditor(drive.editedAlbum(), -1)])
+		steps.push([drive.editorLoadMs, () => {}])
+		for (const width of [800, 320]) {
+			steps.push([drive.buttonTextStepMs, sized(() => drive.window.metadataEditor, width, drive.tabArrowHeight)])
+			steps.push([drive.buttonTextStepMs, () => drive.logButtonTexts(drive.window.metadataEditor, "editor-large-w" + width)])
+		}
+		steps.push([drive.buttonTextStepMs, () => drive.window.metadataEditor.openTab(2)])
+		steps.push([drive.buttonTextStepMs, () => drive.logButtonTexts(drive.window.metadataEditor, "editor-large-w320-tab2")])
+		steps.push([drive.grabMs, () => drive.window.metadataEditor.close()])
+		steps.push([drive.buttonTextStepMs, largeText(false)])
+		const editor = () => drive.window.metadataEditor
+		steps.push([drive.buttonTextStepMs, () => drive.window.openMetadataEditor(drive.editedAlbum(), -1)])
+		steps.push([drive.editorLoadMs, () => {}])
+		for (const width of drive.buttonTextWidths) {
+			steps.push([drive.buttonTextStepMs, sized(editor, width, drive.tabArrowHeight)])
+			steps.push([drive.buttonTextStepMs, () => { drive.logButtonTexts(editor(), "editor-w" + width); drive.dialogShot(editor(), "editor-w" + width) }])
+		}
+		for (const tab of [0, 1, 2]) {
+			steps.push([drive.buttonTextStepMs, () => editor().openTab(tab)])
+			steps.push([drive.buttonTextStepMs, () => { drive.logButtonTexts(editor(), "editor-w320-tab" + tab); drive.dialogShot(editor(), "editor-w320-tab" + tab) }])
+		}
+		steps.push([drive.buttonTextStepMs, () => editor().showList()])
+		steps.push([drive.buttonTextStepMs, () => { drive.logButtonTexts(editor(), "editor-w320-list"); drive.dialogShot(editor(), "editor-w320-list") }])
+		steps.push([drive.buttonTextStepMs, () => editor().openTab(2)])
+		steps.push([drive.buttonTextStepMs, () => editor().editTag(editor().session.tagRows[0].key)])
+		for (const width of [480, 320]) {
+			steps.push([drive.buttonTextStepMs, sized(() => editor().tagDialog, width, drive.tabArrowHeight)])
+			steps.push([drive.buttonTextStepMs, () => drive.logButtonTexts(editor().tagDialog, "tagdialog-w" + width)])
+		}
+		steps.push([drive.grabMs, () => editor().tagDialog.reject()])
+		steps.push([drive.grabMs, () => editor().close()])
+		const settings = () => drive.window.settingsWindow
+		steps.push([drive.buttonTextStepMs, () => drive.window.editSettings()])
+		steps.push([drive.buttonTextStepMs, () => { settings().chooseLibrary(); settings().picker.openDirectory(folderListing.musicFolder) }])
+		for (const width of [480, 320]) {
+			steps.push([drive.buttonTextStepMs, sized(() => settings().picker, width, drive.tabArrowHeight)])
+			steps.push([drive.buttonTextStepMs, () => drive.logButtonTexts(settings().picker, "picker-w" + width)])
+		}
+		steps.push([drive.grabMs, () => settings().picker.reject()])
+		steps.push([drive.buttonTextStepMs, () => settings().chooseColor(settings().settingRows.find(row => row.key === "theme_accent_color"))])
+		for (const width of [480, 320]) {
+			steps.push([drive.buttonTextStepMs, sized(() => settings().colorPicker, width, drive.tabArrowHeight)])
+			steps.push([drive.buttonTextStepMs, () => drive.logButtonTexts(settings().colorPicker, "colorpicker-w" + width)])
+		}
+		steps.push([drive.buttonTextStepMs, () => Qt.quit()])
+		return steps
+	}
 	readonly property var editorSteps: [
 		[drive.settleMs, () => drive.window.openFolder(folders.rootPath + "/" + drive.comparedFolder)],
 		[drive.settleMs, () => drive.window.openMetadataEditor(drive.editedAlbum(), -1)],
 		[drive.editorLoadMs, () => drive.editorShot("editor-fields")],
-		[drive.grabMs, () => drive.window.metadataEditor.tabs.currentIndex = 1],
+		[drive.grabMs, () => drive.window.metadataEditor.openTab(1)],
 		[drive.stepMs, () => drive.editorShot("editor-artwork")],
-		[drive.grabMs, () => drive.window.metadataEditor.tabs.currentIndex = 2],
+		[drive.grabMs, () => drive.window.metadataEditor.openTab(2)],
 		[drive.stepMs, () => drive.editorShot("editor-tags")],
 		[drive.grabMs, () => drive.window.metadataEditor.editTag(drive.window.metadataEditor.session.tagRows[0].key)],
 		[drive.stepMs, () => drive.dialogShot(drive.window.metadataEditor.tagDialog, "tag-dialog")],
@@ -2687,7 +2926,7 @@ Item {
 		[drive.grabMs, () => drive.window.metadataEditor.close()],
 		[drive.stepMs, () => drive.window.openMetadataEditor(drive.editedAlbum(), 0)],
 		[drive.editorLoadMs, () => drive.editorShot("track-fields")],
-		[drive.grabMs, () => drive.window.metadataEditor.tabs.currentIndex = 2],
+		[drive.grabMs, () => drive.window.metadataEditor.openTab(2)],
 		[drive.stepMs, () => drive.editorShot("track-tags")],
 		[drive.grabMs, () => drive.window.metadataEditor.close()],
 		[drive.stepMs, () => Qt.quit()],

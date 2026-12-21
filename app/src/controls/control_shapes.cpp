@@ -452,17 +452,22 @@ constexpr double kButtonTextPaddingPerRadius = 0.3;
 constexpr double kButtonTextPaddingBase = 3.0;
 constexpr double kButtonTextPaddingShare = 0.22;
 constexpr double kDropdownArrowRoom = 28.0;
-// ThemedComboBox.readable_text: text is elided once it would have to shrink below this share to fit.
-constexpr double kDropdownMinimumTextScale = 0.8;
 
-QRectF buttonTextRect(const QRectF &face, bool dropdown)
+// The text keeps its size whatever the face's width (the user's design; Python's ButtonTextSizing shrank every
+// button's text to the tightest one's room): when the text is wider than Python's room, the room's sides move out
+// toward the face's edges, down to the least padding, centred as before. textWidth < 0: Python's room.
+QRectF buttonTextRect(const QRectF &face, bool dropdown, double textWidth = -1)
 {
 	const double radius = cornerRadius(kButtonTextCornerBase, face.width(), face.height());
 	const double padding = std::max(kButtonTextPaddingLeast,
 		std::min(kButtonTextPaddingMost, radius * kButtonTextPaddingPerRadius + kButtonTextPaddingBase));
-	const double horizontal = std::min(padding, face.width() * kButtonTextPaddingShare);
+	const double arrowRoom = dropdown ? kDropdownArrowRoom : 0;
+	double horizontal = std::min(padding, face.width() * kButtonTextPaddingShare);
+	const double room = face.width() - 2 * horizontal - arrowRoom;
+	if (textWidth > room)
+		horizontal = std::max(kButtonTextPaddingLeast, std::min(padding, (face.width() - arrowRoom - textWidth) / 2));
 	const double vertical = std::min(padding, face.height() * kButtonTextPaddingShare);
-	return face.adjusted(horizontal, vertical, -horizontal - (dropdown ? kDropdownArrowRoom : 0), -vertical);
+	return face.adjusted(horizontal, vertical, -horizontal - arrowRoom, -vertical);
 }
 }  // namespace
 
@@ -496,33 +501,45 @@ int ControlShapes::wrappedTextWidth(const QString &text, const QString &family, 
 int ControlShapes::fittedButtonTextSize(const QString &text, const QString &family, int requested,
 	const QRectF &face, bool dropdown, bool bold) const
 {
-	// ButtonTextSizing.refresh for one button's text: the largest size up to the requested one that fits.
+	// ButtonTextSizing.refresh for one button's text: the largest size up to the requested one that fits, by its
+	// height only: the width never makes text smaller (the user's design); the room widens instead, and the layouts
+	// keep a button at least as wide as its text (leastButtonWidth).
 	const QRectF room = buttonTextRect(face, dropdown);
-	if (text.isEmpty() || room.width() <= 0 || room.height() <= 0)
+	if (text.isEmpty() || room.height() <= 0)
 		return requested;
 	const QRectF bounds = textBounds(text, interfaceFont(family, requested, bold));
-	const double scale = std::min({1.0, room.width() / std::max(1.0, bounds.width()),
-		room.height() / std::max(1.0, bounds.height())});
+	const double scale = std::min(1.0, room.height() / std::max(1.0, bounds.height()));
 	int size = std::max(1, std::min(requested, int(requested * scale)));
 	while (size > 1) {
 		const QRectF shrunk = textBounds(text, interfaceFont(family, size, bold));
-		if (shrunk.width() <= room.width() && shrunk.height() <= room.height())
+		if (shrunk.height() <= room.height())
 			break;
 		--size;
 	}
 	return size;
 }
 
+qreal ControlShapes::leastButtonWidth(const QString &text, const QString &family, int pixelSize, bool bold) const
+{
+	// The face (the button less a headroom on both sides) holds the text's letters and the least padding both sides.
+	if (text.isEmpty())
+		return 0;
+	const double letters = textBounds(text, interfaceFont(family, pixelSize, bold)).width();
+	return std::ceil(letters + 2 * kButtonTextPaddingLeast) + 2 * kControlHeadroom;
+}
+
 QVariantMap ControlShapes::buttonText(const QString &text, const QString &family, int pixelSize, const QRectF &face,
 	bool dropdown, bool bold) const
 {
-	// ThemedComboBox.paintEvent: readable_text, then draw_centered_text with fit (shrunk to the room if still wider).
-	const QRectF room = buttonTextRect(face, dropdown);
+	// ThemedComboBox.paintEvent: readable_text, then draw_centered_text with fit. The text keeps its size: the room
+	// widens toward the face's edges for it, and a dropdown's text is elided to the room rather than shrunk (the
+	// user's design). Only text wider than the face less the least padding is still shrunk, as a last resort.
 	const QFont font = interfaceFont(family, pixelSize, bold);
+	const double textWidth = textBounds(text, font).width();
+	const QRectF room = buttonTextRect(face, dropdown, textWidth);
 	QString shown = text;
-	if (dropdown && textBounds(text, font).width() * kDropdownMinimumTextScale > room.width())
-		shown = QFontMetrics(font).elidedText(text, Qt::ElideRight,
-			std::max(1, int(room.width() / kDropdownMinimumTextScale)));
+	if (dropdown && textWidth > room.width())
+		shown = QFontMetrics(font).elidedText(text, Qt::ElideRight, std::max(1, int(room.width())));
 	QPainterPath ink;
 	ink.setFillRule(Qt::WindingFill);
 	ink.addText(0, 0, font, shown);
@@ -544,7 +561,7 @@ QVariantMap ControlShapes::buttonText(const QString &text, const QString &family
 	const double lineBottom = center.y() - middle + QFontMetricsF(font).descent() * scale;
 	return {{QStringLiteral("path"), shape(ink)}, {QStringLiteral("textRect"), room},
 		{QStringLiteral("inkLeft"), inkBounds.left()}, {QStringLiteral("inkWidth"), inkBounds.width()},
-		{QStringLiteral("lineBottom"), lineBottom}};
+		{QStringLiteral("lineBottom"), lineBottom}, {QStringLiteral("scale"), scale}};
 }
 
 QVariantMap ControlShapes::centeredText(const QString &text, const QString &family, int pixelSize, qreal centerX,

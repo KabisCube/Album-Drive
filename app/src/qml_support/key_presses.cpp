@@ -61,6 +61,33 @@ void KeyPresses::move(QWindow *window, const QPointF &point) const
 	QCoreApplication::sendEvent(window, &moved);
 }
 
+void KeyPresses::pressAt(QWindow *window, const QPointF &point) const
+{
+	if (window == nullptr)
+		return;
+	QMouseEvent down(QEvent::MouseButtonPress, point, window->mapToGlobal(point), Qt::LeftButton, Qt::LeftButton,
+		Qt::NoModifier);
+	QCoreApplication::sendEvent(window, &down);
+}
+
+void KeyPresses::moveHeld(QWindow *window, const QPointF &point) const
+{
+	if (window == nullptr)
+		return;
+	QMouseEvent moved(QEvent::MouseMove, point, window->mapToGlobal(point), Qt::NoButton, Qt::LeftButton,
+		Qt::NoModifier);
+	QCoreApplication::sendEvent(window, &moved);
+}
+
+void KeyPresses::releaseAt(QWindow *window, const QPointF &point) const
+{
+	if (window == nullptr)
+		return;
+	QMouseEvent up(QEvent::MouseButtonRelease, point, window->mapToGlobal(point), Qt::LeftButton, Qt::NoButton,
+		Qt::NoModifier);
+	QCoreApplication::sendEvent(window, &up);
+}
+
 void KeyPresses::scroll(QWindow *window, const QPointF &point, int pixelY, int angleY, int phase) const
 {
 	if (window == nullptr)

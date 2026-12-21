@@ -209,11 +209,22 @@ Item {
 		}
 		return ""
 	}
-	// mouseMoveEvent: a real move of the pointer picks the album under it.
+	// mouseMoveEvent: a real move of the pointer picks the album under it (not while an album is dragged: Python's
+	// drag takes the pointer's moves).
 	function pointerMoved(point) {
 		if (point.x === albumGrid.hoverPoint.x && point.y === albumGrid.hoverPoint.y)
 			return
 		albumGrid.hoverPoint = point
+		if (albumGrid.dragKey !== "")
+			return
+		// The pointer's place given again where a drag was let go is no move.
+		if (!isNaN(albumGrid.dragEndPoint.x)) {
+			const same = Math.abs(point.x - albumGrid.dragEndPoint.x) < albumGrid.samePointTolerance
+				&& Math.abs(point.y - albumGrid.dragEndPoint.y) < albumGrid.samePointTolerance
+			albumGrid.dragEndPoint = Qt.point(NaN, NaN)
+			if (same)
+				return
+		}
 		albumGrid.keyHover = false
 		albumGrid.setHover(albumGrid.hoverAllowed ? albumGrid.keyAt(point) : "")
 	}
@@ -251,6 +262,105 @@ Item {
 				albumGrid.cells[key].scaleTilt(ratio)
 		}
 	}
+	// ---- The custom order (set_custom_order, startDrag, dropEvent and move_album) ----
+	// While the albums are in the custom order, a case dragged with the mouse moves its album: a copy of the case,
+	// drawn once as it was picked up (Python's drag pixmap, at its lift and turn, its lean where it was), follows
+	// the pointer, held where it was taken; let go over an album's cell, the dragged album takes that album's place
+	// (over no album, the last place) and the order is saved. The others glide to their new places, and the dropped
+	// one from where it was let go. Let go outside the albums, nothing moves. The hover lets go as the drag starts.
+	readonly property bool customOrder: albums.sortMode === "custom"
+	property string dragKey: ""
+	property var dragPreview: null
+	property point dragGrab: Qt.point(0, 0)
+	// Where the press was and where the case rested then, in the content's coordinates.
+	property point dragPressContent: Qt.point(0, 0)
+	property point dragRestPlace: Qt.point(0, 0)
+	// Over the albums and their cases' flights.
+	readonly property int dragPreviewZ: 10
+	// Where the drag was let go (the view's coordinates; NaN once the pointer has moved on): the press held the pointer
+	// from the hover, which is given its place again at the release, and that is no move (after Python's drop
+	// nothing lifts until the pointer moves). Within this much of it the place counts as the same.
+	property point dragEndPoint: Qt.point(NaN, NaN)
+	readonly property real samePointTolerance: 1
+	// Where a dropped album's case is shown as its cell moves (the drop's place), by key, for retarget.
+	property var dropPlaces: ({})
+	function contentPointOf(windowPoint) {
+		const point = grid.mapFromItem(null, windowPoint.x, windowPoint.y)
+		return Qt.point(point.x + grid.contentX, point.y + grid.contentY)
+	}
+	function startDrag(cell, windowPoint) {
+		albumGrid.setHover("")
+		const albumCase = cell.albumCase
+		const corner = albumCase.mapToItem(null, 0, 0)
+		const preview = albumGrid.stage.makeCase({key: cell.key, trayColor: cell.trayColor, artworkUrl: cell.artworkUrl,
+			caseColors: albumGrid.stage.caseColors, windowX: albumCase.windowX, windowY: albumCase.windowY})
+		preview.z = albumGrid.dragPreviewZ
+		preview.x = corner.x
+		preview.y = corner.y
+		preview.width = albumCase.width
+		preview.height = albumCase.height
+		preview.angle = albumCase.angle
+		albumGrid.dragPreview = preview
+		albumGrid.dragGrab = Qt.point(windowPoint.x - corner.x, windowPoint.y - corner.y)
+		albumGrid.dragPressContent = albumGrid.contentPointOf(cell.pressWindowPoint)
+		albumGrid.dragRestPlace = Qt.point(cell.targetX, cell.targetY)
+		albumGrid.dragKey = cell.key
+		albumGrid.moveDrag(windowPoint)
+	}
+	function moveDrag(windowPoint) {
+		if (albumGrid.dragPreview === null)
+			return
+		albumGrid.dragPreview.x = windowPoint.x - albumGrid.dragGrab.x
+		albumGrid.dragPreview.y = windowPoint.y - albumGrid.dragGrab.y
+	}
+	function endDrag(windowPoint) {
+		if (albumGrid.dragKey !== "" && windowPoint !== undefined)
+			albumGrid.dragEndPoint = albumGrid.mapFromItem(null, windowPoint.x, windowPoint.y)
+		if (albumGrid.dragPreview !== null)
+			albumGrid.dragPreview.destroy()
+		albumGrid.dragPreview = null
+		albumGrid.dragKey = ""
+	}
+	// indexAt: the album whose cell (the last row's moved to centre it) holds the point, in the view's coordinates,
+	// away or not; -1 for none.
+	function rowAt(point) {
+		const contentPoint = Qt.point(point.x - grid.x, point.y + grid.contentY)
+		for (const key in albumGrid.cells) {
+			const cell = albumGrid.cells[key]
+			const left = cell.x + cell.rowShift
+			if (contentPoint.x >= left && contentPoint.x < left + grid.cellWidth && contentPoint.y >= cell.y
+					&& contentPoint.y < cell.y + grid.cellHeight)
+				return cell.index
+		}
+		return -1
+	}
+	function drop(windowPoint) {
+		const key = albumGrid.dragKey
+		albumGrid.endDrag(windowPoint)
+		const viewPoint = albumGrid.mapFromItem(null, windowPoint.x, windowPoint.y)
+		if (key === "" || viewPoint.x < 0 || viewPoint.y < 0 || viewPoint.x >= albumGrid.viewWidth
+				|| viewPoint.y >= albumGrid.height)
+			return
+		const source = albums.rowOf(key)
+		const found = albumGrid.rowAt(viewPoint)
+		const target = found >= 0 ? found : albums.count - 1
+		if (source < 0 || source === target)
+			return
+		// The dropped case starts where it was let go: its resting place moved as far as the pointer moved.
+		const contentPoint = albumGrid.contentPointOf(windowPoint)
+		albumGrid.dropPlaces[key] = Qt.point(albumGrid.dragRestPlace.x + contentPoint.x - albumGrid.dragPressContent.x,
+			albumGrid.dragRestPlace.y + contentPoint.y - albumGrid.dragPressContent.y)
+		// Row-based hover animations must not pass to another album: every lift and turn ends at once.
+		albumGrid.hoverKey = ""
+		for (const cellKey in albumGrid.cells)
+			albumGrid.cells[cellKey].settleNow()
+		if (albums.moveAlbum(source, target))
+			albumGrid.focusKey = key
+		else
+			delete albumGrid.dropPlaces[key]
+	}
+	onCustomOrderChanged: if (!albumGrid.customOrder) albumGrid.endDrag()
+
 	// Where each album's case was shown as the model was made again (the sort changed, or the folder was read
 	// again): the new cells' cases glide from there to their own places, as a reflow does. Kept for one reflow's
 	// time, so a cell made later (scrolled to) does not glide from an old place.
@@ -488,6 +598,9 @@ Item {
 			readonly property real caseY: (cell.height - cell.caseHeight) / 2
 			readonly property bool onScreen: cell.y + cell.height > grid.contentY && cell.y < grid.contentY + grid.height
 			property var albumCase: null
+			// The press on the cell, and whether it became a drag (the custom order).
+			property point pressWindowPoint: Qt.point(0, 0)
+			property bool dragged: false
 			// A new address for the cell's album (a handwritten sleeve restyled) goes to its case, unless the case is
 			// away (it then takes its own, CaseStage).
 			onArtworkUrlChanged: if (cell.albumCase !== null && !albumGrid.stage.isAway(cell.key))
@@ -510,6 +623,12 @@ Item {
 				tiltAnimation.from = cell.tilt
 				tiltAnimation.to = target
 				tiltAnimation.start()
+			}
+			function settleNow() {
+				liftAnimation.stop()
+				tiltAnimation.stop()
+				cell.lift = 0
+				cell.tilt = 0
 			}
 			function scaleTilt(ratio) {
 				const turning = tiltAnimation.running
@@ -581,8 +700,12 @@ Item {
 					return
 				const sameAlbums = cell.laidOutCount === albums.count
 				cell.laidOutCount = albums.count
-				const shownX = cell.lastTargetX + cell.offsetX
-				const shownY = cell.lastTargetY + cell.offsetY
+				// A dropped album's case is shown where it was let go.
+				const dropped = albumGrid.dropPlaces[cell.key]
+				if (dropped !== undefined)
+					delete albumGrid.dropPlaces[cell.key]
+				const shownX = dropped !== undefined ? dropped.x : cell.lastTargetX + cell.offsetX
+				const shownY = dropped !== undefined ? dropped.y : cell.lastTargetY + cell.offsetY
 				cell.lastTargetX = cell.targetX
 				cell.lastTargetY = cell.targetY
 				// Only cases within a view's height of the view move (the rest would only cost frames).
@@ -635,6 +758,8 @@ Item {
 			}
 
 			Component.onDestruction: {
+				if (albumGrid.dragKey === cell.key)
+					albumGrid.endDrag()
 				if (albumGrid.cells[cell.key] === cell)
 					delete albumGrid.cells[cell.key]
 				if (cell.albumCase !== null)
@@ -679,10 +804,37 @@ Item {
 				}
 
 				MouseArea {
+					id: press
 					x: cell.rowShift
 					width: cell.width
 					height: cell.height
+					// In the custom order the press keeps the pointer (the view does not take it to scroll), so the
+					// case can be dragged.
+					preventStealing: albumGrid.customOrder
+					onPressed: (mouse) => {
+						cell.dragged = false
+						cell.pressWindowPoint = press.mapToItem(null, mouse.x, mouse.y)
+					}
+					onPositionChanged: (mouse) => {
+						const point = press.mapToItem(null, mouse.x, mouse.y)
+						if (cell.dragged) {
+							albumGrid.moveDrag(point)
+						} else if (albumGrid.customOrder && cell.albumCase !== null && albumGrid.dragKey === ""
+								&& Math.hypot(point.x - cell.pressWindowPoint.x, point.y - cell.pressWindowPoint.y)
+									>= Qt.styleHints.startDragDistance) {
+							cell.dragged = true
+							albumGrid.startDrag(cell, point)
+						}
+					}
+					onReleased: (mouse) => {
+						if (cell.dragged)
+							albumGrid.drop(press.mapToItem(null, mouse.x, mouse.y))
+					}
+					onCanceled: if (cell.dragged) albumGrid.endDrag()
 					onClicked: {
+						// A drag is no click.
+						if (cell.dragged)
+							return
 						albumGrid.focusKey = cell.key
 						KeyboardFocus.press(grid)
 						albumGrid.albumClicked(cell.index)

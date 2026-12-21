@@ -127,13 +127,13 @@ qt_add_qml_module(album-drive
 	QML_FILES
 		qml/Main.qml qml/Theme.qml qml/AlbumCase.qml qml/AlbumGrid.qml qml/AlbumView.qml qml/CaseStage.qml
 		qml/FolderTree.qml qml/NowPlaying.qml qml/TransportBar.qml qml/Drive.qml
-		qml/CaseItem.qml qml/CaseTexture.qml qml/FilledPath.qml qml/SplitGroove.qml qml/WheelSteps.qml qml/TopSnap.qml qml/WheelClicks.qml qml/RaisedButton.qml qml/RaisedKnob.qml qml/Booklet.qml qml/TimelineSlider.qml qml/VolumeSlider.qml
+		qml/CaseItem.qml qml/CaseTexture.qml qml/FilledPath.qml qml/SplitGroove.qml qml/WheelSteps.qml qml/TopSnap.qml qml/WheelClicks.qml qml/RaisedButton.qml qml/TabScrollButton.qml qml/SnapPager.qml qml/PagedRow.qml qml/RaisedKnob.qml qml/Booklet.qml qml/TimelineSlider.qml qml/VolumeSlider.qml
 		qml/TrackTable.qml qml/TrackRow.qml qml/TrackScrollBar.qml qml/EdgeFade.qml qml/CaseShadow.qml
 		qml/WindowFrame.qml qml/WindowEdges.qml qml/TitleButton.qml qml/Logo.qml
 		qml/MarqueeTitle.qml qml/AlbumHeader.qml qml/AlbumScaleIcon.qml qml/SortDropdown.qml qml/DropdownPopup.qml
 		qml/FramedWindow.qml qml/FramedPage.qml qml/KeyboardFocus.qml qml/Sounds.qml qml/FocusUnderline.qml qml/FolderPicker.qml qml/ColorPicker.qml qml/ColorField.qml qml/SettingsWindow.qml qml/ThemedField.qml qml/SearchBar.qml qml/ContextMenu.qml qml/MenuPress.qml
 		qml/ToolTips.qml qml/ToolTipArea.qml qml/RaisedToolTip.qml
-		qml/ChunkyTabBar.qml qml/ThemedTextArea.qml qml/TagTable.qml qml/TagValueDialog.qml qml/MetadataEditor.qml qml/ChunkyCheckBox.qml qml/SettingsForm.qml qml/SettingsCatalog.js qml/ListeningText.js qml/Recap.qml qml/FirstRun.qml qml/StatusBar.qml
+		qml/ThemedTextArea.qml qml/TagTable.qml qml/TagValueDialog.qml qml/MetadataEditor.qml qml/ChunkyCheckBox.qml qml/SettingsForm.qml qml/SettingsCatalog.js qml/ListeningText.js qml/Recap.qml qml/FirstRun.qml qml/StatusBar.qml
 	SOURCES
 		src/qml_support/once_per_frame.cpp src/qml_support/once_per_frame.h
 		src/qml_support/halftone_fade.cpp src/qml_support/halftone_fade.h
