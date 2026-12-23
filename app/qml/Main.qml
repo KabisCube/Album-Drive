@@ -989,8 +989,9 @@ Window {
 	// the theme background but for the content opening.
 	Rectangle {
 		anchors.fill: parent
+		anchors.margins: window.appFrame ? windowFrame.baseInset : 0
 		color: Theme.panel
-		radius: window.appFrame ? windowFrame.outerRadius : 0
+		radius: window.appFrame ? windowFrame.baseRadius : 0
 	}
 
 	WindowFrame {

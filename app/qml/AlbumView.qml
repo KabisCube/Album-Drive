@@ -252,12 +252,12 @@ Item {
 				readonly property var source: piece.modelData
 				readonly property var flying: piece.source.followedCase ?? null
 
-				// Cut off at the albums' area, as the booklet is.
+				// Cut off where the booklet is.
 				Item {
-					x: albumView.albumsArea.x
-					y: albumView.albumsArea.y
-					width: albumView.albumsArea.width
-					height: albumView.albumsArea.height
+					x: albumView.bookletArea.x
+					y: albumView.bookletArea.y
+					width: albumView.bookletArea.width
+					height: albumView.bookletArea.height
 					clip: true
 					Item {
 						visible: piece.source.visible
@@ -305,15 +305,19 @@ Item {
 
 	// Before the case's slot, so a resting case is drawn over the booklets sliding out from behind it; after it when
 	// the booklet is too cramped beside the case and lies over it.
-	// Booklets are cut off at the albums' area (PlayerWindow.library_pages, which the Python app's booklet and a
-	// closing case's paper are drawn in), so one going back with its case never shows behind the transport bar.
+	// Booklets are cut off at the bottom of the albums' area (PlayerWindow.library_pages, which the Python app's booklet
+	// and a closing case's paper are drawn in), so one going back with its case never shows behind the transport bar.
 	readonly property rect albumsArea: albumView.stageItem !== null
 		? albumView.stageItem.albumsArea : Qt.rect(albumView.x, albumView.y, albumView.width, albumView.height)
+	// Unlike the Python app's, the cut reaches the window's left edge (user, 2026-12-23), so a booklet going to or
+	// coming from now playing with its case is drawn over the sidebar, as the case is.
+	readonly property rect bookletArea: Qt.rect(0, albumView.albumsArea.y,
+		albumView.albumsArea.x + albumView.albumsArea.width, albumView.albumsArea.height)
 	Item {
-		x: albumView.albumsArea.x - albumView.x
-		y: albumView.albumsArea.y - albumView.y
-		width: albumView.albumsArea.width
-		height: albumView.albumsArea.height
+		x: albumView.bookletArea.x - albumView.x
+		y: albumView.bookletArea.y - albumView.y
+		width: albumView.bookletArea.width
+		height: albumView.bookletArea.height
 		clip: true
 		z: albumView.covered ? 1 : 0
 		Item {

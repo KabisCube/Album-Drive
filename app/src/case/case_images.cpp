@@ -17,7 +17,7 @@ QImage ArtworkImages::requestImage(const QString &id, QSize *size, const QSize &
 {
 	// The id is the percent-encoded key (which holds no "/"), then "/" and the cover's revision.
 	const QString encodedKey = id.section(QLatin1Char('/'), 0, 0);
-	const QImage decoded = decodeArtwork(m_artworks->artwork(QUrl::fromPercentEncoding(encodedKey.toLatin1())));
+	const QImage decoded = decodeArtwork(m_artworks->artwork(QUrl::fromPercentEncoding(encodedKey.toUtf8())));
 	if (decoded.isNull())
 		return {};
 	const int side = std::min(decoded.width(), decoded.height());
@@ -36,7 +36,7 @@ ScratchImages::ScratchImages()
 
 QImage ScratchImages::requestImage(const QString &id, QSize *size, const QSize &)
 {
-	const QImage overlay = paintScratchOverlay(albumScratches(QUrl::fromPercentEncoding(id.toLatin1())));
+	const QImage overlay = paintScratchOverlay(albumScratches(QUrl::fromPercentEncoding(id.toUtf8())));
 	if (size)
 		*size = overlay.size();
 	return overlay;

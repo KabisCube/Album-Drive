@@ -14,6 +14,7 @@
 #include <tuple>
 
 #ifdef Q_OS_WIN
+#define NOMINMAX
 #include <windows.h>
 #else
 #include <cerrno>

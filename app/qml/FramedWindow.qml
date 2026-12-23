@@ -109,8 +109,9 @@ Window {
 
 	Rectangle {
 		anchors.fill: parent
+		anchors.margins: dialog.appFrame ? frame.baseInset : 0
 		color: dialog.baseColor
-		radius: dialog.appFrame ? frame.outerRadius : 0
+		radius: dialog.appFrame ? frame.baseRadius : 0
 	}
 	WindowFrame {
 		id: frame

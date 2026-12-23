@@ -90,8 +90,9 @@ Item {
 	}
 	Rectangle {
 		anchors.fill: parent
+		anchors.margins: page.appFrame ? frame.baseInset : 0
 		color: page.darkBase ? Theme.panel : Theme.background
-		radius: page.appFrame ? frame.outerRadius : 0
+		radius: page.appFrame ? frame.baseRadius : 0
 	}
 	WindowFrame {
 		id: frame

@@ -245,7 +245,7 @@ SleeveImages::SleeveImages(const SleeveStore *sleeves)
 QImage SleeveImages::requestImage(const QString &id, QSize *size, const QSize &requestedSize)
 {
 	// The id is the percent-encoded key (which holds no "/"), then "/" and the revisions.
-	const QString key = QUrl::fromPercentEncoding(id.section(QLatin1Char('/'), 0, 0).toLatin1());
+	const QString key = QUrl::fromPercentEncoding(id.section(QLatin1Char('/'), 0, 0).toUtf8());
 	QImage image = paintSleeve(m_sleeves->sleeve(key));
 	if (requestedSize.isValid() && !requestedSize.isEmpty() && requestedSize != image.size())
 		image = image.scaled(requestedSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);

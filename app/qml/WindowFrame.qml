@@ -36,6 +36,11 @@ Item {
 	readonly property bool fillsScreen: frame.Window.window !== null
 		&& (frame.Window.window.visibility === Window.Maximized || frame.Window.window.visibility === Window.FullScreen)
 	readonly property real outerRadius: frame.fillsScreen ? 0 : frame.openingRadius
+	// The holder's base under the opening stays this far inside the window's outline, with corners rounded to match:
+	// where the face's rounded corners are partly see-through (antialiased), a base reaching them darkened the pixels.
+	// The opening is at least a frame band (8) inside the outline, so the base still covers it.
+	readonly property real baseInset: 4
+	readonly property real baseRadius: Math.max(0, frame.outerRadius - frame.baseInset)
 	readonly property var shapes: (controls.revision, controls.windowFrame(frame.width, frame.height, frame.titleHeight, frame.titleLeft,
 		frame.besideTop, frame.footerTop, controls.surfaceDepth(), frame.openingRadius, frame.leftColumnRight,
 		frame.rightColumnLeft, frame.outerRadius))
