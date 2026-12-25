@@ -117,6 +117,13 @@ QtObject {
 		const inPage = keyboardFocus.trap !== null
 		const part = sourceRect ?? Qt.rect(0, 0, item.width, item.height)
 		const source = item.mapToItem(null, part.x, part.y, part.width, part.height)
+		// Left and Right line stops up by their faces where they have one (arrowFace: a button's item reaches past its
+		// face, into its headroom and shadow, which would line it up with the file browser just above it).
+		const faceOf = (control, whole) => {
+			const face = control.arrowFace
+			return face === undefined ? whole : control.mapToItem(null, face.x, face.y, face.width, face.height)
+		}
+		const sourceFace = (sourceRect ?? null) === null ? faceOf(item, source) : source
 		const across = step.x !== 0
 		let best = null
 		let bestScore = null
@@ -140,7 +147,8 @@ QtObject {
 				: step.x < 0 ? source.x - (rect.x + rect.width)
 				: step.y > 0 ? rect.y - (source.y + source.height)
 				: source.y - (rect.y + rect.height))
-			const crossGap = across ? keyboardFocus.rangeGap(source.y, source.height, rect.y, rect.height)
+			const stopFace = faceOf(stop, rect)
+			const crossGap = across ? keyboardFocus.rangeGap(sourceFace.y, sourceFace.height, stopFace.y, stopFace.height)
 				: keyboardFocus.rangeGap(source.x, source.width, rect.x, rect.width)
 			// Left and Right go only to a stop lined up with the source (its band of the window: Right from the grid's
 			// top right album does not drop to the volume slider, nor Left from the volume slider rise to the file

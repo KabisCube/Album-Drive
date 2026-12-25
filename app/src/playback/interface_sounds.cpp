@@ -8,6 +8,11 @@
 #include <QSoundEffect>
 #include <QUrl>
 
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#include <QtCore/qcoreapplication_platform.h>
+#endif
+
 namespace {
 // The sounds bundled with the app (assets/sounds).
 QUrl soundUrl(const QString &name)
@@ -130,4 +135,20 @@ void InterfaceSounds::shutdown()
 		voice->stop();
 		voice->setSource(QUrl());
 	}
+}
+
+void InterfaceSounds::pressHaptic()
+{
+#ifdef Q_OS_ANDROID
+	// HapticFeedbackConstants.KEYBOARD_TAP, done on Android's main thread as views must be.
+	static constexpr jint kKeyboardTap = 3;
+	QNativeInterface::QAndroidApplication::runOnAndroidMainThread([] {
+		const QJniObject activity = QNativeInterface::QAndroidApplication::context();
+		const QJniObject window = activity.callObjectMethod("getWindow", "()Landroid/view/Window;");
+		const QJniObject view = window.isValid() ? window.callObjectMethod("getDecorView", "()Landroid/view/View;")
+			: QJniObject();
+		if (view.isValid())
+			view.callMethod<jboolean>("performHapticFeedback", "(I)Z", kKeyboardTap);
+	});
+#endif
 }

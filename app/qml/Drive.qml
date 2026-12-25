@@ -36,6 +36,7 @@ Item {
 		: driveRoute === "albumsizes" ? drive.albumSizeSteps : driveRoute === "foldertree" ? drive.folderTreeSteps
 		: driveRoute === "dialogs" ? drive.dialogSteps : driveRoute === "search" ? drive.searchSteps
 		: driveRoute === "editor" ? drive.editorSteps
+		: driveRoute === "editortabs" ? drive.editorTabSteps
 		: driveRoute === "actionarrows" ? drive.actionArrowSteps
 		: driveRoute === "buttontext" ? drive.buttonTextSteps
 		: driveRoute === "customsort" ? drive.customSortSteps
@@ -44,6 +45,7 @@ Item {
 		: driveRoute === "settingssnap" ? drive.settingsSnapSteps
 		: driveRoute === "scrollsnap" ? drive.scrollSnapSteps
 		: driveRoute === "nowplayinggap" ? drive.nowPlayingGapSteps
+		: driveRoute === "buttonpop" ? drive.buttonPopSteps
 		: driveRoute === "stylesettings" ? drive.styleSettingSteps
 		: driveRoute === "buttonsizes" ? drive.buttonSizeSteps
 		: driveRoute === "buttoniconsizes" ? drive.buttonIconSizeSteps
@@ -57,6 +59,7 @@ Item {
 		: driveRoute === "settingsinwindow" ? drive.settingsInWindowSteps
 		: driveRoute === "tabrestore" ? drive.tabRestoreSteps
 		: driveRoute === "nowplayingfootprint" ? drive.nowPlayingFootprintSteps
+		: driveRoute === "phonesizes" ? drive.phoneSizeSteps
 		: driveRoute === "keyboardfocus" ? drive.keyboardFocusSteps
 		: driveRoute === "themesettings" ? drive.themeSettingSteps
 		: driveRoute === "fontchoice" ? drive.fontChoiceSteps
@@ -69,6 +72,7 @@ Item {
 		: driveRoute === "updates" ? drive.updateSteps
 		: driveRoute === "restorerows" ? drive.restoreRowSteps
 		: driveRoute === "albummenu" ? drive.albumMenuSteps
+		: driveRoute === "tallmenu" ? drive.tallMenuSteps
 		: driveRoute === "sortjump" ? drive.sortJumpSteps
 		: driveRoute === "wheellog" ? drive.wheelLogSteps
 		: driveRoute === "edgefades" ? drive.edgeFadeSteps
@@ -598,19 +602,18 @@ Item {
 		steps.push([drive.grabMs, () => Qt.quit()])
 		return steps
 	}
-	// The gap between the file browser's list and the now playing case (route "nowplayinggap"): the list's bottom,
-	// the heading's middle and the case's face top, in the window, and a picture.
+	// The gap between the now playing title and the file browser's list under it (route "nowplayinggap"): the title's
+	// letters' bottom, the heading's middle and the list's top, in the window, and a picture.
 	readonly property var nowPlayingGapSteps: [
 		[drive.settleMs, () => playback.playAlbum(drive.albumInFolder(drive.comparedAlbum), 0)],
 		[drive.settleMs, () => {
 			const tree = drive.window.folderTreeItem
 			const panel = drive.window.nowPlayingItem
 			console.log("now playing gap " + JSON.stringify({
-				wellBottom: tree.y + tree.shapes.well.y + tree.shapes.well.height,
-				listBottom: tree.y + tree.shapes.listBottom, treeBottom: tree.y + tree.height,
-				panelTop: panel.y, headingMiddle: panel.y + panel.headingItem.middleY,
-				headingHeight: panel.headingHeight,
-				faceTop: panel.y + panel.headingItem.gapBottom, capHeight: panel.headingMetrics.capHeight}))
+				panelTop: panel.y, faceTop: panel.y + panel.caseFaceTop,
+				titleTextBottom: panel.y + panel.titleY + panel.titleTextBottom,
+				headingMiddle: panel.y + panel.headingItem.y + panel.headingItem.middleY, panelBottom: panel.y + panel.height,
+				treeTop: tree.y, wellTop: tree.y + tree.shapes.well.y, capHeight: panel.headingMetrics.capHeight}))
 			drive.shot("now-playing-gap")
 		}],
 		[drive.grabMs, () => Qt.quit()]]
@@ -625,6 +628,61 @@ Item {
 		[drive.stepMs, () => drive.shot("footprint-2-open")],
 		[drive.grabMs, () => drive.window.closeAlbum()],
 		[drive.stepMs, () => drive.shot("footprint-3-back")],
+		[drive.grabMs, () => Qt.quit()]]
+	// A phone's window (the Pixel 7's app area, 411 x 813, and the same turned, 914 x 360): the albums, an open album,
+	// the folders with an album playing, and the settings, to compare with the phone's own screenshots.
+	readonly property size phonePortrait: Qt.size(411, 813)
+	readonly property size phoneLandscape: Qt.size(914, 360)
+	function phoneShots(size, name) {
+		return [
+			[drive.grabMs, () => drive.resize(size.width, size.height)],
+			[drive.stepMs, () => drive.window.showCompactLibrary()],
+			[drive.stepMs, () => drive.shot(name + "-1-albums")],
+			[drive.grabMs, () => drive.window.openAlbum(albums.album(0))],
+			[drive.stepMs, () => { drive.shot(name + "-2-open"); drive.logAlbumLayout([size.width, size.height]) }],
+			[drive.grabMs, () => drive.window.closeAlbum()],
+			[drive.stepMs, () => drive.window.showCompactBrowser()],
+			[drive.stepMs, () => drive.shot(name + "-3-folders")],
+			[drive.grabMs, () => drive.window.editSettings()],
+			[drive.stepMs, () => drive.shot(name + "-4-settings")],
+			[drive.grabMs, () => drive.window.settingsWindow.reject()],
+		]
+	}
+	// Buttons that appear spring up from flat (thickness_growth, route "buttonpop"): the settings button hidden alone
+	// and shown again pops, its growth sampled each frame; hidden and shown with the whole sidebar (a page) it doesn't.
+	property var popSamples: []
+	readonly property int popSampleFrames: 30
+	FrameAnimation {
+		id: popSampler
+		running: false
+		onTriggered: {
+			drive.popSamples.push(Math.round(drive.window.settingsButtonItem.popGrowth * 1000) / 1000)
+			if (drive.popSamples.length >= drive.popSampleFrames)
+				popSampler.stop()
+		}
+	}
+	function startPopSamples() {
+		drive.popSamples = []
+		popSampler.start()
+	}
+	readonly property var buttonPopSteps: [
+		[drive.settleMs, () => { drive.window.settingsButtonItem.visible = false }],
+		[drive.stepMs, () => { drive.window.settingsButtonItem.visible = true; drive.startPopSamples() }],
+		[drive.grabMs, () => drive.shot("pop-1-springing")],
+		[drive.settleMs, () => {
+			console.log("button pop alone " + JSON.stringify(drive.popSamples))
+			drive.window.settingsButtonItem.parent.visible = false
+		}],
+		[drive.stepMs, () => { drive.window.settingsButtonItem.parent.visible = true; drive.startPopSamples() }],
+		[drive.settleMs, () => {
+			console.log("button pop with page " + JSON.stringify(drive.popSamples))
+			Qt.quit()
+		}]]
+	readonly property var phoneSizeSteps: [
+		[0, () => drive.window.smallScreenForced = true],
+		[drive.settleMs, () => playback.cueAlbum(albums.album(0), 0, 0)],
+		...drive.phoneShots(drive.phonePortrait, "portrait"),
+		...drive.phoneShots(drive.phoneLandscape, "landscape"),
 		[drive.grabMs, () => Qt.quit()]]
 	// A tab's Restore defaults: a General and a Style setting changed, the Style tab restored (only its setting goes
 	// back), then Cancel ("tab restore {...}").
@@ -1698,6 +1756,55 @@ Item {
 	// Tab, Escape; the menu opened near the window's right edge (the options open on the left). Then the grid
 	// scrolled a row and a few pixels on: the row above casts no shadow into the view.
 	readonly property int menuShadowScroll: 6
+	// A menu taller than its window (route "tallmenu", the user's choice: its rows scroll by finger or wheel, the
+	// search bar staying): the album menu in a window shorter than it, a wheel notch down over its rows, the arrows to
+	// its last item, then its Sort order options in a window shorter than them, each logged ("tall menu {...}") and
+	// pictured.
+	readonly property var tallMenuSize: Qt.size(900, 220)
+	readonly property var shorterMenuSize: Qt.size(900, 190)
+	function logTallMenu(name) {
+		const menu = drive.window.contextMenuItem
+		const rows = drive.findNamed(menu, "menuRows")
+		const sortRows = drive.findNamed(menu, "sortRows")
+		const sortPanel = drive.findNamed(menu, "sortPanel")
+		console.log("tall menu " + JSON.stringify({name: name, window: [drive.window.width, drive.window.height],
+			panel: drive.windowRect(menu.panelItem), fullHeight: menu.panelHeight, rows: drive.windowRect(rows),
+			position: rows.position, maximum: rows.maximum, activeIndex: menu.activeIndex,
+			sortRow: drive.windowRect(drive.findNamed(menu, "sortRow")),
+			sortPanel: sortPanel.visible ? drive.windowRect(sortPanel) : null,
+			sortPosition: sortRows.position, sortMaximum: sortRows.maximum}))
+	}
+	readonly property var tallMenuSteps: {
+		const menu = () => drive.window.contextMenuItem
+		const grid = () => drive.window.albumGridItem
+		const rowsMiddle = () => {
+			const rect = drive.windowRect(drive.findNamed(menu(), "menuRows"))
+			return Qt.point(rect[0] + rect[2] / 2, rect[1] + rect[3] / 2)
+		}
+		const notch = 120
+		return [[drive.settleMs, () => drive.resize(drive.tallMenuSize.width, drive.tallMenuSize.height)],
+			[drive.settleMs, () => drive.window.showAlbumMenu(Qt.point(grid().x + drive.menuPointInset,
+				grid().y + drive.menuPointInset), 0)],
+			[drive.stepMs, () => { drive.logTallMenu("opened"); drive.shot("tall-menu-top") }],
+			[0, () => KeyPresses.scroll(drive.window, rowsMiddle(), 0, -notch, 0)],
+			[drive.stepMs, () => { drive.logTallMenu("wheel down"); drive.shot("tall-menu-wheel") }],
+			[0, () => KeyPresses.scroll(drive.window, rowsMiddle(), 0, notch, 0)],
+			[drive.stepMs, () => drive.logTallMenu("wheel up")],
+			[0, () => { drive.pressKey(Qt.Key_Up) }],
+			[drive.stepMs, () => { drive.logTallMenu("up to the last item"); drive.shot("tall-menu-last") }],
+			[0, () => { drive.pressKey(Qt.Key_Down) }],
+			[drive.stepMs, () => drive.logTallMenu("down round to the search")],
+			[0, () => menu().close()],
+			[0, () => drive.resize(drive.shorterMenuSize.width, drive.shorterMenuSize.height)],
+			[drive.settleMs, () => drive.window.showAlbumMenu(Qt.point(grid().x + drive.menuPointInset,
+				grid().y + drive.menuPointInset), 0)],
+			[0, () => menu().openSortMenu(true)],
+			[drive.stepMs, () => { drive.logTallMenu("sort options"); drive.shot("tall-menu-sort") }],
+			[0, () => drive.pressKey(Qt.Key_Down)],
+			[drive.stepMs, () => { drive.logTallMenu("sort options down"); drive.shot("tall-menu-sort-down") }],
+			[0, () => menu().close()],
+			[drive.grabMs, () => Qt.quit()]]
+	}
 	readonly property var albumMenuSteps: {
 		const grid = () => drive.window.albumGridItem
 		const menu = () => drive.window.contextMenuItem
@@ -2725,7 +2832,8 @@ Item {
 	}
 	// The custom order (route "customsort"): the library's albums in the custom order, then real mouse drags (press,
 	// moves with the button held, release): the first album onto the third's cell, the third from last onto no album (the
-	// last place, the albums scrolled to their end), the first dropped outside the albums (nothing moves); after each the order and the saved list, with
+	// last place, the albums scrolled to their end), the first dropped outside the albums (nothing moves), a drag cancelled by
+// Escape (nothing moves); after each the order and the saved list, with
 	// pictures mid-drag and mid-glide; then the folder read again, and another sort and back, keep the order.
 	readonly property int dragMoveSteps: 6
 	readonly property int dragStepMs: 30
@@ -2742,7 +2850,7 @@ Item {
 			if (grid.cells[key].lift !== 0 || grid.cells[key].tilt !== 0)
 				moved.push([key.split("/").pop(), grid.cells[key].lift, grid.cells[key].tilt])
 		console.log("custom order " + JSON.stringify({name: name, sort: albums.sortMode, titles: titles,
-			dragging: grid.dragKey, hover: grid.hoverKey.split("/").pop(), lifted: moved}))
+			dragging: grid.dragKey, hover: grid.hoverKey.split("/").pop(), hoverPoint: grid.hoverPoint, lifted: moved}))
 	}
 	function caseCentre(row) {
 		const cell = drive.window.albumGridItem.cellOf(albums.album(row).key)
@@ -2784,6 +2892,12 @@ Item {
 		steps.push(...drive.dragSteps(nearEnd, emptyPlace, "near-end-to-end"))
 		steps.push([drive.stepMs, () => grid().scrollTo(0)])
 		steps.push(...drive.dragSteps(() => drive.caseCentre(0), outside, "outside"))
+		// Escape while held cancels: the release over the third album that follows moves nothing.
+		steps.push(...drive.dragSteps(() => drive.caseCentre(0), () => drive.caseCentre(2), "escape", false))
+		steps.push([drive.stepMs, () => drive.pressKey(Qt.Key_Escape)],
+			[drive.stepMs, () => { drive.customOrderLog("escape-pressed"); drive.shot("escape-pressed") }],
+			[drive.stepMs, () => KeyPresses.releaseAt(drive.window, drive.caseCentre(2))],
+			[drive.settleMs, () => drive.customOrderLog("escape-released")])
 		steps.push([drive.stepMs, () => drive.window.openFolder(folders.rootPath + "/" + drive.comparedFolder)],
 			[drive.settleMs, () => drive.window.openFolder(folders.rootPath)],
 			[drive.settleMs, () => drive.customOrderLog("read-again")],
@@ -2931,6 +3045,50 @@ Item {
 		[drive.grabMs, () => drive.window.metadataEditor.close()],
 		[drive.stepMs, () => Qt.quit()],
 	]
+	// The editor's tab column in short windows (route "editortabs"): at each size the tab list's scroll and strip, at
+	// rest and scrolled to its end, then the list on its own (compact) scrolled by the page strip.
+	readonly property var editorTabSizes: [[900, 700], [900, 330], [900, 260], [420, 300]]
+	function logEditorTabs(name) {
+		const editor = drive.window.metadataEditor
+		const find = (objectName) => {
+			const visit = (item) => {
+				if (item.objectName === objectName)
+					return item
+				for (const child of item.children) {
+					const found = visit(child)
+					if (found !== null)
+						return found
+				}
+				return null
+			}
+			return visit(editor.contentItem)
+		}
+		const rect = (item) => { const corner = item.mapToItem(null, 0, 0)
+			return [Math.round(corner.x), Math.round(corner.y), Math.round(item.width), Math.round(item.height)] }
+		const tabs = editor.tabNames.map(name => { const tab = find("tab-" + name); return tab.visible ? rect(tab) : null })
+		const strip = find("tabScrollBar"), pageBar = find("fieldsScrollBar")
+		console.log("editor tabs " + JSON.stringify({name: name, size: [editor.width, editor.height],
+			compact: editor.tabsCompact, listAlone: editor.listAlone, scroll: editor.tabScroll,
+			maximum: editor.tabScrollMaximum, column: [editor.tabsTop, editor.tabsHeight, editor.tabColumnRight],
+			tabs: tabs, strip: strip.visible ? rect(strip) : null, pageBar: pageBar.visible ? [rect(pageBar),
+				pageBar.value, pageBar.maximum] : null}))
+		drive.dialogShot(editor, name)
+	}
+	property var editorTabSteps: {
+		const editor = () => drive.window.metadataEditor
+		const steps = [[drive.settleMs, () => drive.window.openFolder(folders.rootPath + "/" + drive.comparedFolder)],
+			[drive.settleMs, () => drive.window.openMetadataEditor(drive.editedAlbum(), -1)]]
+		for (const [width, height] of drive.editorTabSizes) {
+			const name = "tabs-" + width + "x" + height
+			steps.push([drive.editorLoadMs, () => { editor().width = width; editor().height = height }],
+				[drive.grabMs, () => { if (editor().tabsCompact) editor().showList(); editor().scrollTabsTo(0) }],
+				[drive.grabMs, () => drive.logEditorTabs(name)],
+				[drive.grabMs, () => editor().scrollTabsTo(editor().tabScrollMaximum)],
+				[drive.grabMs, () => drive.logEditorTabs(name + "-end")])
+		}
+		steps.push([drive.grabMs, () => editor().close()], [drive.stepMs, () => Qt.quit()])
+		return steps
+	}
 	// Saving (route "editorsave", only on a copy of the music: run with --music on a scratch copy): the first track's
 	// title changed and a custom tag added, then the whole album's genre and its cover removed; after each save the
 	// albums read again are logged, and the files are read back by the editor.

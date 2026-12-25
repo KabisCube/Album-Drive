@@ -1,5 +1,6 @@
 // Reads one folder path from standard input, scans it like the app (library/library_scan.h) and prints the albums
-// as one JSON document, for tools/check_library_scan.py. Writes nothing but standard output.
+// as one JSON document, for tools/check_library_scan.py. A second line, when given, is an album cache file to scan
+// with (library/album_cache.h); without one it writes nothing but standard output.
 #include "library/library_scan.h"
 
 #include <QCryptographicHash>
@@ -12,9 +13,11 @@
 int main(int argc, char **argv)
 {
 	QGuiApplication app(argc, argv);  // image plugins, for checking that covers decode
-	const QString root = QTextStream(stdin).readLine();
+	QTextStream input(stdin);
+	const QString root = input.readLine();
+	const QString cachePath = input.readLine();
 	QJsonArray albums;
-	for (const Album &album : scanLibrary(root)) {
+	for (const Album &album : scanLibrary(root, {}, nullptr, cachePath)) {
 		QJsonArray tracks;
 		for (const Track &track : album.tracks) {
 			tracks.append(QJsonObject{{QStringLiteral("path"), track.path}, {QStringLiteral("title"), track.title},

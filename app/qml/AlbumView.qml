@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 
 // An open album over the dimmed grid: its case and the booklet with the track list, side by side in a wide window
 // and the booklet under the case in a tall one (open_case.AlbumPresentation.layout_rects, ported to
@@ -129,6 +130,12 @@ Item {
 			view: albumView, album: albumView.album, paperColors: themeColors.albumColors(albumView.album.key)
 		})
 		albumView.booklet.trackChosen.connect(albumView.trackChosen)
+		const opened = albumView.booklet
+		// Not from a booklet going back behind its case.
+		opened.menuRequested.connect((windowPoint) => {
+			if (albumView.booklet === opened)
+				albumView.menuRequested(windowPoint, opened.trackAt(windowPoint))
+		})
 		albumView.booklet.startOpening(albumCase, inPlace)
 	}
 
@@ -186,18 +193,35 @@ Item {
 	// The dimming it is fading toward (and has once settled).
 	readonly property real gridDimmingTarget: albumView.isOpen ? albumView.dimming : 0
 	readonly property color dimColor: dimmer.color
-	Rectangle {
+	// Inside the window frame's opening it is cut to the opening's rounded corners, so it never lies square over
+	// the frame's rim (the user's report: it showed in the opening's corners on Android).
+	Item {
 		id: dimmer
 		anchors.fill: parent
-		color: Theme.panel
+		clip: true
+		readonly property color color: Theme.panel
+		readonly property bool followsOpening: (albumView.openingShape?.svg ?? "") !== ""
 		opacity: albumView.isOpen ? albumView.dimming : 0
 		// PlayerWindow.fade_album_backdrop
 		Behavior on opacity { NumberAnimation { duration: Theme.caseDuration(Theme.caseFlightMs) } }
+		Rectangle {
+			anchors.fill: parent
+			visible: !dimmer.followsOpening
+			color: dimmer.color
+		}
+		FilledPath {
+			visible: dimmer.followsOpening
+			x: -albumView.x
+			y: -albumView.y
+			pathData: albumView.openingShape
+			fill: dimmer.color
+		}
 	}
 	MouseArea {
 		anchors.fill: parent
 		enabled: albumView.isOpen
-		onClicked: albumView.closeRequested()
+		// Not the lift of a long press, which asked for the menu.
+		onClicked: if (!TouchPress.held) albumView.closeRequested()
 	}
 	MenuPress {
 		enabled: albumView.isOpen
@@ -212,6 +236,12 @@ Item {
 	// which has no background of its own), so one never shows behind the bar's controls and lands in a cell the bar
 	// half covers without a jump.
 	property real flightFloor: Window.height
+	// The main window frame's opening (WindowFrame.openingShape; its svg empty for none): the shadows of the album
+	// resting open are cut to its rounded corners, so none falls onto the frame (in a short window they reach past
+	// its bottom). Not while a booklet follows a flying case, whose shadow may be beyond the opening.
+	property var openingShape: null
+	readonly property bool openingCut: (albumView.openingShape?.svg ?? "") !== ""
+		&& !Array.from(bookletLayer.children).some(child => (child.followedCase ?? null) !== null)
 	property alias behindFlights: behindFlights
 	Item {
 		x: -albumView.x
@@ -242,6 +272,16 @@ Item {
 		visible: shadows.anything
 		opacity: shadows.color.a
 		layer.enabled: shadows.visible
+		layer.effect: MultiEffect {
+			maskEnabled: albumView.openingCut
+			maskSource: shadowCut
+			maskThresholdMin: 0.5
+			maskSpreadAtMin: 1
+		}
+		OpeningCut {
+			id: shadowCut
+			opening: albumView.openingShape
+		}
 
 		Repeater {
 			id: bookletShadows

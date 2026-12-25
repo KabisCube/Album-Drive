@@ -74,7 +74,42 @@ Item {
 	// The deepest the button may be (Python's maxThickness): no cap unless its holder sets one.
 	property real maxDepth: Infinity
 	readonly property var shapes: (controls.revision, controls.button(button.windowX, button.width, button.height, button.viewWidth,
-		button.down, button.centerFlatFace, button.iconSize, button.maxDepth))
+		button.down, button.centerFlatFace, button.iconSize, button.maxDepth, thicknessPop.growth))
+
+	// thickness_growth: a button the layout hid pops in flat when it shows again and springs up to its thickness
+	// (ui_depth x the growth); one that goes is simply gone. As remember_layout_hide decides, it pops when it was
+	// hidden itself or with a small row holding it (no taller than SMALL_ROW_HEIGHT or SMALL_ROW_CONTROLS buttons),
+	// not when a page or the window it is on shows.
+	readonly property real smallRowHeight: 160
+	readonly property int smallRowControls: 3
+	ThicknessPop { id: thicknessPop }
+	readonly property real popGrowth: thicknessPop.growth
+	property bool hiddenByLayout: false
+	// The hidden item the button went with: the topmost one not shown whose parent is (the button itself when it
+	// was hidden alone). Read once the hide has run through every item.
+	function noteHide() {
+		if (button.visible)
+			return
+		let hidden = button
+		while (hidden.parent !== null && !hidden.parent.visible)
+			hidden = hidden.parent
+		const root = button.Window.contentItem
+		if (hidden.parent === null || hidden === root)
+			return
+		const rowLimit = Math.max(button.smallRowHeight, button.smallRowControls * button.height)
+		button.hiddenByLayout = hidden === button || hidden.height <= rowLimit
+	}
+	onVisibleChanged: {
+		if (!button.visible) {
+			thicknessPop.settle()
+			Qt.callLater(button.noteHide)
+		} else if (button.hiddenByLayout) {
+			button.hiddenByLayout = false
+			if (button.Window.window !== null && button.Window.window.visible)
+				thicknessPop.start()
+		}
+	}
+	Component.onCompleted: if (!button.visible) Qt.callLater(button.noteHide)
 
 	FilledPath { pathData: button.shapes.shadow; fill: controls.shadowColor(Theme.background) }
 	FilledPath { pathData: button.shapes.body; fill: controls.darker(button.shownFaceColor, button.bodyDarkerPercent) }
@@ -126,6 +161,9 @@ Item {
 			: controls.darker(button.textColor, button.disabledDarkerPercent)
 	}
 
+	// The part the arrows between controls line up across (KeyboardFocus.toward): the face, not the headroom and
+	// shadow the item reaches into.
+	readonly property rect arrowFace: button.shapes.faceRect
 	// The keyboard focus: under the text, or under the icon (the swatch's face has neither: under its middle half).
 	readonly property real swatchUnderlineShare: 0.5
 	readonly property real faceBottomGap: 2

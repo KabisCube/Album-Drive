@@ -8,6 +8,11 @@
 #include <array>
 #include <cmath>
 
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#include <QtCore/qcoreapplication_platform.h>
+#endif
+
 namespace {
 const QString kUiScaleKey = QStringLiteral("ui_scale");
 constexpr double kUiScaleDefault = 1.0;
@@ -21,13 +26,9 @@ double activeScale = kUiScaleDefault;
 // Whether QT_SCALE_FACTOR is this app's doing, so a restart drops it and the new run reads the new choice.
 bool setByAlbumDrive = false;
 
-// ui_scale_supported: phones have their own scaling, and the Android layout fits every window to the screen.
-constexpr bool kScaleSupported =
-#ifdef Q_OS_ANDROID
-	false;
-#else
-	true;
-#endif
+// ui_scale_supported: Python leaves it out on Android (phones have their own scaling); the rewrite offers it there
+// too (the user's request).
+constexpr bool kScaleSupported = true;
 }  // namespace
 
 double UiScale::nearestStop(const QVariant &value)
@@ -85,6 +86,14 @@ void UiScale::restartIfRequested() const
 	// The new process inherits this environment, and must read the newly chosen scale instead.
 	if (setByAlbumDrive)
 		qunsetenv(kScaleVariable);
+#ifdef Q_OS_ANDROID
+	// No process of its own can be started on Android: the activity starts the app's launch activity in a new task
+	// and ends this process, so Android starts a new one for it (AlbumDriveActivity.restartApp).
+	const QJniObject context = QNativeInterface::QAndroidApplication::context();
+	QJniObject::callStaticMethod<void>("org/albumdrive/AlbumDriveActivity", "restartApp", "(Landroid/content/Context;)V",
+		context.object());
+	return;
+#endif
 	const QStringList arguments = QCoreApplication::arguments().mid(1);
 	if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), arguments))
 		qWarning("Could not start Album Drive again");

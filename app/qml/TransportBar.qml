@@ -20,6 +20,9 @@ Item {
 	property real mix: 0
 	property bool backShown: false
 	property bool albumWanted: false
+	// A small screen's settings button (the user's design): in the compact row, right of Next, a skip button's size
+	// and the row's gap from it, where it fits (places.settingsShown); the holder places the button there.
+	property bool settingsWanted: false
 	property bool albumEnabled: false
 	// The shared button text size (ButtonTextSizing), for Back.
 	property int textSize: Theme.buttonFontSize
@@ -49,7 +52,8 @@ Item {
 	readonly property real backGap: 24
 	readonly property real minimumGapShare: 0.2
 	readonly property real compactGap: 8
-	readonly property real compactRowGap: -6
+	// ANDROID_TRANSPORT_ROW_GAP: the rows sit closer on Android.
+	readonly property real compactRowGap: Qt.platform.os === "android" ? -8 : -6
 	readonly property real controlHeadroom: 12
 	// The controls' sizes, at the Button size (update_button_sizes): faces of TRANSPORT_PLAY_HEIGHT and
 	// TRANSPORT_SKIP_HEIGHT times the button scale, kept even, with their headroom and shadows; the timeline's groove
@@ -109,7 +113,10 @@ Item {
 
 	// Once the volume no longer fits in the compact row, it shrinks away where it was last shown.
 	property var lastVolumeRect: null
-	// ResponsiveTransport.arrange (with compact_volume, as on a computer).
+	// compact_volume: on a computer the volume joins the compact row while it fits; Android leaves it out, and it fades
+	// away as the layout turns compact.
+	readonly property bool compactVolume: Qt.platform.os !== "android" && !touchLayoutForced
+	// ResponsiveTransport.arrange.
 	readonly property var places: {
 		const width = transport.width
 		const order = ["play", "previous", "seek", "next", "volume"]
@@ -140,11 +147,16 @@ Item {
 		const leftButtons = hasAlbum ? 2 : 1
 		const leftRoom = (playX - start - leftButtons * skipWidth) / leftButtons
 		const rightRoom = (width - playX - playWidth - skipWidth - widths.volume) / 2
+		// The settings button after Next, where the volume isn't in the row (a small screen): the gaps tighten,
+		// down to the same minimum, so it fits beside Next with the row still centred on play.
+		const settingsInRow = transport.settingsWanted && !transport.compactVolume
+		const settingsRoom = (width - playX - playWidth - 2 * skipWidth) / 2
+		const roomForSettings = (rowGap) => settingsInRow ? Math.max(smallest, Math.min(rowGap, settingsRoom)) : rowGap
 		let gap = transport.compactGap
-		if (Math.min(gap, leftRoom, rightRoom) >= smallest)
+		if (transport.compactVolume && Math.min(gap, leftRoom, rightRoom) >= smallest)
 			gap = Math.min(gap, leftRoom, rightRoom)
 		else
-			gap = Math.max(smallest, Math.min(gap, leftRoom))
+			gap = roomForSettings(Math.max(smallest, Math.min(gap, leftRoom)))
 		let previousX = playX - gap - skipWidth
 		let nextX = playX + playWidth + gap
 		let albumX = previousX - gap - skipWidth
@@ -154,7 +166,7 @@ Item {
 		let shift = leftmost < start ? Math.max(0, tightStart - leftmost) : 0
 		const albumFits = hasAlbum && nextX + skipWidth + shift <= width
 		if (!albumFits) {
-			gap = Math.max(smallest, Math.min(transport.compactGap, playX - start - skipWidth))
+			gap = roomForSettings(Math.max(smallest, Math.min(transport.compactGap, playX - start - skipWidth)))
 			previousX = playX - gap - skipWidth
 			nextX = playX + playWidth + gap
 			shift = previousX < start ? Math.max(0, tightStart - previousX) : 0
@@ -171,9 +183,12 @@ Item {
 			play: rowRect(playX, playWidth, transport.playHeight),
 			next: rowRect(nextX, skipWidth, transport.skipHeight)}
 		const volumeX = nextX + skipWidth + gap
-		const volumeFits = volumeX + widths.volume <= width
+		const volumeFits = transport.compactVolume && volumeX + widths.volume <= width
 		const volumeRow = rowRect(volumeX, widths.volume, transport.volumeHeight)
-		mobile.volume = volumeFits || transport.lastVolumeRect === null ? volumeRow : transport.lastVolumeRect
+		if (transport.compactVolume)
+			mobile.volume = volumeFits || transport.lastVolumeRect === null ? volumeRow : transport.lastVolumeRect
+		else
+			mobile.volume = Qt.rect((width - widths.volume) / 2, 0, widths.volume, transport.volumeHeight)
 
 		const result = {}
 		for (const name of order)
@@ -183,6 +198,11 @@ Item {
 		result.back = openLayout.wholeRect(Qt.rect(0, rowTop + (transport.rowHeight - transport.skipHeight) / 2
 			- transport.trim, transport.backWidth, transport.skipHeight))
 		result.albumShown = albumFits && transport.mix > 0
+		// After Next, where the volume would go when it shows in the row (it never does on Android).
+		const settingsX = nextX + skipWidth + gap
+		const settingsFits = transport.settingsWanted && !volumeFits && settingsX + skipWidth <= width
+		result.settings = rowRect(settingsX, skipWidth, transport.skipHeight)
+		result.settingsShown = settingsFits && transport.mix > 0
 		result.volumeFits = volumeFits
 		result.volumeRow = volumeRow
 		result.volumeShown = volumeFits || transport.mix < 1

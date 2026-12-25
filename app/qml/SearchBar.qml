@@ -12,6 +12,9 @@ Item {
 	required property real windowX
 	required property real viewWidth
 	property alias text: input.text
+	// What the field shows, with a phone keyboard's word still being typed (its preedit, which input.text only takes
+	// once the word is done), so a search follows each letter.
+	readonly property string shownText: input.displayText
 	property bool alwaysOpen: false
 	signal accepted()
 	signal escaped()
@@ -62,7 +65,8 @@ Item {
 
 	// set_expanded
 	function setExpanded(expanded, animate) {
-		if (expanded === bar.open)
+		// An always open bar (the right-click menus') never rolls up.
+		if (expanded === bar.open || (!expanded && bar.alwaysOpen))
 			return
 		if (!expanded) {
 			bar.keyboardShown = false
@@ -95,7 +99,7 @@ Item {
 				bar.keyboardShown = true
 			else if (!visible && bar.keyboardShown) {
 				bar.keyboardShown = false
-				if (bar.open && input.text === "")
+				if (bar.open && input.text === "" && !bar.alwaysOpen)
 					bar.setExpanded(false)
 			}
 		}

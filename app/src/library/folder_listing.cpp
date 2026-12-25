@@ -8,6 +8,10 @@
 
 #include <algorithm>
 
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#endif
+
 namespace {
 // music_folders.home_directory: on Android, Path.home() is the app's private folder; people mean the shared storage.
 const QString kAndroidSharedStorage = QStringLiteral("/storage/emulated/0");
@@ -15,6 +19,10 @@ const QString kAndroidStoragePrefix = QStringLiteral("/storage/");
 const QString kMusicFolderName = QStringLiteral("Music");
 const QChar kHiddenPrefix = QLatin1Char('.');
 const QChar kHomeShorthand = QLatin1Char('~');
+#ifdef Q_OS_ANDROID
+// Android 11 (API 30): all-files access replaces reading shared storage.
+constexpr jint kAllFilesAccessSdk = 30;
+#endif
 }  // namespace
 
 FolderListing::FolderListing(QObject *parent)
@@ -170,6 +178,17 @@ bool FolderListing::hasFileManager() const
 {
 #ifdef Q_OS_ANDROID
 	return false;
+#else
+	return true;
+#endif
+}
+
+bool FolderListing::allFilesAccess() const
+{
+#ifdef Q_OS_ANDROID
+	if (QJniObject::getStaticField<jint>("android/os/Build$VERSION", "SDK_INT") < kAllFilesAccessSdk)
+		return true;
+	return QJniObject::callStaticMethod<jboolean>("android/os/Environment", "isExternalStorageManager", "()Z");
 #else
 	return true;
 #endif

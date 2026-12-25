@@ -23,7 +23,11 @@ Item {
 	readonly property real lineHeight: controls.fontMetrics(Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold).height
 
 	readonly property bool overflowing: edit.contentHeight + 2 * area.documentMargin > area.height
-	readonly property real viewWidth: area.overflowing ? Math.max(0, area.width - area.scrollBarWidth) : area.width
+	// Android has no scroll bars (ScrollShadowInstaller: ScrollBarAlwaysOff); a finger scrolls the text there, and a
+	// touch is a tap (the text takes the focus) only once it ends without moving (touch_input.TouchGestures).
+	readonly property bool touchScrolls: Qt.platform.os === "android"
+	readonly property bool barShown: area.overflowing && !area.touchScrolls
+	readonly property real viewWidth: area.barShown ? Math.max(0, area.width - area.scrollBarWidth) : area.width
 
 	function focusText() { edit.forceActiveFocus() }
 
@@ -46,6 +50,15 @@ Item {
 			selectionColor: Theme.highlight
 			selectedTextColor: Theme.text
 			selectByMouse: true
+			activeFocusOnPress: !area.touchScrolls
+			TapHandler {
+				enabled: area.touchScrolls
+				acceptedDevices: PointerDevice.TouchScreen
+				onTapped: {
+					edit.forceActiveFocus()
+					Qt.inputMethod.show()
+				}
+			}
 			font.family: Theme.fontFamily
 			font.pixelSize: Theme.mainFontSize
 			font.bold: Theme.interfaceBold
@@ -77,8 +90,13 @@ Item {
 			onScrollRequested: (value) => view.contentY = Math.max(0, Math.min(maximum, value))
 		}
 	}
+	TouchFlick {
+		position: view.contentY
+		maximum: Math.max(0, view.contentHeight - view.height)
+		onMoved: (value) => view.contentY = value
+	}
 	TrackScrollBar {
-		visible: area.overflowing
+		visible: area.barShown
 		x: area.viewWidth
 		width: area.scrollBarWidth
 		height: area.height

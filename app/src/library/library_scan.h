@@ -37,9 +37,10 @@ const QStringList &audioExtensions();
 bool naturalLess(const QString &first, const QString &second);
 
 // Albums sorted by natural title, then folder. cancelled is polled between folders and tracks. Folders that could not
-// be listed are passed over; skipped, when given, gets why (as os.walk's onerror sees each).
+// be listed are passed over; skipped, when given, gets why (as os.walk's onerror sees each). With a cachePath (see
+// AlbumCache) an album whose files are unchanged since it was stored is read from there instead.
 QVector<Album> scanLibrary(const QString &root, const std::function<bool()> &cancelled = {},
-	QStringList *skipped = nullptr);
+	QStringList *skipped = nullptr, const QString &cachePath = {});
 
 // library.folder_art: the album's front cover file, empty if none is readable.
 QByteArray folderArt(const QString &folder);

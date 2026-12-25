@@ -34,7 +34,7 @@ double currentButtonScale = 1.0;
 
 // main.transport_icon's pens, in its 32-unit square.
 constexpr double kIconPenWidth = 4.0;
-constexpr double kIconThinPenWidth = 3.5;   // album and clear
+constexpr double kIconThinPenWidth = 3.5;   // clear
 constexpr double kIconThickPenWidth = 5.0;  // search and collapse
 constexpr double kNoStroke = -1.0;
 // theme_settings.SettingResetIcon's pen, in its 32-unit square.
@@ -84,10 +84,11 @@ QVariantMap iconPiece(const QPainterPath &path, bool filled, double strokeWidth)
 // roundingPercent < 0: the corner_radius(12, ...) of buttons; otherwise that share of half the face's shorter side.
 // face is set to the face's rect.
 QVariantMap paintControl(const QRectF &rect, double windowX, double viewWidth, bool pressed, double roundingPercent,
-	QRectF *faceRect, double maxDepth = std::numeric_limits<double>::infinity())
+	QRectF *faceRect, double maxDepth = std::numeric_limits<double>::infinity(), double growth = 1)
 {
-	// themes.ui_depth(widget): no deeper than the cap a parent sets (maxThickness: the title bar's controls).
-	const double depth = std::min(uiDepth(), maxDepth);
+	// themes.ui_depth(widget): no deeper than the cap a parent sets (maxThickness: the title bar's controls), times
+	// the growth while it springs up from flat (thicknessGrowth), never below flat.
+	const double depth = std::min(uiDepth(), maxDepth) * std::max(0.0, growth);
 	const QPointF offset = controlOffset(windowX + rect.center().x(), viewWidth, depth);
 	const QRectF headroomFace = rect.adjusted(kControlHeadroom, kControlHeadroom, -kControlHeadroom, 0);
 	const QRectF raisedFace = headroomFace.translated(-offset);
@@ -115,8 +116,12 @@ constexpr double kButtonRounding = -1.0;
 constexpr double kHeadroomSides = 2.0;
 // themes.GROOVE_ROUNDNESS_SCALE: thin grooves round this much faster than the corner roundness.
 constexpr double kGrooveRoundnessScale = 1.875;
-// open_case.track_list_border (desktop): the rim around the booklet's paper.
+// open_case.track_list_border: the rim around the booklet's paper, narrower on Android.
+#ifdef Q_OS_ANDROID
+constexpr double kTrackListBorder = 8.0;
+#else
 constexpr double kTrackListBorder = 13.0;
+#endif
 // TrackListBackground.paintEvent: the paper's corners are the rim's less the border, but at least this share of them.
 constexpr double kPaperRadiusShare = 0.5;
 // themes.SURFACE_MAX_DEPTH: raised surfaces (and the booklet's sunken well) are at most this deep.
@@ -125,14 +130,14 @@ constexpr double kSurfaceMaxDepth = 4.0;
 }  // namespace
 
 QVariantMap ControlShapes::button(qreal windowX, qreal width, qreal height, qreal viewWidth, bool pressed,
-	bool centerFlatFace, qreal iconSize, qreal maxDepth) const
+	bool centerFlatFace, qreal iconSize, qreal maxDepth, qreal growth) const
 {
 	// button_paint_rect
 	QRectF rect = QRectF(0, 0, width, height).adjusted(0, raised::kButtonShadow, 0, -raised::kButtonShadow);
 	if (centerFlatFace)
 		rect.adjust(0, 0, 0, -kControlHeadroom);
 	QRectF face;
-	QVariantMap result = paintControl(rect, windowX, viewWidth, pressed, kButtonRounding, &face, maxDepth);
+	QVariantMap result = paintControl(rect, windowX, viewWidth, pressed, kButtonRounding, &face, maxDepth, growth);
 	// ThemedButton.paintEvent: the icon at its size, shrunk only if the face is smaller, centred, on whole pixels.
 	const double scale = std::min({1.0, face.width() / std::max(1.0, iconSize), face.height() / std::max(1.0, iconSize)});
 	QRectF iconRect(0, 0, iconSize * scale, iconSize * scale);
@@ -299,8 +304,27 @@ QVariantList ControlShapes::icon(const QString &name) const
 		hole.addEllipse(QRectF(11.5, 11.5, 9, 9));
 		pieces.append(iconPiece(gear.subtracted(hole), true, kNoStroke));
 	} else if (name == QLatin1String("album")) {
-		pieces.append(iconPiece(raised::roundedRectPath(QRectF(5, 7, 22, 18), 3), false, kIconThinPenWidth));
-		pieces.append(iconPiece(linePath(QPointF(11, 7), QPointF(11, 25)), false, kIconThinPenWidth));
+		// A jewel case drawn as the album size icons draw theirs (AlbumScaleIcon, the user's request): their large
+		// case (19.3 x 17, pen and corners 1.5, the spine a fifth of the width, filled) scaled to 22 units wide and
+		// centred in the icon's square.
+		constexpr double kIconUnits = 32.0;
+		constexpr double kCaseWidth = 22.0;
+		constexpr double kScaleCaseWidth = 19.3;
+		constexpr double kScaleCaseHeight = 17.0;
+		constexpr double kScalePen = 1.5;
+		constexpr double kSpineShare = 0.2;
+		const double scale = kCaseWidth / kScaleCaseWidth;
+		const double caseHeight = kScaleCaseHeight * scale;
+		const QRectF jewelCase((kIconUnits - kCaseWidth) / 2, (kIconUnits - caseHeight) / 2, kCaseWidth, caseHeight);
+		const double pen = kScalePen * scale;
+		const QPainterPath outline = raised::roundedRectPath(jewelCase, kScalePen * scale);
+		const double spine = jewelCase.x() + jewelCase.width() * kSpineShare;
+		QPainterPath spineRoom;
+		spineRoom.addRect(QRectF(jewelCase.x() - pen, jewelCase.y() - pen, spine - jewelCase.x() + pen,
+			jewelCase.height() + 2 * pen));
+		pieces.append(iconPiece(outline.intersected(spineRoom), true, kNoStroke));
+		pieces.append(iconPiece(outline, false, pen));
+		pieces.append(iconPiece(linePath(QPointF(spine, jewelCase.top()), QPointF(spine, jewelCase.bottom())), false, pen));
 	} else if (name == QLatin1String("search")) {
 		QPainterPath ring;
 		ring.addEllipse(QRectF(5.5, 5.5, 15, 15));
@@ -659,7 +683,7 @@ QVariantMap ControlShapes::searchBarParts(qreal windowX, qreal outerWidth, qreal
 }
 
 QVariantMap ControlShapes::folderBrowser(qreal windowX, qreal width, qreal height, qreal viewWidth,
-	qreal topPadding, qreal edgeGap, qreal stripShare) const
+	qreal topPadding, qreal edgeGap, qreal stripShare, bool rightLikeLeft, qreal rimInset) const
 {
 	// current_well_offset: each side edge leans as seen from where it sits.
 	const double depth = std::min(uiDepth(), kSurfaceMaxDepth);
@@ -679,12 +703,15 @@ QVariantMap ControlShapes::folderBrowser(qreal windowX, qreal width, qreal heigh
 	const double searchLeft = pythonRounded(stripMiddle - search.value(QStringLiteral("collapsedWidth")).toDouble() / 2);
 	const double searchFaceLeft = searchLeft + kControlHeadroom;
 	// Without the strip, the list's rim lines up with the search button's face (and the settings button's).
-	const double rimLeft = pythonRounded(searchFaceLeft + (stripRight - searchFaceLeft) * std::clamp(double(stripShare), 0.0, 1.0));
+	const double stripRim = pythonRounded(searchFaceLeft + (stripRight - searchFaceLeft) * std::clamp(double(stripShare), 0.0, 1.0));
 
-	// update_padding, the search bar out of the way.
+	const double rimLeft = std::isnan(rimInset) ? stripRim : double(rimInset);
+	// update_padding, the search bar out of the way. rightLikeLeft (no scroll bars, Android): the list's rim keeps
+	// the left one's gap from the edge on the right too, not the browser's padding.
+	const double rightPadding = !std::isnan(rimInset) || rightLikeLeft ? rimLeft : kBrowserPadding;
 	const double left = rimLeft + std::max(leftDx, 0.0);
 	const double top = topPadding + dy;
-	const double right = kBrowserPadding + std::max(-rightDx, 0.0);
+	const double right = rightPadding + std::max(-rightDx, 0.0);
 	const double listBottom = height - kBrowserBottomPadding;
 	const QRectF viewport(left, top, std::max(0.0, width - left - right), std::max(0.0, listBottom - top));
 	const QRectF well = viewport.adjusted(-std::max(leftDx, 0.0), -dy, std::max(-rightDx, 0.0), 0);
@@ -710,7 +737,7 @@ QVariantMap ControlShapes::folderBrowser(qreal windowX, qreal width, qreal heigh
 		{QStringLiteral("floorShape"), shape(floorRounded.intersected(wall))},
 		{QStringLiteral("stripRight"), stripRight},
 		{QStringLiteral("searchLeft"), searchLeft}, {QStringLiteral("searchFaceLeft"), searchFaceLeft},
-		{QStringLiteral("searchWidth"), std::max(1.0, width - searchLeft - kBrowserPadding + kControlHeadroom)},
+		{QStringLiteral("searchWidth"), std::max(1.0, width - searchLeft - rightPadding + kControlHeadroom)},
 		{QStringLiteral("listBottom"), listBottom},
 		{QStringLiteral("sideBarRect"), QRectF(barLeft, barTop, kScrollBarWidth, barHeight)},
 		{QStringLiteral("sideBarMaskWidth"), std::max(0.0, rimLeft - barLeft)},
@@ -817,12 +844,16 @@ QVariantMap ControlShapes::windowFrame(qreal width, qreal height, qreal titleHei
 	else
 		face.addRect(QRectF(0, 0, width, height));
 	QPainterPath body = face;
+	// The opening itself, where the body ends: what is laid in it is cut to this (its rounded corners).
+	QPainterPath opening;
 	if (right - left > 2 * radius) {
 		face.addPath(frameOpening(unpushed(left), unpushed(right), bottom, merged ? unpushed(titleLeft) : unpushed(left),
 			titleHeight - depth, besideTop - depth, radius));
-		body.addPath(frameOpening(left, right, bottom, titleLeft, titleHeight, besideTop, radius));
+		opening = frameOpening(left, right, bottom, titleLeft, titleHeight, besideTop, radius);
+		body.addPath(opening);
 	}
-	return {{QStringLiteral("face"), shape(face)}, {QStringLiteral("body"), shape(body)}};
+	return {{QStringLiteral("face"), shape(face)}, {QStringLiteral("body"), shape(body)},
+		{QStringLiteral("opening"), shape(opening)}};
 }
 
 qreal ControlShapes::cornerRoundness() const

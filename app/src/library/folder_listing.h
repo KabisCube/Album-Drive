@@ -45,4 +45,7 @@ public:
 	Q_INVOKABLE QString fileManagerLabel() const;
 	// The Python app offers no file manager on Android (show_folder_menu, show_metadata_menu).
 	Q_INVOKABLE bool hasFileManager() const;
+	// Whether the app may read every file: on Android 11 and later the all-files access AlbumDriveActivity asks for
+	// (Environment.isExternalStorageManager); elsewhere always.
+	Q_INVOKABLE bool allFilesAccess() const;
 };

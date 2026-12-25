@@ -34,6 +34,9 @@ public:
 	Q_INVOKABLE void playButton(int depth, qreal gain);
 	// CaseSounds.play: "open" or "close", from its start, if its gain is above 0 and it has loaded.
 	Q_INVOKABLE void playCase(const QString &action, qreal gain);
+	// haptics.press_haptic: on Android the keyboard tap, which follows the phone's touch feedback setting; elsewhere
+	// nothing.
+	Q_INVOKABLE void pressHaptic();
 
 signals:
 	void audibleChanged();

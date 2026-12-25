@@ -1,16 +1,19 @@
 #include "library_scan.h"
 
+#include "album_cache.h"
 #include "case/artwork_image.h"
 #include "tags/tag_fields.h"
 
 #include <QDir>
 #include <QFile>
+#include <QCryptographicHash>
 #include <QFileInfo>
 #include <QHash>
 #include <QRegularExpression>
 #include <QSet>
 #include <QtConcurrent/QtConcurrentMap>
 #include <algorithm>
+#include <optional>
 #include <tuple>
 
 #ifdef Q_OS_WIN
@@ -20,6 +23,7 @@
 #include <cerrno>
 #include <cstring>
 #include <dirent.h>
+#include <sys/stat.h>
 #endif
 
 namespace {
@@ -174,6 +178,84 @@ struct TrackEntry {
 	QString path;
 	int folderDisc;
 };
+
+// What the scan listed in one folder (Python's tree), for the stamp's walk.
+struct FolderListing {
+	QStringList folders;
+	QStringList files;
+};
+
+// library_cache.CACHE_VERSION: a change in what the cache holds makes every stamp new.
+constexpr int kCacheVersion = 2;
+
+struct FileStamp {
+	qint64 size = 0;
+	qint64 modifiedNs = 0;
+	qint64 changedNs = 0;  // POSIX st_ctime; on Windows the creation time, as Python's st_ctime there
+};
+
+bool statFile(const QString &path, FileStamp &stamp)
+{
+#ifdef Q_OS_WIN
+	WIN32_FILE_ATTRIBUTE_DATA data;
+	if (!GetFileAttributesExW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(path).utf16()), GetFileExInfoStandard, &data))
+		return false;
+	const auto join = [](DWORD high, DWORD low) { return qint64((quint64(high) << 32) | low); };
+	constexpr qint64 kNsPerFileTimeTick = 100;
+	stamp.size = join(data.nFileSizeHigh, data.nFileSizeLow);
+	stamp.modifiedNs = join(data.ftLastWriteTime.dwHighDateTime, data.ftLastWriteTime.dwLowDateTime) * kNsPerFileTimeTick;
+	stamp.changedNs = join(data.ftCreationTime.dwHighDateTime, data.ftCreationTime.dwLowDateTime) * kNsPerFileTimeTick;
+#else
+	struct stat status;
+	if (stat(QFile::encodeName(path).constData(), &status) != 0)
+		return false;
+	constexpr qint64 kNsPerSecond = 1000000000;
+	stamp.size = status.st_size;
+	stamp.modifiedNs = qint64(status.st_mtim.tv_sec) * kNsPerSecond + status.st_mtim.tv_nsec;
+	stamp.changedNs = qint64(status.st_ctim.tv_sec) * kNsPerSecond + status.st_ctim.tv_nsec;
+#endif
+	return true;
+}
+
+// library_cache.album_stamp: a hash of the size and times of the album's tracks and of the cover images in its
+// tree (other albums inside it left out), without opening any of them. Empty when a file can't be read or the scan
+// is cancelled: such an album is neither looked up nor stored.
+QString albumStamp(const QString &folder, const QVector<TrackEntry> &entries, const QHash<QString, FolderListing> &tree,
+	const std::function<bool()> &cancelled)
+{
+	QVector<QPair<QString, int>> files;
+	for (const TrackEntry &entry : entries)
+		files.append({entry.path, entry.folderDisc});
+	QStringList pending = {folder};
+	while (!pending.isEmpty()) {
+		const QString directory = pending.takeLast();
+		const FolderListing listing = tree.value(directory);
+		if (directory != folder && !discFolderPattern().match(QFileInfo(directory).fileName()).hasMatch()
+			&& std::any_of(listing.files.cbegin(), listing.files.cend(), isAudioName))
+			continue;
+		for (const QString &name : listing.files) {
+			if (kCoverExtensions.contains(pathSuffix(name).toLower()))
+				files.append({directory + QLatin1Char('/') + name, 0});
+		}
+		for (const QString &child : listing.folders)
+			pending.append(directory + QLatin1Char('/') + child);
+	}
+	std::sort(files.begin(), files.end());
+	QCryptographicHash hash(QCryptographicHash::Sha256);
+	hash.addData(QByteArray::number(kCacheVersion));
+	for (const auto &[path, disc] : files) {
+		if (cancelled && cancelled())
+			return {};
+		FileStamp stamp;
+		if (!statFile(path, stamp))
+			return {};
+		// Fields split by NUL, files by newline: neither is in a file name the scan lists.
+		hash.addData(QByteArray(1, '\n') + path.toUtf8() + '\0' + QByteArray::number(disc) + '\0'
+			+ QByteArray::number(stamp.size) + '\0' + QByteArray::number(stamp.modifiedNs) + '\0'
+			+ QByteArray::number(stamp.changedNs));
+	}
+	return QString::fromLatin1(hash.result().toHex());
+}
 
 Album loadAlbum(const QString &folder, const QVector<TrackEntry> &entries, const std::function<bool()> &cancelled)
 {
@@ -355,11 +437,13 @@ QByteArray folderArt(const QString &folder)
 	return {};
 }
 
-QVector<Album> scanLibrary(const QString &root, const std::function<bool()> &cancelled, QStringList *skipped)
+QVector<Album> scanLibrary(const QString &root, const std::function<bool()> &cancelled, QStringList *skipped,
+	const QString &cachePath)
 {
 	// Album folders in walk order, each with its tracks; a disc folder's tracks go to its parent.
 	QStringList albumOrder;
 	QHash<QString, QVector<TrackEntry>> groups;
+	QHash<QString, FolderListing> tree;
 	QStringList pending = {QDir::cleanPath(root)};
 	while (!pending.isEmpty()) {
 		if (cancelled && cancelled())
@@ -372,6 +456,7 @@ QVector<Album> scanLibrary(const QString &root, const std::function<bool()> &can
 		}
 		QStringList folders, files;
 		listDirectory(directory, folders, files);
+		tree.insert(directory, {folders, files});
 		for (auto child = folders.crbegin(); child != folders.crend(); ++child)
 			pending.append(directory + QLatin1Char('/') + *child);
 		QStringList paths;
@@ -390,11 +475,33 @@ QVector<Album> scanLibrary(const QString &root, const std::function<bool()> &can
 			groups[albumFolder].append({path, disc.hasMatch() ? disc.captured(1).toInt() : 0});
 	}
 	// Albums are independent: reading them in parallel overlaps the file reads, as the Python app's thread pool does.
-	QVector<Album> albums = QtConcurrent::blockingMapped<QVector<Album>>(albumOrder, [&groups, &cancelled](const QString &folder) {
-		return loadAlbum(folder, groups.value(folder), cancelled);
-	});
+	// The cache is looked up and written on this thread only (a connection is tied to its thread).
+	std::optional<AlbumCache> cache;
+	if (!cachePath.isEmpty())
+		cache.emplace(cachePath);
+	const bool caching = cache && cache->isOpen();
+	const QStringList stamps = !caching ? QStringList() : QtConcurrent::blockingMapped<QStringList>(albumOrder,
+		[&groups, &tree, &cancelled](const QString &folder) { return albumStamp(folder, groups.value(folder), tree, cancelled); });
 	if (cancelled && cancelled())
 		return {};
+	QVector<Album> albums(albumOrder.size());
+	QVector<qsizetype> unread;
+	for (qsizetype index = 0; index < albumOrder.size(); ++index) {
+		if (!caching || !cache->load(albumOrder[index], stamps[index], albums[index]))
+			unread.append(index);
+	}
+	const QVector<Album> read = QtConcurrent::blockingMapped<QVector<Album>>(unread,
+		[&albumOrder, &groups, &cancelled](qsizetype index) {
+			return loadAlbum(albumOrder[index], groups.value(albumOrder[index]), cancelled);
+		});
+	if (cancelled && cancelled())
+		return {};
+	for (qsizetype position = 0; position < unread.size(); ++position) {
+		const qsizetype index = unread[position];
+		albums[index] = read[position];
+		if (caching && !albums[index].folder.isEmpty())
+			cache->store(albums[index], stamps[index]);
+	}
 	albums.erase(std::remove_if(albums.begin(), albums.end(), [](const Album &album) { return album.folder.isEmpty(); }), albums.end());
 	std::stable_sort(albums.begin(), albums.end(), [](const Album &first, const Album &second) {
 		const int byTitle = compareNatural(naturalKey(first.title), naturalKey(second.title));

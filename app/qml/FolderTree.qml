@@ -25,12 +25,16 @@ Item {
 	required property real edgeGap
 
 	readonly property var shapes: (controls.revision, controls.folderBrowser(folderTree.windowX, folderTree.width, folderTree.height,
-		folderTree.viewWidth, folderTree.topPadding, folderTree.edgeGap, folderTree.stripShare))
+		folderTree.viewWidth, folderTree.topPadding, folderTree.edgeGap, folderTree.stripShare, !Theme.scrollBars,
+		folderTree.rimInset))
+	// Set by the holder: where the list's rim sits inside the browser's sides, or NaN for the usual place.
+	property real rimInset: NaN
 	// 1 while the list scrolls (the scroll bar's strip shows), 0 while it fits; the change slides like the layout's
 	// (350 ms, InOutCubic). Not while the first folders load, so the browser starts as it should be.
 	readonly property int stripSlideMs: 350
 	property bool stripSlides: false
-	property real stripShare: folderTree.fits ? 0 : 1
+	// Android has no scroll bars on its lists (FolderBrowser without its side_bar), so no strip there either.
+	property real stripShare: folderTree.fits || !Theme.scrollBars ? 0 : 1
 	Behavior on stripShare {
 		enabled: folderTree.stripSlides
 		NumberAnimation { duration: folderTree.stripSlideMs; easing.type: Easing.InOutCubic }
@@ -269,7 +273,8 @@ Item {
 						mouse.accepted = false
 					}
 				}
-				onClicked: folderTree.folderChosen(row.filePath)
+				// Not the lift of a long press, which asked for the menu.
+				onClicked: if (!TouchPress.held) folderTree.folderChosen(row.filePath)
 				onDoubleClicked: (mouse) => {
 					if (!onArrowSlot(mouse.x))
 						tree.toggleExpanded(row.row)

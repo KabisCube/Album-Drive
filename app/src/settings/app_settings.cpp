@@ -44,23 +44,29 @@ AppSettings::AppSettings(QObject *parent)
 void AppSettings::setLibraryRoot(const QString &folder)
 {
 	const QString cleaned = QDir::cleanPath(folder);
-	if (cleaned.isEmpty() || cleaned == m_libraryRoot)
+	// A root equal to the default (the last folder) is still saved, as Python's setValue does: otherwise it would
+	// follow the last folder from the next start on.
+	if (cleaned.isEmpty() || (cleaned == m_libraryRoot && m_store.contains(kLibraryRootKey)))
 		return;
+	const bool changed = cleaned != m_libraryRoot;
 	m_libraryRoot = cleaned;
 	if (!m_libraryOverridden)
 		m_store.setValue(kLibraryRootKey, cleaned);
-	emit libraryRootChanged();
+	if (changed)
+		emit libraryRootChanged();
 }
 
 void AppSettings::setLastFolder(const QString &folder)
 {
 	const QString cleaned = QDir::cleanPath(folder);
-	if (cleaned.isEmpty() || cleaned == m_lastFolder)
+	if (cleaned.isEmpty() || (cleaned == m_lastFolder && m_store.contains(kLastFolderKey)))
 		return;
+	const bool changed = cleaned != m_lastFolder;
 	m_lastFolder = cleaned;
 	if (!m_libraryOverridden)
 		m_store.setValue(kLastFolderKey, cleaned);
-	emit lastFolderChanged();
+	if (changed)
+		emit lastFolderChanged();
 }
 
 void AppSettings::overrideLibrary(const QString &folder)

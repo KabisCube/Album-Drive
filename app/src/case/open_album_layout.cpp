@@ -33,7 +33,12 @@ constexpr double kCrampedSideRoom = 0.1;
 constexpr int kMinVisibleTracks = 4;
 constexpr double kMinTrackListWidth = 230.0;
 constexpr double kCoveredPaperMargin = 8.0;
+// open_case.track_list_border: the rim around the booklet's paper, narrower on Android.
+#ifdef Q_OS_ANDROID
+constexpr double kTrackListBorder = 8.0;
+#else
 constexpr double kTrackListBorder = 13.0;
+#endif
 constexpr double kTitleBandGap = -3.4;
 constexpr double kTrackScrollBarGap = 1.0;
 constexpr int kAlbumTitleFontBoost = 2;
@@ -248,7 +253,12 @@ Placement layoutRects(bool portrait, double progress, double width, double heigh
 		const double caseWidth = std::min({width - 2 * sideRoom,
 			availableHeight * kPortraitCaseHeightShare * kCaseWidth / kCaseHeight, kLargestCase});
 		const double caseHeight = caseWidth * kCaseHeight / kCaseWidth;
-		const double left = (width - caseWidth) / 2;
+		// The visible face is centred, and the booklet under it with it (the user's report: centring the case's
+		// widget, as the Python app does, left them off centre, the face sitting to one side in it).
+		const double widgetLeft = (width - caseWidth) / 2;
+		const QRectF widgetFace = visibleCaseFace(QRectF(widgetLeft, kTop - kCaseLift * lift, caseWidth, caseHeight),
+			presentationX, windowWidth);
+		const double left = widgetLeft + width / 2 - widgetFace.center().x();
 		const QRectF caseFace = visibleCaseFace(QRectF(left, kTop - kCaseLift * lift, caseWidth, caseHeight),
 			presentationX, windowWidth);
 		const double paperLeft = caseFace.left() - paperFace.insetLeft;
@@ -498,7 +508,10 @@ QVariantMap OpenAlbumLayout::nowPlayingCover(qreal coverX, qreal width, qreal co
 	// heightForWidth, with Python's round (halves to even).
 	const double height = std::max(kCoverLeastHeight, std::nearbyint(std::max(1.0, contentWidth) * kCaseHeight / kCaseWidth));
 	const QRectF contents(kCoverSideMargin, 0, contentWidth, coverHeight);
-	const QRectF caseRect = fittedCaseRect(contents, true);
+	// Centred on its own: fitted_case_rect leaves the room its shadow falls into on the left, which put the case
+	// right of the middle (the user's report).
+	QRectF caseRect = fittedCaseRect(contents, true);
+	caseRect.moveCenter(QPointF(contents.center().x(), caseRect.center().y()));
 	const double shift = controlOffset(coverX + caseRect.center().x(), windowWidth, caseDepth(caseRect.width())).x();
 	QRectF room = contents;
 	room.setHeight(room.width() * kWidestRoomTallness);

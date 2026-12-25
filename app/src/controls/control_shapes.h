@@ -51,8 +51,11 @@ public:
 	// shadow, body (undefined when pressed) and face as {svg, fillRule}, and iconRect, the whole-pixel square an icon of
 	// iconSize is drawn in. centerFlatFace: the transport buttons' shorter paint rect (button_paint_rect).
 	// maxDepth: the depth is capped there (a parent's maxThickness in Python: titleDepthCap on the title bar).
+	// growth: the capped depth is scaled by it while the button springs up from flat after appearing
+	// (thickness_growth; past 1 as the spring overshoots).
 	Q_INVOKABLE QVariantMap button(qreal windowX, qreal width, qreal height, qreal viewWidth, bool pressed,
-		bool centerFlatFace, qreal iconSize, qreal maxDepth = std::numeric_limits<qreal>::infinity()) const;
+		bool centerFlatFace, qreal iconSize, qreal maxDepth = std::numeric_limits<qreal>::infinity(),
+		qreal growth = 1) const;
 	// A slider knob (KnobIcon.paint) in a handle of handleWidth x handleHeight whose left edge is at windowX:
 	// shadow, body and face as {svg, fillRule}, in the handle's coordinates.
 	Q_INVOKABLE QVariantMap knob(qreal windowX, qreal handleWidth, qreal handleHeight, qreal viewWidth,
@@ -100,7 +103,7 @@ public:
 	// {svg, fillRule, filled, strokeWidth}; strokeWidth is -1 for pieces that are only filled.
 	Q_INVOKABLE QVariantList icon(const QString &name) const;
 	// window_frame.frame_paths: the app's own window frame around its content opening, as {face, body} (even-odd
-	// {svg, fillRule}). The opening's top is titleHeight below the window's top right of titleLeft and besideTop to its
+	// {svg, fillRule}), and the opening alone (opening, empty while the frame is too narrow for one). The opening's top is titleHeight below the window's top right of titleLeft and besideTop to its
 	// left; it ends at footerTop (NaN: a frame band above the window's bottom) and runs between leftColumnRight and
 	// rightColumnLeft (NaN: the frame bands at the window's sides). depth is the surface depth; radius the opening's
 	// rounding; outerRadius the window's own corners' (0: square, as Python's frame is; the rewrite rounds them).
@@ -183,9 +186,12 @@ public:
 	// The search bar (FolderSearchBar) rests beside the logo, where Python's settings button is (user's design):
 	// searchLeft is its left edge, centred like the scroll bar, searchFaceLeft its face's left edge, and searchWidth
 	// its width when open, unrolled over the logo to the list's right edge (BROWSER_PADDING from the browser's right
-	// edge, as Python's). listBottom is the list's resting bottom.
+	// edge, as Python's; with rightLikeLeft, the left rim's gap). listBottom is the list's resting bottom.
+	// rimInset, when given: the list's rim sits that far inside the browser's left and right edges (negative:
+	// outside them), whatever the strip (Android's compact page lines its well up with the frame's opening).
 	Q_INVOKABLE QVariantMap folderBrowser(qreal windowX, qreal width, qreal height, qreal viewWidth,
-		qreal topPadding, qreal edgeGap, qreal stripShare) const;
+		qreal topPadding, qreal edgeGap, qreal stripShare,
+		bool rightLikeLeft = false, qreal rimInset = std::numeric_limits<qreal>::quiet_NaN()) const;
 	// FolderSearchBar unrolled to outerWidth (from the closed width to the open one), in a bar height tall: a button's
 	// face, body and shadow (see button), faceRect; iconRect and clearRect, the search or collapse icon's and the
 	// clear icon's rects, in the face's left and right squares iconCell and clearCell; fieldRect, the text field's rect

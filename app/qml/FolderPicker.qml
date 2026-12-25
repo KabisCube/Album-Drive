@@ -83,7 +83,7 @@ FramedWindow {
 				: "Cannot open this folder. You may not have permission to read it."
 			picker.selectable = false
 		}
-		picker.topRow = 0
+		picker.scrollTo(0)
 		pathField.text = folderListing.shownPath(folder)
 	}
 	// go_to_typed_path: false when the typed path is no folder.
@@ -231,15 +231,29 @@ FramedWindow {
 	readonly property real listHeight: Math.max(0, picker.listBottom - picker.listTop)
 	// The scroll bar beside the rows once they need one. ScrollPerItem: the last page holds the rows that fit.
 	readonly property var layout: {
-		const needsBar = picker.names.length * picker.rowHeight > picker.listHeight
+		// Android has no scroll bars on its lists (ScrollShadowInstaller: ScrollBarAlwaysOff).
+		const needsBar = !picker.touchScrolls && picker.names.length * picker.rowHeight > picker.listHeight
 		const viewWidth = needsBar ? Math.max(0, picker.innerWidth - picker.scrollBarWidth) : picker.innerWidth
 		const fitting = Math.max(1, Math.floor(picker.listHeight / picker.rowHeight))
 		return {viewWidth: viewWidth, maximum: Math.max(0, picker.names.length - fitting), pageStep: fitting}
 	}
 	function scrollTo(row) {
 		picker.topRow = Math.max(0, Math.min(picker.layout.maximum, row))
+		if (picker.touchScrolls)
+			picker.pixelScroll = Math.min(picker.topRow * picker.rowHeight, picker.pixelMaximum)
 	}
 	onLayoutChanged: picker.scrollTo(picker.topRow)
+	// On Android a finger scrolls the list by the pixel (touch_input.TouchGestures, ScrollPerPixel); the top row is then
+	// the one at the list's top edge.
+	readonly property bool touchScrolls: Qt.platform.os === "android"
+	property real pixelScroll: 0
+	readonly property real pixelMaximum: Math.max(0, picker.names.length * picker.rowHeight - picker.listHeight)
+	onPixelMaximumChanged: if (picker.pixelScroll > picker.pixelMaximum) picker.scrollPixelsTo(picker.pixelMaximum)
+	function scrollPixelsTo(pixel) {
+		picker.pixelScroll = Math.max(0, Math.min(picker.pixelMaximum, pixel))
+		picker.topRow = Math.min(picker.layout.maximum, Math.floor(picker.pixelScroll / picker.rowHeight))
+	}
+	readonly property real shownScroll: picker.touchScrolls ? picker.pixelScroll : picker.topRow * picker.rowHeight
 
 	Item {
 		id: listView
@@ -250,7 +264,7 @@ FramedWindow {
 		height: picker.listHeight
 		clip: true
 		Column {
-			y: -picker.topRow * picker.rowHeight
+			y: -picker.shownScroll
 			Repeater {
 				model: picker.names
 				delegate: Item {
@@ -322,7 +336,7 @@ FramedWindow {
 			width: listView.width
 			height: Math.min(picker.fadeHeight, Math.floor(listView.height / 4))
 			atBottom: false
-			shown: picker.topRow > 0
+			shown: picker.shownScroll > 0
 			color: Theme.background
 		}
 		EdgeFade {
@@ -333,13 +347,18 @@ FramedWindow {
 			width: listView.width
 			height: fadeHeight
 			atBottom: true
-			shown: picker.topRow < picker.layout.maximum
+			shown: picker.touchScrolls ? picker.pixelScroll < picker.pixelMaximum : picker.topRow < picker.layout.maximum
 			color: Theme.background
+		}
+		TouchFlick {
+			position: picker.pixelScroll
+			maximum: picker.pixelMaximum
+			onMoved: (value) => picker.scrollPixelsTo(value)
 		}
 	}
 	TrackScrollBar {
 		objectName: "scrollBar"
-		visible: picker.layout.maximum > 0
+		visible: !picker.touchScrolls && picker.layout.maximum > 0
 		x: listView.x + listView.width
 		y: listView.y
 		width: picker.scrollBarWidth

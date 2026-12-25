@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import "SettingsCatalog.js" as Catalog
 import "ListeningText.js" as ListeningText
 
@@ -92,7 +93,9 @@ FramedPage {
 	// CONTROL_MAX_WIDTH; the button spacing in the action row (6).
 	readonly property real tabColumnPadding: settings.frameBand
 	readonly property real actionFrameGap: settings.frameBand
-	readonly property real stripWidth: 60
+	// The right band widens to hold the page's scroll bar (ScrollStrip); Android has no scroll bars, so its band
+	// stays a frame band and the page reaches it (the user's choice).
+	readonly property real stripWidth: !Theme.scrollBars ? settings.frameBand : 60
 	readonly property real formMargin: 16
 	readonly property real settingIndent: 16
 	readonly property real fieldGap: 16
@@ -131,7 +134,9 @@ FramedPage {
 			Theme.interfaceBold)))
 	readonly property real compactBelowWidth: settings.contentLeft + settings.stripWidth + settings.wideTabButtonWidth
 		+ 2 * settings.tabColumnPadding + settings.compactPageMinWidth + settings.stripWidth
-	readonly property bool compact: Qt.platform.os === "android" || settings.width < settings.compactBelowWidth
+	// On Android it follows the screen's orientation, as the main window does (portrait compact, landscape not).
+	readonly property bool compact: Qt.platform.os === "android" ? settings.height > settings.width
+		: settings.width < settings.compactBelowWidth
 	property bool pageShown: false
 	readonly property bool listAlone: settings.compact && !settings.pageShown
 	onCompactChanged: settings.pageShown = !settings.compact
@@ -253,7 +258,7 @@ FramedPage {
 		settings.width - settings.stripWidth - settings.pageLeft, settings.pageBottom - settings.titleBarHeight)
 
 	// ---- The tabs: a column of buttons, the open one highlighted (mark_current_tab), Restore defaults below ----
-	readonly property var tabs: Catalog.tabs({showsDisplay: Qt.platform.os !== "android",
+	readonly property var tabs: Catalog.tabs({showsDisplay: true,
 		showsWindow: Qt.platform.os !== "android"})
 	property int currentTab: 0
 	// The tab list (tab_scroll's viewport): the buttons one under another, scrolled by the wheel (TopSnap) and the
@@ -329,11 +334,17 @@ FramedPage {
 			}
 			singleStep: settings.scrollStep
 			pageStep: tabView.height
-			held: tabScrollBar.held
+			held: tabScrollBar.held || tabTouch.busy
 			onScrollRequested: (value) => {
 				if (!(tabSnap.settling && settings.wantedTabScroll >= 0))
 					settings.scrollTabsTo(value)
 			}
+		}
+		TouchFlick {
+			id: tabTouch
+			position: settings.tabScroll
+			maximum: settings.tabScrollMaximum
+			onMoved: (value) => settings.scrollTabsTo(value)
 		}
 	}
 	// The tab strip's bar, centred in the strip, its knob's face resting the end gap inside the list at both ends (as
@@ -341,7 +352,7 @@ FramedPage {
 	TrackScrollBar {
 		id: tabScrollBar
 		objectName: "tabScrollBar"
-		visible: settings.tabsOverflow && !settings.compact
+		visible: Theme.scrollBars && settings.tabsOverflow && !settings.compact
 		readonly property real endReach: settings.barMetrics.endGap - settings.barMetrics.knobFaceInset
 		width: settings.barMetrics.width
 		x: settings.contentLeft + controls.pythonRound(settings.stripWidth / 2 - width / 2)
@@ -565,6 +576,19 @@ FramedPage {
 		height: settings.page.height
 		color: Theme.panel
 		clip: true
+		// Cut to the frame's rounded opening, not to its square bounds, so no corner shows over the rim.
+		layer.enabled: settings.cutsToOpening
+		layer.effect: MultiEffect {
+			maskEnabled: true
+			maskSource: pageViewCut
+			maskThresholdMin: 0.5
+			maskSpreadAtMin: 1
+		}
+		OpeningCut {
+			id: pageViewCut
+			opening: settings.openingShape
+			offset: Qt.point(pageView.x, pageView.y)
+		}
 		property real scroll: 0
 		readonly property real maximum: Math.max(0, Math.round((settings.pageForm?.implicitHeight ?? 0) - pageView.height))
 		function scrollTo(value) {
@@ -671,12 +695,18 @@ FramedPage {
 			bands: settings.pageForm?.snapBands ?? []
 			singleStep: settings.scrollStep
 			pageStep: pageView.height
-			held: pageScrollBar.held
+			held: pageScrollBar.held || pageTouch.busy
 			// A settle while a remembered scroll waits for its page is left out: the page is still too short.
 			onScrollRequested: (value) => {
 				if (!(pageSnap.settling && settings.wantedPageScroll >= 0))
 					pageView.scrollTo(value)
 			}
+		}
+		TouchFlick {
+			id: pageTouch
+			position: pageView.scroll
+			maximum: pageView.maximum
+			onMoved: (value) => pageView.scrollTo(value)
 		}
 	}
 	// ScrollStrip: the page's scroll bar on the right band, centred between the page and the window's edge, its
@@ -685,7 +715,9 @@ FramedPage {
 	TrackScrollBar {
 		id: pageScrollBar
 		objectName: "pageScrollBar"
-		visible: settings.listAlone ? settings.tabsOverflow : pageView.visible && pageView.maximum > 0
+		// Android has no scroll bars (the page strip is the app frame's, ScrollBarAlwaysOff); a finger scrolls.
+		visible: Theme.scrollBars
+			&& (settings.listAlone ? settings.tabsOverflow : pageView.visible && pageView.maximum > 0)
 		readonly property real endReach: settings.barMetrics.endGap - settings.barMetrics.knobFaceInset
 		width: settings.barMetrics.width
 		x: settings.width - controls.pythonRound(settings.stripWidth / 2 + width / 2)
@@ -1291,8 +1323,13 @@ FramedPage {
 		function onProgress(percent) {
 			settings.updateNote = "Downloading… " + percent + "%"
 		}
-		// finish_update: the app restarts into the new version.
+		// finish_update: the app restarts into the new version; on Android the installer has it, and asks.
 		function onInstalled() {
+			if (Qt.platform.os === "android") {
+				settings.updateBusy = false
+				settings.updateNote = "Finish the update in the installer."
+				return
+			}
 			settings.restartRequested = true
 			settings.accept()
 		}

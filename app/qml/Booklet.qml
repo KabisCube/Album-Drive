@@ -16,6 +16,8 @@ Item {
 	// Whether this is the open album's booklet, which takes clicks; a closing one does not.
 	property bool current: true
 	signal trackChosen(int index)
+	// A long press on the booklet (windowPoint in the window).
+	signal menuRequested(point windowPoint)
 
 	// open_case.py: REVEAL_MS, PAPER_DELAY_MS and PAPER_FADE_SPEED.
 	readonly property int revealMs: 420
@@ -261,5 +263,13 @@ Item {
 		paperColors: booklet.paperColors
 		windowX: booklet.windowX + x
 		onTrackChosen: (index) => booklet.trackChosen(index)
+	}
+
+	// A finger's press is taken by the booklet's and the tracks' mouse areas, so the album view's MenuPress under the
+	// booklet never sees a long press here; this one, over them, only listens. A right click passes the mouse areas
+	// and reaches the album view's.
+	MenuPress {
+		rightClicks: false
+		onRequested: (windowPoint) => booklet.menuRequested(windowPoint)
 	}
 }

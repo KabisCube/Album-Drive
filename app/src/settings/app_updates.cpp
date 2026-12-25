@@ -14,7 +14,13 @@
 #include <QRegularExpression>
 #include <QSysInfo>
 #include <QTemporaryFile>
+#include <QStandardPaths>
 #include <QThread>
+
+#ifdef Q_OS_ANDROID
+#include <QJniEnvironment>
+#include <QJniObject>
+#endif
 
 #ifndef Q_OS_ANDROID
 #include <mz.h>
@@ -72,7 +78,8 @@ AppUpdates::AppUpdates(QObject *parent)
 
 bool AppUpdates::canInstall() const
 {
-#ifdef ALBUM_DRIVE_SELF_UPDATE
+	// can_install_updates: Android's installer installs any build's update (it refuses one signed with another key).
+#if defined(ALBUM_DRIVE_SELF_UPDATE) || defined(Q_OS_ANDROID)
 	return true;
 #else
 	return false;
@@ -150,10 +157,15 @@ QVariant AppUpdates::newestRelease(const QByteArray &releases, const QString &cu
 QString AppUpdates::installArchive(const QString &archive, const QString &root)
 {
 #ifdef Q_OS_ANDROID
-	// Android installs the APK through its installer (not ported yet).
-	Q_UNUSED(archive);
+	// install_on_android: the APK goes to Android's installer (android/src/org/albumdrive/AppUpdates.java), which then
+	// asks to install it.
 	Q_UNUSED(root);
-	return QStringLiteral("Updates are installed by Android's installer.");
+	const QJniObject problem = QJniObject::callStaticObjectMethod("org/albumdrive/AppUpdates", "install",
+		"(Ljava/lang/String;)Ljava/lang/String;", QJniObject::fromString(archive).object<jstring>());
+	QJniEnvironment environment;
+	if (environment.checkAndClearExceptions())
+		return QStringLiteral("The installer could not be reached.");
+	return problem.isValid() ? problem.toString() : QStringLiteral("The installer could not be reached.");
 #else
 	const QDir rootFolder(root);
 	const QString rootInside = QDir::cleanPath(rootFolder.absolutePath()) + QLatin1Char('/');
@@ -322,9 +334,16 @@ void AppUpdates::install(const QVariantMap &release)
 		return;
 	if (m_network == nullptr)
 		m_network = new QNetworkAccessManager(this);
-	// The download goes into the app's folder (which an update writes to anyway), not the system's temporary folder.
+	// The download goes into the app's folder (which an update writes to anyway), not the system's temporary folder;
+	// on Android, whose app folder is read only, into the app's cache.
 	delete m_archive;
-	m_archive = new QTemporaryFile(QDir(installFolder()).filePath(kDownloadTemplate), this);
+#ifdef Q_OS_ANDROID
+	const QString downloadFolder = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+	QDir().mkpath(downloadFolder);
+#else
+	const QString downloadFolder = installFolder();
+#endif
+	m_archive = new QTemporaryFile(QDir(downloadFolder).filePath(kDownloadTemplate), this);
 	if (!m_archive->open()) {
 		emit failed(m_archive->errorString());
 		return;

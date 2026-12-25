@@ -13,6 +13,14 @@
 #include <algorithm>
 #include <cstdlib>
 
+#ifdef Q_OS_ANDROID
+#include <QJniEnvironment>
+#include <QJniObject>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPointer>
+#endif
+
 #ifdef ALBUM_DRIVE_MPRIS
 #include <QDBusAbstractAdaptor>
 #include <QDBusConnection>
@@ -42,6 +50,19 @@ QString shortHash(const QString &text)
 	return QString::fromLatin1(
 		QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha1).left(kHashBytes).toHex());
 }
+#ifdef Q_OS_ANDROID
+const char kBridgeClass[] = "org/albumdrive/MediaBridge";
+// The one DesktopMedia the Java side's commands go to.
+QPointer<DesktopMedia> androidMedia;
+
+// MediaBridge.command (called on Android's main thread): handed to the app's thread.
+void androidCommand(JNIEnv *, jclass, jstring name, jlong value)
+{
+	const QString command = QJniObject(name).toString();
+	if (DesktopMedia *media = androidMedia.data())
+		QMetaObject::invokeMethod(media, [media, command, value] { emit media->command(command, value); }, Qt::QueuedConnection);
+}
+#endif
 }  // namespace
 
 #ifdef ALBUM_DRIVE_MPRIS
@@ -156,6 +177,19 @@ DesktopMedia::~DesktopMedia()
 
 bool DesktopMedia::start()
 {
+#ifdef Q_OS_ANDROID
+	if (m_androidStarted)
+		return true;
+	const JNINativeMethod methods[] = {
+		{"command", "(Ljava/lang/String;J)V", reinterpret_cast<void *>(androidCommand)},
+	};
+	QJniEnvironment environment;
+	if (!environment.registerNativeMethods(kBridgeClass, methods, std::size(methods)))
+		return false;
+	androidMedia = this;
+	m_androidStarted = true;
+	return true;
+#endif
 #ifdef ALBUM_DRIVE_MPRIS
 	if (!m_service.isEmpty())
 		return true;
@@ -205,6 +239,9 @@ void DesktopMedia::update(const QVariantMap &state)
 	coverUrl();
 	if (playing() != wasPlaying)
 		positionMoved(m_positionMs);
+#ifdef Q_OS_ANDROID
+	sendAndroidState();
+#endif
 #ifdef ALBUM_DRIVE_MPRIS
 	if (m_service.isEmpty())
 		return;
@@ -230,16 +267,70 @@ void DesktopMedia::update(const QVariantMap &state)
 void DesktopMedia::positionMoved(qint64 positionMs)
 {
 	m_positionMs = std::max<qint64>(0, positionMs);
-	if (m_positionSeen && !m_service.isEmpty()) {
+	if (m_positionSeen && started()) {
 		const qint64 expected = m_lastPositionMs + (m_lastPlaying ? m_sinceLastPosition.elapsed() : 0);
-		if (std::llabs(m_positionMs - expected) > kJumpMs)
+		if (std::llabs(m_positionMs - expected) > kJumpMs) {
 			emit seeked(m_positionMs * kMicrosecondsPerMillisecond);
+#ifdef Q_OS_ANDROID
+			// sync_media after a seek: the session shows the new position.
+			sendAndroidState();
+#endif
+		}
 	}
 	m_positionSeen = true;
 	m_lastPositionMs = m_positionMs;
 	m_lastPlaying = playing();
 	m_sinceLastPosition.restart();
 }
+
+bool DesktopMedia::started() const
+{
+#ifdef Q_OS_ANDROID
+	return m_androidStarted;
+#else
+	return !m_service.isEmpty();
+#endif
+}
+
+void DesktopMedia::setSystemBars(const QColor &color)
+{
+#ifdef Q_OS_ANDROID
+	const QString name = color.name(QColor::HexRgb);
+	if (!m_androidStarted || name == m_systemBars)
+		return;
+	m_systemBars = name;
+	QJniObject::callStaticMethod<void>(kBridgeClass, "setSystemBars", "(Ljava/lang/String;)V",
+		QJniObject::fromString(name).object<jstring>());
+#else
+	Q_UNUSED(color);
+#endif
+}
+
+#ifdef Q_OS_ANDROID
+// AndroidMedia.update: state, title, artist, album, cover (a file), duration and position (ms), sent when any of them
+// changed.
+void DesktopMedia::sendAndroidState()
+{
+	if (!m_androidStarted)
+		return;
+	QJsonObject state{{QStringLiteral("state"), m_state.value(QStringLiteral("state")).toString()}};
+	if (loaded()) {
+		coverUrl();
+		state.insert(QStringLiteral("title"), m_state.value(QStringLiteral("title")).toString());
+		state.insert(QStringLiteral("artist"), m_state.value(QStringLiteral("artist")).toString());
+		state.insert(QStringLiteral("album"), m_state.value(QStringLiteral("album")).toString());
+		state.insert(QStringLiteral("cover"), m_coverPath);
+		state.insert(QStringLiteral("duration"), durationMs());
+		state.insert(QStringLiteral("position"), m_positionMs);
+	}
+	const QString text = QString::fromUtf8(QJsonDocument(state).toJson(QJsonDocument::Compact));
+	if (text == m_androidState)
+		return;
+	m_androidState = text;
+	QJniObject::callStaticMethod<void>(kBridgeClass, "receive", "(Ljava/lang/String;)V",
+		QJniObject::fromString(text).object<jstring>());
+}
+#endif
 
 bool DesktopMedia::playing() const
 {

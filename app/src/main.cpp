@@ -23,6 +23,7 @@
 #include "playback/playback.h"
 #include "settings/app_settings.h"
 #include "settings/app_updates.h"
+#include "settings/error_log.h"
 #include "settings/first_run_examples.h"
 #include "settings/ui_scale.h"
 #include "stats/listening_stats.h"
@@ -31,6 +32,7 @@
 #include "theme/theme_fade.h"
 #include "interface_font.h"
 #include "user_input.h"
+#include "keyboard_pan.h"
 #include "window_place.h"
 #include "wheel_log.h"
 
@@ -69,6 +71,8 @@ int main(int argc, char **argv)
 	QGuiApplication app(argc, argv);
 	QGuiApplication::setApplicationName(QStringLiteral("Album Drive"));
 	QGuiApplication::setApplicationVersion(QStringLiteral(ALBUM_DRIVE_VERSION));
+	// install_error_log: errors.log and crash.log in the logs folder beside the program (app/build/logs for a build).
+	ErrorLog::install(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("logs")));
 
 	QCommandLineParser parser;
 	parser.addHelpOption();
@@ -88,6 +92,9 @@ int main(int argc, char **argv)
 	const QCommandLineOption frameOption(QStringLiteral("frame"),
 		QStringLiteral("For this run only: the app's own window frame (app) or the system's (system)."), QStringLiteral("app|system"));
 	parser.addOption(frameOption);
+	const QCommandLineOption touchLayoutOption(QStringLiteral("touch-layout"),
+		QStringLiteral("For checks: lay out as on Android, without scroll bars (Theme.scrollBars off)."));
+	parser.addOption(touchLayoutOption);
 #ifdef ALBUM_DRIVE_RELEASES_OPTION
 	const QCommandLineOption releasesOption(QStringLiteral("releases"),
 		QStringLiteral("Read the release list for Check for updates from this address instead of GitHub (for checks)."),
@@ -167,6 +174,7 @@ int main(int argc, char **argv)
 	// Made before the engine, so they outlive the window that uses them.
 	// Anything pressed, turned or touched (restoring the last run's place stops at once).
 	UserInput userInput;
+	KeyboardPan keyboardPan;
 	// The system's media controls (MPRIS on Linux). Without a screen there is no desktop to show them, and the
 	// development checks stay off the bus but for the route that checks them.
 	DesktopMedia desktopMedia(&artworks);
@@ -220,12 +228,14 @@ int main(int argc, char **argv)
 	engine.rootContext()->setContextProperty(QStringLiteral("driveFolder"), parser.value(driveOption));
 	engine.rootContext()->setContextProperty(QStringLiteral("driveFrames"), parser.isSet(framesOption));
 	engine.rootContext()->setContextProperty(QStringLiteral("driveRoute"), parser.value(routeOption));
+	engine.rootContext()->setContextProperty(QStringLiteral("touchLayoutForced"), parser.isSet(touchLayoutOption));
 	// The volume the last run ended with (PlayerWindow: volume, VOLUME_DEFAULT), through audio_levels.volume_gain's
 	// square-law taper; silent in the development checks.
 	const double volumeShare = std::clamp(settings.value(QStringLiteral("volume"), kDefaultVolumePercent).toDouble(),
 		0.0, double(kFullVolumePercent)) / kFullVolumePercent;
 	playback.setVolume(parser.isSet(driveOption) ? 0 : volumeShare * volumeShare);
 	engine.rootContext()->setContextProperty(QStringLiteral("userInput"), &userInput);
+	engine.rootContext()->setContextProperty(QStringLiteral("keyboardPan"), &keyboardPan);
 	engine.rootContext()->setContextProperty(QStringLiteral("desktopMedia"), &desktopMedia);
 	engine.rootContext()->setContextProperty(QStringLiteral("windowPlace"), &windowPlace);
 	engine.rootContext()->setContextProperty(QStringLiteral("appUpdates"), &appUpdates);

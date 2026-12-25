@@ -34,6 +34,9 @@ Item {
 	property real letteringLeft: NaN
 	// Where its baseline is in the window (the holder's logo's), or NaN to centre it down.
 	property real letteringBaseline: NaN
+	// The frame's opening, to cut the page laid in it to its rounded corners (OpeningCut).
+	readonly property var openingShape: frame.openingShape
+	readonly property bool cutsToOpening: page.appFrame && frame.hasOpening
 	// The title bar: as tall as the holder's title band beside its logo, so the title fits above the opening.
 	property real titleBarHeight: 32
 

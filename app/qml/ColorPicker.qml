@@ -151,7 +151,8 @@ FramedWindow {
 	readonly property real viewHeight: Math.max(0, picker.actionsTop - picker.spacing - picker.top)
 	// QScrollArea (widgetResizable): the body is at least its hint tall; the bar shows only when it does not fit.
 	readonly property bool scrolls: picker.bodyHint > picker.viewHeight
-	readonly property real bodyWidth: Math.max(0, picker.innerWidth - (picker.scrolls ? picker.scrollBarWidth : 0))
+	readonly property bool barShown: Theme.scrollBars && picker.scrolls
+	readonly property real bodyWidth: Math.max(0, picker.innerWidth - (picker.barShown ? picker.scrollBarWidth : 0))
 	readonly property real bodyHeight: Math.max(picker.bodyHint, picker.viewHeight)
 	readonly property int scrollMaximum: Math.max(0, Math.ceil(picker.bodyHeight - picker.viewHeight))
 	property int scroll: 0
@@ -366,10 +367,15 @@ FramedWindow {
 			pageStep: Math.max(1, picker.viewHeight)
 			onScrollRequested: (value) => picker.scrollTo(value)
 		}
+		TouchFlick {
+			position: picker.scroll
+			maximum: picker.scrollMaximum
+			onMoved: (value) => picker.scrollTo(value)
+		}
 	}
 	TrackScrollBar {
 		objectName: "scrollBar"
-		visible: picker.scrolls
+		visible: picker.barShown
 		x: view.x + view.width
 		y: view.y
 		width: picker.scrollBarWidth

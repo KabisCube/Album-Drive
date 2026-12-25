@@ -45,7 +45,8 @@ function tabs(options) {
 			{kind: "button", label: "First time setup", text: "Start", action: "firstTimeSetup"},
 			{kind: "button", label: "Root folder", text: "Choose", action: "chooseLibrary"},
 			{kind: "text", textId: "library"}]}]
-	// organize_settings: Display only where the UI scale can be set (ui_scale_supported, not Android), Window only
+	// organize_settings: Display only where the UI scale can be set (ui_scale_supported; the rewrite offers it on
+	// Android too, the user's request), Window only
 	// with the app's own frame available (window_frame.CUSTOM_FRAME_PLATFORMS).
 	if (options.showsDisplay)
 		general.push({title: "Display", rows: [

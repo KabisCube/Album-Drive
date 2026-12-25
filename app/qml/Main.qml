@@ -8,8 +8,20 @@ Window {
 	height: 800
 	// Shown once its last place is put back (restorePlace).
 	visible: false
-	// The app's own window frame (the default) or the system's (window_frame.SYSTEM_FRAME_KEY).
-	readonly property bool appFrame: !appSettings.systemWindowFrame
+	// The app's own window frame (the default) or the system's (window_frame.SYSTEM_FRAME_KEY). Android draws the
+	// app's frame too, for the desktop's look (the user's choice; Python's Android windows have none), but without
+	// window buttons, grips or moving the window (WindowFrame.movesWindow, WindowEdges).
+	readonly property bool appFrame: Qt.platform.os === "android" || !appSettings.systemWindowFrame
+	// A phone's screen (its shorter side under responsive.NARROW_WIDTH): the logo would take too much room, so it is
+	// left out and the settings button sits at the album view's top right; now playing is resizable there, starts
+	// collapsed and never grows past what leaves the folder list its least height (the user's design). Routes can
+	// force it on the desktop (smallScreenForced).
+	readonly property real phoneScreenSide: 640
+	property bool smallScreenForced: false
+	readonly property bool smallScreen: window.smallScreenForced
+		|| Math.min(Screen.width, Screen.height) < window.phoneScreenSide
+	// The split between now playing and the folder list is the compact layout's then too.
+	readonly property bool splitColumn: window.compact || window.smallScreen
 	flags: window.appFrame ? Qt.Window | Qt.FramelessWindowHint : Qt.Window
 	title: playback.trackTitle !== "" ? "Album Drive — " + playback.trackTitle : "Album Drive"
 	// With the app's frame the window is see-through, so its rounded corners show the desktop past them.
@@ -25,7 +37,9 @@ Window {
 	readonly property real headerHeight: 44
 	// The transport's rect, from reference-app/dump_controls.py: (8, 727, 1256, 67) in a 1280 x 800 window.
 	readonly property real transportLeft: 8
-	readonly property real transportRightMargin: 16
+	// Without scroll bars (Android) the right margin matches the left, so the bar is centred in the window (the
+	// desktop's wider right margin sits beside the albums' scroll bar band).
+	readonly property real transportRightMargin: Theme.scrollBars ? 16 : window.transportLeft
 	readonly property real transportBottomMargin: 6
 	// Without the app's frame the central widget's layout leaves 4 px under the transport (outer_layout's margins).
 	readonly property real systemTransportBottomMargin: 4
@@ -68,7 +82,12 @@ Window {
 	// compact layout. Without the app's frame the same pages slide, below the window's margin, and the albums take
 	// their whole page (arrange_title_area's compact_gap 0).
 	readonly property int narrowWindowWidth: 540
-	readonly property bool compact: window.width < window.narrowWindowWidth
+	// On Android the layout follows the screen's orientation instead (the user's request): portrait is always the
+	// compact layout and landscape never is, whatever the UI scale makes the window's width (at 0.75 a portrait
+	// phone is 548 wide, past narrowWindowWidth).
+	readonly property bool followsOrientation: Qt.platform.os === "android"
+	readonly property bool compact: window.followsOrientation ? window.height > window.width
+		: window.width < window.narrowWindowWidth
 	// AdaptiveWorkspace.page: "browser" or "library". It stays as it is when the window widens.
 	property string compactPage: "browser"
 	readonly property bool libraryPage: window.compact && window.compactPage === "library"
@@ -94,7 +113,7 @@ Window {
 			window.pageSlides = true
 		}
 		// Once the window's new size is all in (a resize sets its width and height one after the other).
-		if (window.compact)
+		if (window.splitColumn)
 			Qt.callLater(window.resetCompactSplit)
 	}
 	// AdaptiveWorkspace.arrange: the workspace runs from the frame band to WINDOW_MARGIN from the right, from the frame
@@ -120,8 +139,11 @@ Window {
 	readonly property real desktopSidebarWidth: Math.min(window.chosenSidebarWidth,
 		window.workspaceWidth * window.narrowSidebarShare)
 	readonly property real pageOffset: window.pageMix * (window.workspaceWidth + window.narrowPageGap)
+	// The compact file browser's page without scroll bars (Android): nothing needs the band the workspace leaves for
+	// them on the right, so the page reaches the frame's band there as it does on the left.
+	readonly property real compactSidebarWidening: window.appFrame && !Theme.scrollBars ? window.margin - window.frameBand : 0
 	readonly property rect sidebarPane: window.paneRect(Qt.rect(0, 0, window.desktopSidebarWidth, window.workspaceHeight),
-		Qt.rect(-window.pageOffset, 0, window.workspaceWidth, window.workspaceHeight))
+		Qt.rect(-window.pageOffset, 0, window.workspaceWidth + window.compactSidebarWidening, window.workspaceHeight))
 	readonly property rect libraryPane: window.paneRect(Qt.rect(window.desktopSidebarWidth + window.paneGap, 0,
 		Math.max(1, window.workspaceWidth - window.desktopSidebarWidth - window.paneGap), window.workspaceHeight),
 		Qt.rect(window.workspaceWidth + window.narrowPageGap - window.pageOffset, 0, window.workspaceWidth,
@@ -147,20 +169,52 @@ Window {
 	// Without the app's frame, the browser column's face (the splitter's contentsRect).
 	readonly property real browserColumnHeight: !window.appFrame ? window.browserColumnFace.height
 		: window.sidebarPane.height - window.frameBand
-		- (window.compact ? window.compactLogoGap : 0) - window.framedLogoHeight - window.sidebarSpacing
+		- (window.compact ? window.compactLogoGap : 0) - window.logoRoom + window.columnRaise
+	// The compact folders page of a small screen with no window buttons (Android): its title band holds nothing (no
+	// logo, the album count is on the other page), so now playing and the folder list start a frame band below the
+	// window's top instead (the user's request: no dead space above now playing).
+	readonly property real columnRaise: window.appFrame && window.compact && window.smallScreen && !window.titleButtonsShown
+		? Math.max(0, window.workspaceTop + window.compactLogoGap - window.frameBand) : 0
 	property real compactNowPlayingSize: 0
 	// Measured against the column the compact transport leaves, so a change of layout still sliding gives the same.
+	// A small screen starts it collapsed: the case would take too much room (the user's design).
 	function resetCompactSplit() {
+		window.compactSplitDragged = false
+		// A small screen (the user's design): the case at its full size when it and the folder list (its size hint)
+		// both fit, otherwise now playing starts collapsed, as the case would leave the list too little room.
+		if (window.smallScreen) {
+			const bothFit = window.browserColumnHeight - nowPlaying.fullHeight >= window.browserHintHeight
+			window.compactNowPlayingSize = bothFit ? nowPlaying.fullHeight : nowPlaying.leastHeight
+			return
+		}
 		const column = window.browserColumnHeight + transport.height - transport.compactHeight
 		window.compactNowPlayingSize = Math.round(column * window.compactNowPlayingShare)
 	}
+	// Until now playing's grip moves the split, a small screen keeps choosing between the full case and collapsed
+	// as the column or the case's size changes (the window's size, the system bars and the playing album arrive
+	// one after another), rather than leaving the case at a size between.
+	property bool compactSplitDragged: false
+	readonly property bool splitFollowsRoom: window.splitColumn && window.smallScreen && !window.compactSplitDragged
 	onBrowserColumnHeightChanged: {
-		if (window.compact)
+		if (window.splitFollowsRoom)
+			Qt.callLater(window.resetCompactSplit)
+		else if (window.splitColumn)
 			window.compactNowPlayingSize = Math.min(window.compactNowPlayingSize,
 				window.browserColumnHeight - window.browserHintHeight)
 	}
+	onSmallScreenChanged: {
+		if (window.splitColumn)
+			Qt.callLater(window.resetCompactSplit)
+	}
+	Connections {
+		target: nowPlaying
+		function onFullHeightChanged() {
+			if (window.splitFollowsRoom)
+				Qt.callLater(window.resetCompactSplit)
+		}
+	}
 	onSomethingPlayingChanged: {
-		if (window.somethingPlaying && window.compact)
+		if (window.somethingPlaying && window.splitColumn)
 			window.resetCompactSplit()
 	}
 	readonly property real compactNowPlayingHeight: Math.max(nowPlaying.leastHeight,
@@ -179,14 +233,16 @@ Window {
 	function setNowPlayingHeight(height) {
 		const limits = window.nowPlayingLimits()
 		const clamped = Math.max(limits.minimum, Math.min(limits.maximum, height))
-		if (window.compact)
+		if (window.splitColumn) {
 			window.compactNowPlayingSize = clamped
-		else
+			window.compactSplitDragged = true
+		} else
 			window.nowPlayingCoverLimit = clamped >= limits.maximum ? Infinity : clamped - nowPlaying.otherHeight
 	}
+	// Its handle is at its bottom (the user's design): dragging down makes it taller.
 	function dragNowPlaying(delta) {
 		settleAnimation.stop()
-		window.setNowPlayingHeight(nowPlaying.height - Math.round(delta))
+		window.setNowPlayingHeight(nowPlaying.height + Math.round(delta))
 	}
 	// Let go faster than NOW_PLAYING_FLICK_SPEED (px/s), it glides fully open or shut; let go with the case
 	// NOW_PLAYING_SNAP_SHUT px tall or less, it glides shut; otherwise it stays.
@@ -196,7 +252,7 @@ Window {
 		const limits = window.nowPlayingLimits()
 		let target
 		if (Math.abs(velocity) >= window.nowPlayingFlickSpeed)
-			target = velocity < 0 ? limits.maximum : limits.minimum
+			target = velocity > 0 ? limits.maximum : limits.minimum
 		else if (nowPlaying.coverHeight > 0 && nowPlaying.cover.caseRect.height <= window.nowPlayingSnapShut)
 			target = limits.minimum
 		else
@@ -255,8 +311,12 @@ Window {
 	readonly property rect titleButtonFace: window.titleFirstButton.faceRect
 	// The header ends the controls' gap before the first window button's face (user's choice; Python leaves about
 	// 15 px there).
-	readonly property real headerRight: window.titleFirstButtonX + window.titleFirstButton.restingFaceRect.x
-		- albumHeader.controlGap + window.controlHeadroom
+	// Without window buttons (Android) it ends the gap before the settings button there (a small screen), or before
+	// the frame band.
+	readonly property bool titleButtonsShown: window.appFrame && windowFrame.movesWindow
+	readonly property real headerRight: (window.settingsInHeader ? settingsButton.x + window.controlHeadroom
+		: window.titleButtonsShown ? window.titleFirstButtonX + window.titleFirstButton.restingFaceRect.x
+		: window.width - window.frameBand) - albumHeader.controlGap + window.controlHeadroom
 	// The header holds only the album count now (its controls are in the album grid's menu), which hides when it
 	// does not fit, so the bar never wraps, and it keeps the bar's own height (the user's choice).
 	// The header spans the bar as it shows, from the window's top edge to where the frame's face opens (the bar's
@@ -264,7 +324,14 @@ Window {
 	// user's choice).
 	readonly property real headerTop: 0
 	// fit_title_bar: the bar's own height (the header fits in it now).
-	readonly property real framedTitleHeight: window.titleBarHeight
+	// On a small screen it is tall enough for the settings button's face, a frame band above and below it, besides
+	// the frame's thickness under it.
+	// A small screen's settings button sits in the album header only where the media controls have no room for it.
+	readonly property bool settingsInHeader: window.smallScreen && !transport.places.settingsShown
+	readonly property real framedTitleHeight: window.settingsInHeader
+		? Math.max(window.titleBarHeight, settingsButton.faceHeight + 2 * window.frameBand
+			+ Math.ceil((controls.revision, controls.surfaceDepth())))
+		: window.titleBarHeight
 	// WindowFrame's beside_top: the frame's band around the merged logo ends its background's height below its top.
 	readonly property real framedLogoBottom: logo.y + logo.shapes.backgroundHeight
 	readonly property real framedGridRightMargin: 16
@@ -282,12 +349,13 @@ Window {
 	property string playingKey: ""
 
 	Component.onCompleted: {
+		desktopMedia.setSystemBars(window.systemBarsColor)
 		window.checkFirstRun()
 		window.restorePlace()
 		// The interface's sounds load now (prepare_button_sounds, prepare_case_sounds), so the first press clicks.
 		Sounds.prepare()
 		themeColors.configure(Theme.savedColors, Theme.dynamicTheme, Theme.themeBrightness, Theme.themeFadeSeconds)
-		if (window.compact)
+		if (window.splitColumn)
 			window.resetCompactSplit()
 		factory.setView(window.width, window.height)
 		if (!window.firstRunNeeded)
@@ -379,6 +447,20 @@ Window {
 		appSettings.libraryRoot = root
 		window.closeAlbum()
 		window.openFolder(selected)
+	}
+	// Android's all-files access granted while the app runs (the first start asks for it over the app): the folders
+	// and albums are read again as the app comes back, since what was read before was read without it.
+	property bool allFilesAccess: folderListing.allFilesAccess()
+	Connections {
+		target: Qt.application
+		function onStateChanged() {
+			if (Qt.application.state !== Qt.ApplicationActive || window.allFilesAccess || !folderListing.allFilesAccess())
+				return
+			window.allFilesAccess = true
+			folders.reload()
+			if (albums.folder !== "")
+				albums.scan(albums.folder)
+		}
 	}
 	// open_library_when_reachable: a saved music folder opens once it answers. A network share may be asleep or
 	// offline, so the check runs in the background (FolderProbe) and retries, waiting twice as long each time (5 s
@@ -510,7 +592,8 @@ Window {
 			// The title written as the logo is, where the logo is; the title bar as tall as the band beside the logo.
 			letteringRect: Qt.rect(window.frameBand, logo.y, logo.width, logo.height)
 			letteringCenter: logo.letteringCenter
-			letteringLeft: logo.x + logo.inkLeft
+			// The logo's resting place (compact, the logo slides away with the folders' page).
+			letteringLeft: window.frameBand + logo.inkLeft
 			letteringBaseline: logo.y + logo.shownBaseline
 			titleBarHeight: Math.max(window.framedLogoBottom, window.framedTitleHeight)
 			// apply_settings: a new library root opens once it answers (unless it is the one being waited for).
@@ -693,6 +776,9 @@ Window {
 		function onNextEnabledChanged() { window.syncMedia() }
 	}
 	readonly property real fullVolumePercent: 100
+	// set_system_bars (Android): the status and navigation bars in the background colour, as it fades too.
+	readonly property color systemBarsColor: Theme.background
+	onSystemBarsColorChanged: desktopMedia.setSystemBars(window.systemBarsColor)
 	Connections {
 		target: desktopMedia
 		function onCommand(name, value) {
@@ -1012,7 +1098,7 @@ Window {
 	// its lettering centred on the file browser's list (PlayerWindow.center_logo_on_browser).
 	Logo {
 		id: logo
-		visible: window.sidebarShown
+		visible: window.sidebarShown && !window.smallScreen
 		x: window.sidebarPane.x
 		y: window.sidebarPane.y + (window.appFrame && window.compact ? window.compactLogoGap : 0)
 		width: window.sidebarPane.width
@@ -1021,13 +1107,16 @@ Window {
 		raised: !window.appFrame
 		windowX: x
 		viewWidth: window.width
-		// PlayerWindow.center_logo_on_browser: over the folder rows' middle, but never over the settings button.
-		letteringCenter: Math.max(folderTree.x + folderTree.viewport.x + Math.floor(folderTree.viewport.width / 2) - x,
-			Math.ceil(settingsButton.x + settingsButton.width - x + bounds.width / 2))
+		// PlayerWindow.center_logo_on_browser: over the folder rows' middle, but never over the settings button where
+		// it sits beside the logo (on a small screen it is at the album view's top right, and the logo is hidden; the
+		// settings page writes its title where the logo's lettering is).
+		readonly property real browserMiddle: folderTree.x + folderTree.viewport.x + Math.floor(folderTree.viewport.width / 2) - x
+		letteringCenter: window.smallScreen ? logo.browserMiddle
+			: Math.max(logo.browserMiddle, Math.ceil(settingsButton.x + settingsButton.width - x + bounds.width / 2))
 		// Part of the title bar (WindowFrame.merge_widget) on the desktop: it moves the window too.
 		MouseArea {
 			anchors.fill: parent
-			enabled: window.appFrame && !window.compact
+			enabled: window.appFrame && !window.compact && windowFrame.movesWindow
 			onPressed: window.startSystemMove()
 			onDoubleClicked: windowFrame.toggleMaximized()
 		}
@@ -1057,24 +1146,31 @@ Window {
 		FilledPath { pathData: window.browserColumnSurface.face; fill: Theme.background }
 	}
 	readonly property int surfaceBodyDarker: 125
+	// The sidebar's column's top: below the logo (the app frame), or the browser column's face.
+	readonly property real sidebarColumnTop: window.appFrame ? logo.y + window.logoRoom - window.columnRaise
+		: window.browserColumnFace.y
+	// The logo and the spacing below it, or nothing where it is left out.
+	readonly property real logoRoom: window.smallScreen ? 0 : window.framedLogoHeight + window.sidebarSpacing
 
 	FolderTree {
 		id: folderTree
-		// The app frame: the sidebar's column below the logo, down to now playing or the workspace's bottom.
+		// The app frame: the sidebar's column below the logo, or below now playing while something plays (now playing
+		// above the file browser, the user's design): its well starts where the panel ends, listGap below the title's
+		// letters, the heading centred between. Its well ends level with the albums' area, at the pane's bottom
+		// (user's choice).
 		visible: window.sidebarShown
 		x: window.appFrame ? window.sidebarPane.x : window.browserColumnFace.x
-		y: window.appFrame ? logo.y + logo.height + window.sidebarSpacing : window.browserColumnFace.y
+		y: window.somethingPlaying ? nowPlaying.y + nowPlaying.height - topPadding : window.sidebarColumnTop
 		width: window.appFrame ? window.sidebarPane.width : window.browserColumnFace.width
-		// With the app's frame, above now playing the list's empty room at the bottom reaches into the panel, so the
-		// list ends the panel's listGap above the case's face, the heading centred between (user's choice). With
-		// nothing playing, the list's well ends level with the albums' area, at the pane's bottom (user's choice).
-		height: (window.appFrame
-			? (window.somethingPlaying ? nowPlaying.y + nowPlaying.caseFaceTop - nowPlaying.listGap
-				+ controls.browserBottomPadding
-				: window.sidebarPane.y + window.sidebarPane.height + controls.browserBottomPadding)
-			: (window.somethingPlaying ? nowPlaying.y : window.browserColumnFace.y + window.browserColumnFace.height)) - y
+		height: (window.appFrame ? window.sidebarPane.y + window.sidebarPane.height + controls.browserBottomPadding
+			: window.browserColumnFace.y + window.browserColumnFace.height) - y
 		windowX: x
 		viewWidth: window.width
+		// Android's compact page (no scroll bars): the well as far from the window's sides as the albums' (the frame's
+		// opening face, window_frame's unpushed edge), the user's request.
+		readonly property real frameDepth: (controls.revision, controls.surfaceDepth())
+		readonly property real openingFaceEdge: (window.frameBand - frameDepth) / (1 - 2 * frameDepth / window.width)
+		rimInset: window.appFrame && window.compact && !Theme.scrollBars ? openingFaceEdge - window.frameBand : NaN
 		// The sidebar's pane rests at the frame band (it slides from there in the compact layout).
 		// Without the app's frame the strip is measured from the browser column's own edge.
 		edgeGap: window.appFrame ? window.frameBand : 0
@@ -1084,8 +1180,11 @@ Window {
 		readonly property real letteringGap: logo.y + logo.letteringTop
 			- (window.compact ? window.framedTitleHeight - window.titlePanelPadding : 0)
 		readonly property real belowLogo: y - (logo.y + logo.height)
-		topPadding: window.appFrame ? Math.max(Math.ceil((controls.revision, controls.surfaceDepth())), Math.round(logo.letteringBottom
-			+ letteringGap - Math.ceil(logo.shadowBottom) - belowLogo)) : window.browserPadding
+		// Under now playing the well starts at the panel's end: no more room above it than the thickness needs.
+		readonly property real leastTopPadding: Math.ceil((controls.revision, controls.surfaceDepth()))
+		topPadding: !window.appFrame ? window.browserPadding : window.somethingPlaying || window.smallScreen ? leastTopPadding
+			: Math.max(leastTopPadding, Math.round(logo.letteringBottom + letteringGap - Math.ceil(logo.shadowBottom)
+				- belowLogo))
 		onMenuRequested: (windowPoint, path) => window.showFolderMenu(windowPoint, path)
 		onFolderSelected: (path) => {
 			window.closeAlbum()
@@ -1113,19 +1212,34 @@ Window {
 		// button_paint_rect with centerFlatFace: the face's middle between the shadow's room and the paint rect's foot.
 		readonly property real faceMiddle: (window.buttonShadow + window.controlHeadroom
 			+ (height - window.buttonShadow - window.controlHeadroom)) / 2
+		readonly property rect faceRect: shapes.faceRect
+		readonly property real faceHeight: faceRect.height
 		// Compact, it sits on the window in the frame's top left corner, where it is beside the logo on the desktop,
 		// and only on the folders' page.
-		visible: !window.compact || window.compactPage === "browser"
-		x: folderTree.x + folderTree.shapes.searchLeft
-		y: window.appFrame && window.compact ? Math.round(Math.round(window.frameBand + logo.backgroundMiddle) - faceMiddle)
+		// On a small screen it sits at the album view's top right instead, as far from the window's right edge as it
+		// is from the left one beside the logo, while the albums show (the user's design).
+		// In the media controls right of Next when the compact row has room (the user's design), on both pages.
+		readonly property bool inTransport: window.smallScreen && transport.places.settingsShown
+		readonly property rect transportRect: transport.places.settings
+		visible: inTransport || (window.smallScreen ? window.headerShown : !window.compact || window.compactPage === "browser")
+		opacity: inTransport ? transport.mix : 1
+		readonly property real besideLogoX: folderTree.x + folderTree.shapes.searchLeft
+		// Mirrored from where the sidebar's pane rests (the frame band), not where it is: compact, it slides away.
+		x: inTransport ? transport.x + transportRect.x
+			: window.smallScreen ? window.width - (window.frameBand + folderTree.shapes.searchLeft) - width : besideLogoX
+		// On a small screen its face is centred on the album header's line (the count's).
+		y: inTransport ? transport.y + transportRect.y
+			: window.smallScreen ? Math.round(albumHeader.y + albumHeader.height / 2 - (faceRect.y + faceRect.height / 2))
+			: window.appFrame && window.compact
+			? Math.round(Math.round(window.frameBand + logo.backgroundMiddle) - faceMiddle)
 			: Math.round(logo.y + Math.round(logo.backgroundMiddle) - faceMiddle)
-		width: searchSizes.collapsedWidth
-		height: searchSizes.height
+		width: inTransport ? transportRect.width : searchSizes.collapsedWidth
+		height: inTransport ? transportRect.height : searchSizes.height
 		iconName: "settings"
-		iconSize: searchSizes.iconSize
+		iconSize: inTransport ? Theme.buttonIconSize : searchSizes.iconSize
+		// In the transport it is one of the media buttons, as thick as they are.
+		maxDepth: inTransport ? Infinity : controls.titleDepthCap
 		centerFlatFace: true
-		// As thick at most as the album header's controls (the user's choice; Python leaves it uncapped).
-		maxDepth: controls.titleDepthCap
 		windowX: x
 		viewWidth: window.width
 		onClicked: window.editSettings()
@@ -1135,15 +1249,14 @@ Window {
 		id: nowPlaying
 		caseColors: window.caseColors
 		visible: window.somethingPlaying && window.sidebarShown
-		// The app frame: the sidebar's column, its bottom a frame band above the footer (Python's workspace).
+		// At the top of the sidebar's column, below the logo (the user's design; Python's sits at its bottom).
 		x: window.appFrame ? window.sidebarPane.x : window.browserColumnFace.x
 		width: window.appFrame ? window.sidebarPane.width : window.browserColumnFace.width
-		y: (window.appFrame ? window.sidebarBottom : window.browserColumnFace.y + window.browserColumnFace.height) - height
-		resizable: window.compact
-		height: window.compact ? window.compactNowPlayingHeight : implicitHeight
+		y: window.sidebarColumnTop
+		resizable: window.splitColumn
+		height: window.splitColumn ? window.compactNowPlayingHeight : implicitHeight
 		windowX: x
 		viewWidth: window.width
-		browserBottom: folderTree.y + folderTree.shapes.listBottom - y
 		onCaseClicked: window.openNowPlayingAlbum()
 		onMenuRequested: (windowPoint) => window.showPlayingMenu(windowPoint)
 		coverLimit: window.appFrame ? window.nowPlayingCoverLimit : Infinity
@@ -1216,7 +1329,7 @@ Window {
 	Connections {
 		target: appSettings
 		function onAlbumScaleChanged() {
-			if (contextMenu.zoomDragging) {
+			if (contextMenu.zoomDragging || window.albumPinchScale > 0) {
 				if (!albumScaleTimer.running)
 					albumScaleTimer.start()
 			} else {
@@ -1231,16 +1344,31 @@ Window {
 		value: appSettings.albumSort
 	}
 
+	// pinch_albums: a pinch holds the size as a held slider would, scaling the size it began at; finish_album_pinch
+	// applies it. 0 while no pinch goes on.
+	property int albumPinchScale: 0
 	AlbumGrid {
 		id: albumGrid
 		albumScale: window.appliedAlbumScale
+		onPinchStarted: window.albumPinchScale = appSettings.albumScale
+		onPinchScaled: (factor) => appSettings.albumScale = Math.max(contextMenu.smallestScale,
+			Math.min(contextMenu.largestScale, Math.round(window.albumPinchScale * factor)))
+		onPinchFinished: {
+			window.albumPinchScale = 0
+			albumScaleTimer.stop()
+			window.appliedAlbumScale = appSettings.albumScale
+		}
+		openingShape: window.appFrame ? windowFrame.openingShape : null
 		// Nothing lifts while the menu or an open album is over the albums (Python's grid gets a leave event then).
 		hoverAllowed: !contextMenu.visible && !albumView.isOpen
 		visible: window.libraryShown
 		// The library pane past its margin; on the desktop below the title bar (below_title), compact at its top.
 		x: window.libraryPane.x + window.libraryPaneGap
 		y: window.appFrame && !window.compact ? window.framedTitleHeight : window.libraryPane.y
-		width: window.libraryPane.x + window.libraryPane.width - x
+		// Without a scroll bar (Android) nothing needs the band the workspace leaves for it on the right: the albums
+		// reach the frame's band, as the well does, so they sit centred in it.
+		width: (window.appFrame && !Theme.scrollBars ? window.width - window.frameBand
+			: window.libraryPane.x + window.libraryPane.width) - x
 		height: window.libraryPane.y + window.libraryPane.height - y
 		// place_album_scroll_bar: the albums end where the band would be widened for the scroll bar, so none slide
 		// under it, whether or not it shows (the reference dump at 1600 x 1000, with nothing to scroll: a 1238 px
@@ -1249,7 +1377,9 @@ Window {
 		// and the grid's own scroll bar takes its right while there is more to see.
 		topInset: !window.appFrame ? (window.headerShown ? window.headerPanelRect.height : 0)
 			: !window.compact ? window.albumHeaderGap : 0
-		viewRightMargin: window.appFrame ? Math.max(0, window.browserStrip - window.framedGridRightMargin)
+		// Without a scroll bar (Android) the albums keep the same margin on the right as on the left, so they centre.
+		viewRightMargin: !Theme.scrollBars ? window.libraryPaneGap
+			: window.appFrame ? Math.max(0, window.browserStrip - window.framedGridRightMargin)
 			: window.systemGridBarShown ? folderTree.shapes.sideBarRect.width : 0
 		stage: stage
 		caseColors: window.caseColors
@@ -1262,66 +1392,15 @@ Window {
 		}
 	}
 
-	AlbumView {
-		id: albumView
-		anchors.fill: albumGrid
-		visible: window.libraryShown
-		// With the app's frame the album page is the albums' own rect (the dump's library_pages and grid agree).
-		pageRect: Qt.rect(albumGrid.x, albumGrid.y, albumGrid.width, albumGrid.height)
-		// opening_sides: from the sidebar's right to the frame's right band, or the album scroll bar's wider one.
-		topRoom: !window.appFrame ? albumGrid.topInset : window.compact ? 0 : window.albumHeaderGap
-		openingLeft: window.appFrame ? (window.sidebarShown ? Math.max(window.frameBand, window.framedSidebarRight)
-			: window.frameBand) : NaN
-		openingRight: window.appFrame
-			? (window.albumBarShown ? window.width - window.browserStrip : window.width - window.frameBand) : NaN
-		stageItem: stage
-		flightFloor: albumGrid.y + albumGrid.height
-		onCloseRequested: window.closeAlbum()
-		onMenuRequested: (windowPoint, trackIndex) => window.showOpenAlbumMenu(windowPoint, trackIndex)
-		onTrackChosen: (index) => playback.playAlbum(albumView.album, index)
-	}
-
-	// The albums' scroll bar on the frame's right band (PlayerWindow.place_album_scroll_bar), only while there is
-	// more to see: the band then widens to the file browser's strip, from the window's edge to its folder list,
-	// and the bar's track is centred on it. It starts below the header's gap and leaves the frame showing behind it.
-	// Measured inside the sidebar (its pane slides when compact), from the frame band. Centred like the folders' bar,
-	// so its gaps to the window's edge and to the albums are the same whole number of pixels.
-	readonly property real browserStrip: window.frameBand + Math.round(folderTree.shapes.stripRight)
-	readonly property bool albumBarShown: window.appFrame && window.libraryShown && albumGrid.scrollMaximum > 0
-	// arrange_title_area: the albums' header gap beside the logo (WINDOW_MARGIN - FRAME_BAND).
-	readonly property real albumHeaderGap: window.margin - window.frameBand
-	TrackScrollBar {
-		id: albumScrollBar
-		visible: window.albumBarShown
-		readonly property real grooveCenter: width / 2
-		x: window.width - controls.pythonRound(window.browserStrip / 2 + albumScrollBar.grooveCenter)
-		// Its knob's face rests the end gap inside the albums' area at both ends (user's choice; Python's bar starts
-		// at the grid's top inset and ends at its bottom).
-		readonly property real endReach: folderTree.shapes.scrollBarEndGap - folderTree.shapes.knobFaceInset
-		y: albumGrid.y + endReach
-		width: folderTree.shapes.sideBarRect.width
-		height: Math.max(1, albumGrid.height - 2 * endReach)
-		windowX: x
-		value: albumGrid.scrollValue
-		maximum: albumGrid.scrollMaximum
-		pageStep: Math.round(albumGrid.height)
-		grooveTop: folderTree.shapes.grooveEnd
-		grooveBottom: folderTree.shapes.grooveEnd
-		grooveSide: folderTree.shapes.grooveSide
-		fillsSurface: false
-		surface: Theme.background
-		accent: Theme.accent
-		railAccent: Theme.backgroundAccent
-		onMoved: (value) => albumGrid.scrollTo(value)
-		onHeldChanged: albumGrid.scrollBarHeld = held
-	}
-
-	// Without the app's frame the albums' grid keeps its own scroll bar at its right, below the header panel, while
+	// Without the app's frame the albums' grid keeps its own scroll bar (a part of the grid, so an opened album and the
+	// flying cases cover it) at its right, below the header panel, while
 	// there is more to see.
 	// Decided step by step like Qt's as-needed bar (shown once there is more to see, hidden once there is none), as
 	// the bar's own width changes how much there is.
 	property bool systemGridBarWanted: false
-	readonly property bool systemGridBarShown: !window.appFrame && window.libraryShown && window.systemGridBarWanted
+	// Android has no scroll bars on its lists (ScrollShadowInstaller: ScrollBarAlwaysOff).
+	readonly property bool systemGridBarShown: !window.appFrame && Qt.platform.os !== "android" && window.libraryShown
+		&& window.systemGridBarWanted
 	function updateSystemGridBar() {
 		if (!window.systemGridBarWanted && albumGrid.scrollMaximum > 0)
 			window.systemGridBarWanted = true
@@ -1341,6 +1420,62 @@ Window {
 		y: albumGrid.y + albumGrid.topInset
 		width: folderTree.shapes.sideBarRect.width
 		height: Math.max(1, albumGrid.height - albumGrid.topInset)
+		windowX: x
+		value: albumGrid.scrollValue
+		maximum: albumGrid.scrollMaximum
+		pageStep: Math.round(albumGrid.height)
+		grooveTop: folderTree.shapes.grooveEnd
+		grooveBottom: folderTree.shapes.grooveEnd
+		grooveSide: folderTree.shapes.grooveSide
+		fillsSurface: false
+		surface: Theme.background
+		accent: Theme.accent
+		railAccent: Theme.backgroundAccent
+		onMoved: (value) => albumGrid.scrollTo(value)
+		onHeldChanged: albumGrid.scrollBarHeld = held
+	}
+
+	AlbumView {
+		id: albumView
+		anchors.fill: albumGrid
+		visible: window.libraryShown
+		// With the app's frame the album page is the albums' own rect (the dump's library_pages and grid agree).
+		pageRect: Qt.rect(albumGrid.x, albumGrid.y, albumGrid.width, albumGrid.height)
+		// opening_sides: from the sidebar's right to the frame's right band, or the album scroll bar's wider one.
+		topRoom: !window.appFrame ? albumGrid.topInset : window.compact ? 0 : window.albumHeaderGap
+		openingLeft: window.appFrame ? (window.sidebarShown ? Math.max(window.frameBand, window.framedSidebarRight)
+			: window.frameBand) : NaN
+		openingRight: window.appFrame
+			? (window.albumBarShown ? window.width - window.browserStrip : window.width - window.frameBand) : NaN
+		stageItem: stage
+		flightFloor: albumGrid.y + albumGrid.height
+		openingShape: window.appFrame ? windowFrame.openingShape : null
+		onCloseRequested: window.closeAlbum()
+		onMenuRequested: (windowPoint, trackIndex) => window.showOpenAlbumMenu(windowPoint, trackIndex)
+		onTrackChosen: (index) => playback.playAlbum(albumView.album, index)
+	}
+
+	// The albums' scroll bar on the frame's right band (PlayerWindow.place_album_scroll_bar), only while there is
+	// more to see: the band then widens to the file browser's strip, from the window's edge to its folder list,
+	// and the bar's track is centred on it. It starts below the header's gap and leaves the frame showing behind it.
+	// Measured inside the sidebar (its pane slides when compact), from the frame band. Centred like the folders' bar,
+	// so its gaps to the window's edge and to the albums are the same whole number of pixels.
+	readonly property real browserStrip: window.frameBand + Math.round(folderTree.shapes.stripRight)
+	readonly property bool albumBarShown: Theme.scrollBars && window.appFrame && window.libraryShown
+		&& albumGrid.scrollMaximum > 0
+	// arrange_title_area: the albums' header gap beside the logo (WINDOW_MARGIN - FRAME_BAND).
+	readonly property real albumHeaderGap: window.margin - window.frameBand
+	TrackScrollBar {
+		id: albumScrollBar
+		visible: window.albumBarShown
+		readonly property real grooveCenter: width / 2
+		x: window.width - controls.pythonRound(window.browserStrip / 2 + albumScrollBar.grooveCenter)
+		// Its knob's face rests the end gap inside the albums' area at both ends (user's choice; Python's bar starts
+		// at the grid's top inset and ends at its bottom).
+		readonly property real endReach: folderTree.shapes.scrollBarEndGap - folderTree.shapes.knobFaceInset
+		y: albumGrid.y + endReach
+		width: folderTree.shapes.sideBarRect.width
+		height: Math.max(1, albumGrid.height - 2 * endReach)
 		windowX: x
 		value: albumGrid.scrollValue
 		maximum: albumGrid.scrollMaximum
@@ -1377,14 +1512,15 @@ Window {
 		y: window.height - statusBar.room - (window.appFrame ? window.transportBottomMargin : window.systemTransportBottomMargin)
 			- height
 		mix: window.modeMix
-		backShown: window.libraryPage
+		// update_compact_navigation: not on Android, which has its own Back.
+		backShown: window.libraryPage && Qt.platform.os !== "android" && !touchLayoutForced
 		textSize: window.buttonTextSize
-		// update_album_shortcut: offered only when the now playing case isn't there to click, and not while the
-		// playing album is the one open.
-		readonly property bool caseClickable: nowPlaying.visible && nowPlaying.coverHeight >= nowPlaying.minimumTouchTarget
+		// update_album_shortcut: not while the playing album is the one open. Python also takes it away on the file
+		// browser's page while the now playing case is there to click; the rewrite keeps it there (user's request).
 		readonly property bool showingPlaying: albumView.album !== null && albumView.album.key === window.playingKey
 			&& window.playingKey !== "" && !window.browserPage
-		albumWanted: !(window.browserPage && caseClickable) && !showingPlaying
+		albumWanted: !showingPlaying
+		settingsWanted: window.smallScreen
 		albumEnabled: window.somethingPlaying
 		onBackClicked: window.navigateBack()
 		onAlbumClicked: window.openNowPlayingAlbum()
@@ -1465,7 +1601,7 @@ Window {
 	WindowEdges {
 		anchors.fill: parent
 		z: 1
-		visible: window.appFrame
+		visible: window.appFrame && windowFrame.movesWindow
 		frame: windowFrame
 	}
 
@@ -1517,7 +1653,10 @@ Window {
 	}
 	Shortcut {
 		sequences: ["Esc", "Back"]
-		enabled: !settingsLoader.active && (window.libraryPage || (!window.compact && albumView.album !== null))
+		// Not while an album is dragged (Escape cancels the drag, AlbumGrid) or a right-click menu is open (Back
+		// closes it, ContextMenu).
+		enabled: !settingsLoader.active && albumGrid.dragKey === "" && !contextMenu.visible
+			&& (window.libraryPage || (!window.compact && albumView.album !== null))
 		onActivated: window.navigateBack()
 	}
 	// play_action (Space, the window's shortcut): play or pause (toggle_play), whatever holds the focus, a button
@@ -1564,6 +1703,20 @@ Window {
 		albumView.startOpening(albumCase)
 	}
 
+	// album_in_now_playing (now_playing_case_placement): Python's now playing holds the playing album's case only
+	// while it is shown with its cover big enough to press, and otherwise (the compact albums page, a short sidebar)
+	// leaves it in its grid cell. Here now playing always holds it, and its cell shows the footprint (the user's
+	// report: the playing album must not show among the albums).
+	readonly property bool nowPlayingHoldsCase: true
+	onNowPlayingHoldsCaseChanged: {
+		const key = window.playingKey
+		if (key === "" || (albumView.album !== null && albumView.album.key === key))
+			return
+		if (window.nowPlayingHoldsCase)
+			stage.placeAtOnce(playback.album, nowPlaying)
+		else
+			stage.returnAtOnce(key)
+	}
 	// Closing: the playing album's case goes to now playing, any other one home to the grid; the case's closing
 	// sound plays (close_album, show_albums) unless silent.
 	function closeAlbum(silent) {
@@ -1579,7 +1732,7 @@ Window {
 			return
 		}
 		albumView.startClosing(albumCase)
-		if (album.key === window.playingKey)
+		if (album.key === window.playingKey && window.nowPlayingHoldsCase)
 			stage.sendTo(albumCase, nowPlaying, stage.overEverything)
 		else
 			stage.sendHome(albumCase)
@@ -1596,10 +1749,16 @@ Window {
 			const openKey = albumView.album !== null ? albumView.album.key : ""
 			if (previous !== "" && previous !== openKey && stage.isAway(previous))
 				stage.sendHome(stage.takeCase({key: previous}), true)
-			if (window.playingKey !== "" && window.playingKey !== openKey) {
-				const albumCase = stage.takeCase(playback.album)
-				if (albumCase !== null)
-					stage.sendTo(albumCase, nowPlaying, stage.behindTheOpenAlbum)
+			if (window.playingKey !== "" && window.playingKey !== openKey && window.nowPlayingHoldsCase) {
+				// Now playing off the screen (the compact albums page): the case goes there at once rather than
+				// flying out of sight.
+				if (!window.sidebarShown) {
+					stage.placeAtOnce(playback.album, nowPlaying)
+				} else {
+					const albumCase = stage.takeCase(playback.album)
+					if (albumCase !== null)
+						stage.sendTo(albumCase, nowPlaying, stage.behindTheOpenAlbum)
+				}
 			}
 		}
 
@@ -1775,4 +1934,20 @@ Window {
 
 	// The tooltips shown in this window (raised_tooltip), over everything.
 	RaisedToolTip { z: 1 }
+	// Any touch that begins ends the last long press's hold (TouchPress), wherever it lands, and every finger's place
+	// is noted there for the hovers to leave out; it only listens.
+	Item {
+		anchors.fill: parent
+		z: 1
+		PointHandler {
+			id: fingerTracker
+			acceptedDevices: PointerDevice.TouchScreen
+			onActiveChanged: {
+				if (fingerTracker.active)
+					TouchPress.held = false
+				TouchPress.fingerDown = fingerTracker.active
+			}
+			onPointChanged: TouchPress.lastFingerPoint = fingerTracker.point.scenePosition
+		}
+	}
 }

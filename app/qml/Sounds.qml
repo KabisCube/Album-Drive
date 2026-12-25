@@ -52,8 +52,9 @@ QtObject {
 		sounds.prepare()
 	}
 
-	// play_button_sound (press_haptic, Android's vibration on a press, is not ported).
+	// play_button_sound: Android's keyboard tap (press_haptic) whether or not the click sounds.
 	function button() {
+		interfaceSounds.pressHaptic()
 		if (sounds.buttonDepth === 0 || sounds.buttonGain === 0)
 			return
 		interfaceSounds.playButton(sounds.buttonDepth, sounds.buttonGain)

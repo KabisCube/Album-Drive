@@ -46,13 +46,26 @@ Item {
 	readonly property real bodyHeight: Math.max(0, table.height - table.headerHeight)
 	readonly property int fittingRows: Math.max(1, Math.floor(table.bodyHeight / table.rowHeight))
 	readonly property int maximum: Math.max(0, table.rows.length - table.fittingRows)
-	readonly property bool needsBar: table.rows.length * table.rowHeight > table.bodyHeight
+	// Android has no scroll bars on its lists (ScrollShadowInstaller: ScrollBarAlwaysOff).
+	readonly property bool needsBar: !table.touchScrolls && table.rows.length * table.rowHeight > table.bodyHeight
 	readonly property real viewWidth: table.needsBar ? Math.max(0, table.width - table.scrollBarWidth) : table.width
 	property int topRow: 0
 	function scrollTo(row) {
 		table.topRow = Math.max(0, Math.min(table.maximum, row))
+		if (table.touchScrolls)
+			table.pixelScroll = Math.min(table.topRow * table.rowHeight, table.pixelMaximum)
 	}
 	onMaximumChanged: table.scrollTo(table.topRow)
+	// On Android a finger scrolls the table by the pixel (touch_input.TouchGestures, ScrollPerPixel); the top row is
+	// then the one at the table's top edge.
+	readonly property bool touchScrolls: Qt.platform.os === "android"
+	property real pixelScroll: 0
+	readonly property real pixelMaximum: Math.max(0, table.rows.length * table.rowHeight - table.bodyHeight)
+	onPixelMaximumChanged: if (table.pixelScroll > table.pixelMaximum) table.scrollPixelsTo(table.pixelMaximum)
+	function scrollPixelsTo(pixel) {
+		table.pixelScroll = Math.max(0, Math.min(table.pixelMaximum, pixel))
+		table.topRow = Math.min(table.maximum, Math.floor(table.pixelScroll / table.rowHeight))
+	}
 	onRowsChanged: {
 		if (!table.rows.some((row) => row.key === table.currentKey))
 			table.currentKey = ""
@@ -92,7 +105,7 @@ Item {
 		height: table.bodyHeight
 		clip: true
 		Column {
-			y: -table.topRow * table.rowHeight
+			y: -(table.touchScrolls ? table.pixelScroll : table.topRow * table.rowHeight)
 			Repeater {
 				model: table.rows
 				delegate: Item {
@@ -160,6 +173,11 @@ Item {
 			maximum: table.maximum
 			pageStep: table.fittingRows
 			onScrollRequested: (value) => table.scrollTo(value)
+		}
+		TouchFlick {
+			position: table.pixelScroll
+			maximum: table.pixelMaximum
+			onMoved: (value) => table.scrollPixelsTo(value)
 		}
 	}
 	TrackScrollBar {

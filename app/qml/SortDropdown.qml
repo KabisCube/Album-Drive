@@ -117,10 +117,21 @@ Item {
 		color: dropdown.inkColor
 	}
 
+	// QComboBox opens its list on the press. On Android it opens on a tap instead, so a swipe that starts on it
+	// scrolls the page (TouchFlick takes the touch past the slop, and a cancelled press is no click).
+	readonly property bool opensOnTap: Qt.platform.os === "android"
 	MouseArea {
 		anchors.fill: parent
 		enabled: dropdown.interactive
 		onPressed: {
+			if (dropdown.opensOnTap)
+				return
+			KeyboardFocus.press(dropdown)
+			dropdown.popupRequested()
+		}
+		onClicked: {
+			if (!dropdown.opensOnTap)
+				return
 			KeyboardFocus.press(dropdown)
 			dropdown.popupRequested()
 		}

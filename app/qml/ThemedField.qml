@@ -42,6 +42,17 @@ Rectangle {
 		selectionColor: Theme.highlight
 		selectedTextColor: Theme.text
 		selectByMouse: true
+		// On Android a touch is a tap (the field takes the focus and the keyboard shows) only once it ends without
+		// moving, so a swipe over the field scrolls the page instead (touch_input.TouchGestures).
+		activeFocusOnPress: Qt.platform.os !== "android"
+		TapHandler {
+			enabled: Qt.platform.os === "android"
+			acceptedDevices: PointerDevice.TouchScreen
+			onTapped: {
+				input.forceActiveFocus()
+				Qt.inputMethod.show()
+			}
+		}
 		font.family: Theme.fontFamily
 		font.pixelSize: Theme.mainFontSize
 		font.bold: Theme.interfaceBold

@@ -27,53 +27,15 @@ Item {
 	// Shown: the arrow pops up from flat (set_shown): its depth grows from nothing.
 	property bool shown: false
 	visible: arrow.shown
-	onShownChanged: {
-		if (arrow.shown) {
-			arrow.grow = 0
-			arrow.growVelocity = 0
-			pop.restart()
-		} else {
-			pop.stop()
-			arrow.grow = 1
-		}
-	}
-	property real grow: 1
-	property real growVelocity: 0
-	readonly property bool growing: pop.running
-	readonly property real popFrequency: 16
-	readonly property real popDamping: 0.6
-	readonly property real popSettleDistance: 0.004
-	readonly property real popSettleSpeed: 0.05
-	readonly property real longestStep: 0.05
-	readonly property real substep: 0.004
-	// SpringScroll.step with damping under 1 (pop_spring), toward 1.
-	FrameAnimation {
-		id: pop
-		running: false
-		onTriggered: {
-			const elapsed = Math.min(arrow.longestStep, pop.frameTime)
-			const steps = Math.max(1, Math.ceil(elapsed / arrow.substep))
-			let distance = arrow.grow - 1
-			let velocity = arrow.growVelocity
-			for (let step = 0; step < steps; ++step) {
-				const acceleration = -arrow.popFrequency * arrow.popFrequency * distance
-					- 2 * arrow.popDamping * arrow.popFrequency * velocity
-				velocity += acceleration * elapsed / steps
-				distance += velocity * elapsed / steps
-			}
-			if (Math.abs(distance) < arrow.popSettleDistance && Math.abs(velocity) < arrow.popSettleSpeed) {
-				pop.stop()
-				distance = velocity = 0
-			}
-			arrow.growVelocity = velocity
-			arrow.grow = 1 + distance
-		}
-	}
+	onShownChanged: arrow.shown ? pop.start() : pop.settle()
+	readonly property real grow: pop.growth
+	readonly property bool growing: pop.growing
+	ThicknessPop { id: pop }
 
 	readonly property bool down: (mouse.pressed && mouse.containsMouse) || arrow.keyHeld
 	// paint_control with depth ui_depth x the growth (never below flat).
 	readonly property var shapes: (controls.revision, controls.button(arrow.windowX, arrow.width, arrow.height,
-		arrow.viewWidth, arrow.down, false, 0, controls.depth * Math.max(0, arrow.grow)))
+		arrow.viewWidth, arrow.down, false, 0, Infinity, arrow.grow))
 	readonly property rect face: arrow.shapes.faceRect
 	readonly property real triangleSize: Math.min(arrow.face.width, arrow.face.height) * arrow.triangleShare
 	readonly property point faceCentre: Qt.point(arrow.face.x + arrow.face.width / 2, arrow.face.y + arrow.face.height / 2)

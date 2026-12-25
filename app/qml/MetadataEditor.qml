@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import AlbumDrive
 
 // metadata_editor.MetadataEditor: View metadata for an album (all its tracks) or one track. A heading naming what is
@@ -77,7 +78,9 @@ FramedWindow {
 	readonly property real spacing: 6
 	readonly property real tabColumnPadding: editor.frameBand
 	readonly property real actionFrameGap: editor.frameBand
-	readonly property real stripWidth: 60
+	// The right band widens to hold the page's scroll bar (ScrollStrip); Android has no scroll bars, so its band
+	// stays a frame band and the page reaches it (the user's choice).
+	readonly property real stripWidth: !Theme.scrollBars ? editor.frameBand : 60
 	readonly property real pageMargin: 16
 	readonly property real compactActionGap: 6
 	// A ThemedButton's height (sizeHint: a 44 px face at the button scale, a headroom and two shadows).
@@ -88,8 +91,9 @@ FramedWindow {
 		removeTagButton.fittedSize)
 
 	// The text on the frame (the heading, the hint and the footer's lines) lines up with the tab buttons' faces.
-	readonly property real tabLeft: editor.contentLeft + editor.tabColumnPadding
-	readonly property real left: editor.tabLeft + Theme.controlHeadroom
+	// The text above the tabs lines up with the tab buttons as they are when the tabs fit (no strip beside them).
+	readonly property real left: editor.contentLeft + editor.tabColumnPadding + Theme.controlHeadroom
+	readonly property real tabLeft: editor.contentLeft + editor.tabStripRoom + editor.tabColumnPadding
 	readonly property real innerWidth: Math.max(0, editor.width - editor.contentRight - editor.tabColumnPadding
 		- Theme.controlHeadroom - editor.left)
 	readonly property real top: editor.contentTop + editor.layoutMargin
@@ -277,7 +281,9 @@ FramedWindow {
 	readonly property real compactPageMinWidth: 420
 	readonly property real compactBelowWidth: editor.contentLeft + editor.stripWidth + editor.wideTabWidth
 		+ 2 * editor.tabColumnPadding + editor.compactPageMinWidth + editor.stripWidth
-	readonly property bool tabsCompact: Qt.platform.os === "android" || editor.width < editor.compactBelowWidth
+	// On Android it follows the screen's orientation, as the main window does.
+	readonly property bool tabsCompact: Qt.platform.os === "android" ? editor.height > editor.width
+		: editor.width < editor.compactBelowWidth
 	property bool pageShown: !editor.tabsCompact
 	onTabsCompactChanged: editor.pageShown = !editor.tabsCompact
 	readonly property bool listAlone: editor.tabsCompact && !editor.pageShown
@@ -291,12 +297,28 @@ FramedWindow {
 		tabBar.currentIndex = index
 		editor.pageShown = true
 	}
-	// The column ends where the page does, above the footer's lines.
+	// The column ends where the page does, above the footer's lines. As the settings' tab list: while the tabs
+	// overflow it, a scroll strip (60 wide) on its left holds its bar (on its own, compact, the page strip scrolls it
+	// and it ends at that strip's face_left, measured 11 px into the strip), the wheel snaps from tab to tab and
+	// halftone fades show at the ends it can scroll towards.
 	readonly property real tabsHeight: Math.max(0, editor.pageBottom - editor.tabsTop)
+	readonly property real tabListHeight: editor.tabNames.length * editor.buttonHeight
+	readonly property real tabScrollMaximum: Math.max(0, editor.tabListHeight - editor.tabsHeight)
+	readonly property bool tabsOverflow: editor.tabScrollMaximum > 0
+	readonly property real tabStripRoom: editor.tabsOverflow && !editor.tabsCompact ? editor.stripWidth : 0
+	readonly property real stripFaceLeft: 11
 	readonly property real tabColumnRight: !editor.tabsCompact
-		? editor.contentLeft + editor.wideTabWidth + 2 * editor.tabColumnPadding : editor.width - editor.contentRight
+		? editor.contentLeft + editor.tabStripRoom + editor.wideTabWidth + 2 * editor.tabColumnPadding
+		: editor.width - (editor.tabsOverflow ? editor.stripWidth - editor.stripFaceLeft : editor.contentRight)
 	readonly property real tabButtonWidth: editor.tabsCompact
 		? Math.max(0, editor.tabColumnRight - editor.tabLeft - editor.tabColumnPadding) : editor.wideTabWidth
+	property real tabScroll: 0
+	function scrollTabsTo(value) {
+		editor.tabScroll = Math.max(0, Math.min(editor.tabScrollMaximum, value))
+	}
+	onTabScrollMaximumChanged: editor.scrollTabsTo(editor.tabScroll)
+	// scroll_snap.layout_bands' face: the shadow room a button keeps above and below, less the face's depth.
+	readonly property real buttonFaceDepth: 4
 	Item {
 		id: tabBar
 		objectName: "tabBar"
@@ -306,6 +328,22 @@ FramedWindow {
 		width: editor.tabColumnRight
 		height: editor.tabsHeight
 		clip: true
+		// The fades are painted on the list's background (paint_scroll_background), under the buttons.
+		EdgeFade {
+			width: tabBar.width
+			height: editor.fadeHeight
+			atBottom: false
+			shown: editor.tabScroll > 0
+			color: Theme.background
+		}
+		EdgeFade {
+			y: tabBar.height - editor.fadeHeight
+			width: tabBar.width
+			height: editor.fadeHeight
+			atBottom: true
+			shown: editor.tabScroll < editor.tabScrollMaximum
+			color: Theme.background
+		}
 		readonly property int fittedSize: {
 			let size = Theme.buttonFontSize
 			for (let index = 0; index < tabButtons.count; ++index)
@@ -322,7 +360,7 @@ FramedWindow {
 				readonly property int fittedSize: controls.fittedButtonTextSize(text, Theme.fontFamily,
 					Theme.buttonFontSize, shapes.faceRect, false, Theme.interfaceBold)
 				x: editor.tabLeft
-				y: index * editor.buttonHeight
+				y: index * editor.buttonHeight - editor.tabScroll
 				width: editor.tabButtonWidth
 				height: editor.buttonHeight
 				text: modelData
@@ -335,6 +373,54 @@ FramedWindow {
 				onClicked: editor.openTab(index)
 			}
 		}
+		TopSnap {
+			id: tabSnap
+			value: editor.tabScroll
+			maximum: editor.tabScrollMaximum
+			bands: {
+				const bands = []
+				for (let index = 0; index < editor.tabNames.length; ++index) {
+					const top = index * editor.buttonHeight
+					const bottom = top + editor.buttonHeight
+					const faceTop = Math.min(top + Theme.buttonShadow + Theme.controlHeadroom - editor.buttonFaceDepth, bottom)
+					bands.push([top, bottom, faceTop, Math.max(faceTop, bottom - Theme.buttonShadow + editor.buttonFaceDepth)])
+				}
+				return bands
+			}
+			singleStep: editor.scrollStep
+			pageStep: tabBar.height
+			held: tabScrollBar.held || tabTouch.busy
+			onScrollRequested: (value) => editor.scrollTabsTo(value)
+		}
+		TouchFlick {
+			id: tabTouch
+			position: editor.tabScroll
+			maximum: editor.tabScrollMaximum
+			onMoved: (value) => editor.scrollTabsTo(value)
+		}
+	}
+	// The tab strip's bar, centred in the strip, its knob's face resting the end gap inside the list at both ends.
+	TrackScrollBar {
+		id: tabScrollBar
+		objectName: "tabScrollBar"
+		visible: Theme.scrollBars && editor.tabsOverflow && !editor.tabsCompact
+		readonly property real endReach: editor.barMetrics.endGap - editor.barMetrics.knobFaceInset
+		width: editor.barMetrics.width
+		x: editor.contentLeft + controls.pythonRound(editor.stripWidth / 2 - width / 2)
+		y: editor.tabsTop + endReach
+		height: Math.max(1, editor.tabsHeight - 2 * endReach)
+		windowX: x
+		value: Math.round(editor.tabScroll)
+		maximum: editor.tabScrollMaximum
+		pageStep: Math.round(editor.tabsHeight)
+		grooveTop: editor.barMetrics.grooveEnd
+		grooveBottom: editor.barMetrics.grooveEnd
+		grooveSide: editor.barMetrics.grooveSide
+		fillsSurface: false
+		surface: Theme.background
+		accent: Theme.accent
+		railAccent: Theme.backgroundAccent
+		onMoved: (value) => editor.scrollTabsTo(value)
 	}
 	// The page: the frame's opening, from the tab column (compact, the frame band) to the page strip.
 	readonly property real pageLeft: editor.tabsCompact ? editor.contentLeft : editor.tabColumnRight
@@ -342,6 +428,7 @@ FramedWindow {
 		Math.max(0, editor.width - editor.stripWidth - editor.pageLeft), editor.tabsHeight)
 	readonly property bool pagesShown: editor.pageShown
 	Rectangle {
+		id: pageBackground
 		objectName: "page"
 		visible: editor.pagesShown
 		x: editor.page.x
@@ -349,6 +436,19 @@ FramedWindow {
 		width: editor.page.width
 		height: editor.page.height
 		color: Theme.panel
+		// Cut to the frame's rounded opening, not to its square bounds, so no corner shows over the rim.
+		layer.enabled: editor.cutsToOpening
+		layer.effect: MultiEffect {
+			maskEnabled: true
+			maskSource: pageBackgroundCut
+			maskThresholdMin: 0.5
+			maskSpreadAtMin: 1
+		}
+		OpeningCut {
+			id: pageBackgroundCut
+			opening: editor.openingShape
+			offset: Qt.point(pageBackground.x, pageBackground.y)
+		}
 	}
 
 	// ---- Fields: a scrolled form, a label and an editor a row ----
@@ -489,6 +589,15 @@ FramedWindow {
 							readOnly: metadata.readOnly
 							enabled: editor.tabsEnabled
 							onTextEdited: metadata.setField(row.modelData.id, text)
+							// A touch on the text area is its own (it scrolls by itself), not the page's.
+							Item {
+								anchors.fill: parent
+								z: 1
+								PointHandler {
+									acceptedDevices: PointerDevice.TouchScreen
+									onActiveChanged: fieldsTouch.blocked = active
+								}
+							}
 						}
 					}
 				}
@@ -500,22 +609,31 @@ FramedWindow {
 				pageStep: fieldsPage.height
 				onScrollRequested: (value) => fieldsPage.scrollTo(value)
 			}
+			TouchFlick {
+				id: fieldsTouch
+				position: fieldsPage.scroll
+				maximum: fieldsPage.maximum
+				onMoved: (value) => fieldsPage.scrollTo(value)
+			}
 		}
 	}
 	// The settings page's ScrollStrip: the bar on the right band, centred between the page and the window's edge, its
-	// knob's face resting the end gap inside the page at both ends; hidden when the page fits.
+	// knob's face resting the end gap inside the page at both ends; hidden when the page fits. With the tab list on its
+	// own it scrolls the list, as the settings' page strip does.
 	TrackScrollBar {
 		objectName: "fieldsScrollBar"
-		visible: fieldsPage.visible && fieldsPage.maximum > 0
+		// Android has no scroll bars (the page strip is the app frame's, ScrollBarAlwaysOff); a finger scrolls.
+		visible: Theme.scrollBars
+			&& (editor.listAlone ? editor.tabsOverflow : fieldsPage.visible && fieldsPage.maximum > 0)
 		readonly property real endReach: editor.barMetrics.endGap - editor.barMetrics.knobFaceInset
 		width: editor.barMetrics.width
 		x: editor.width - controls.pythonRound(editor.stripWidth / 2 + width / 2)
 		y: editor.page.y + endReach
 		height: Math.max(1, editor.page.height - 2 * endReach)
 		windowX: x
-		value: Math.round(fieldsPage.scroll)
-		maximum: fieldsPage.maximum
-		pageStep: Math.round(fieldsPage.height)
+		value: Math.round(editor.listAlone ? editor.tabScroll : fieldsPage.scroll)
+		maximum: editor.listAlone ? editor.tabScrollMaximum : fieldsPage.maximum
+		pageStep: Math.round(editor.listAlone ? editor.tabsHeight : fieldsPage.height)
 		grooveTop: editor.barMetrics.grooveEnd
 		grooveBottom: editor.barMetrics.grooveEnd
 		grooveSide: editor.barMetrics.grooveSide
@@ -523,7 +641,7 @@ FramedWindow {
 		surface: Theme.background
 		accent: Theme.accent
 		railAccent: Theme.backgroundAccent
-		onMoved: (value) => fieldsPage.scrollTo(value)
+		onMoved: (value) => editor.listAlone ? editor.scrollTabsTo(value) : fieldsPage.scrollTo(value)
 	}
 
 	// ---- Artwork: the embedded cover (at most 360 px, 48 px narrower than the window), a note and two buttons ----

@@ -142,7 +142,7 @@ Window {
 	}
 	WindowEdges {
 		anchors.fill: parent
-		visible: dialog.appFrame
+		visible: dialog.appFrame && frame.movesWindow
 		frame: frame
 		closeOnly: true
 	}

@@ -1,6 +1,7 @@
 #include "album_list_model.h"
 
 #include "case/sleeve_store.h"
+#include "library/album_cache.h"
 #include "case/tray_color.h"
 #include "library/folder_search.h"
 
@@ -124,13 +125,20 @@ void AlbumListModel::scan(const QString &folder)
 		*m_cancel = true;
 	m_folder = folder;
 	emit folderChanged();
+	// PlayerWindow.scan clears the grid (grid.clear, albums = []): the grid stays blank while the folder is read,
+	// never showing the folder opened before.
+	beginResetModel();
+	m_albums.clear();
+	m_shown.clear();
+	endResetModel();
+	emit countChanged();
 	auto cancel = std::make_shared<std::atomic_bool>(false);
 	m_cancel = cancel;
 	auto skipped = std::make_shared<QStringList>();
 	m_scanSkipped = skipped;
 	m_watcher.setFuture(QtConcurrent::run([folder, cancel, skipped] {
 		QVector<ScannedAlbum> scanned;
-		for (const Album &album : scanLibrary(folder, [cancel] { return bool(*cancel); }, skipped.get()))
+		for (const Album &album : scanLibrary(folder, [cancel] { return bool(*cancel); }, skipped.get(), libraryCachePath()))
 			scanned.append({album, artworkTrayColor(album.artwork)});
 		return scanned;
 	}));
@@ -320,7 +328,7 @@ void AlbumListModel::refreshFolder(const QString &folder)
 	m_refreshWatcher.waitForFinished();
 	m_refreshWatcher.setFuture(QtConcurrent::run([folder] {
 		QVector<ScannedAlbum> scanned;
-		for (const Album &album : scanLibrary(folder))
+		for (const Album &album : scanLibrary(folder, {}, nullptr, libraryCachePath()))
 			scanned.append({album, artworkTrayColor(album.artwork)});
 		return scanned;
 	}));
@@ -360,7 +368,7 @@ void AlbumListModel::readAlbums(const QString &folder)
 	m_readFolder = folder;
 	m_readWatcher.setFuture(QtConcurrent::run([folder] {
 		QVector<ScannedAlbum> scanned;
-		for (const Album &album : scanLibrary(folder))
+		for (const Album &album : scanLibrary(folder, {}, nullptr, libraryCachePath()))
 			scanned.append({album, artworkTrayColor(album.artwork)});
 		return scanned;
 	}));

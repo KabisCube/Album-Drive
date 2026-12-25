@@ -351,6 +351,37 @@ Item {
 		}, true)
 	}
 
+	// Now playing taking or giving up the playing album's case with no flight (album_away_provider: the grid draws
+	// the playing album in its cell whenever now playing cannot show it, and stops when it can).
+	// The case resting in a holder goes into its grid cell at once; a flying one goes on to where it was sent.
+	function returnAtOnce(key) {
+		const albumCase = stage.awayCases[key]
+		if (albumCase === undefined || stage.inFlight(albumCase))
+			return
+		delete stage.awayCases[key]
+		stage.awayRevision += 1
+		const cell = stage.gridCell(key)
+		if (cell !== null)
+			cell.adoptCase(albumCase)
+		else
+			albumCase.destroy()
+	}
+	// The album's case into holder at once: its grid cell's, or one made in holder's place.
+	function placeAtOnce(album, holder) {
+		if (stage.awayCases[album.key] !== undefined)
+			return
+		const cell = stage.gridCell(album.key)
+		const released = cell !== null ? cell.releaseCase() : null
+		let albumCase = released
+		if (albumCase === null) {
+			albumCase = stage.caseInPlace(album, holder)
+		} else {
+			stage.awayCases[album.key] = albumCase
+			stage.awayRevision += 1
+		}
+		holder.adoptCase(albumCase)
+	}
+
 	// The layers a case can be sent in (sendTo): over everything, behind the open album, or the one it is in.
 	readonly property string overEverything: "over"
 	readonly property string behindTheOpenAlbum: "behind"

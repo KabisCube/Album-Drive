@@ -135,7 +135,13 @@ QtObject {
 	readonly property int nowPlayingFontSize: (appSettings.revision, scaledFontSize(18, "now_playing_font_scale", false))
 	readonly property int nowPlayingHeadingFontSize: (appSettings.revision,
 		scaledFontSize(13, "now_playing_heading_font_scale", false))
-	readonly property int folderFontSize: (appSettings.revision, scaledFontSize(14, "folder_font_scale", false))
+	// themes.ANDROID_FOLDER_FONT_BOOST: the folders' text is this much larger on Android, after the user's scale.
+	readonly property int androidFolderFontBoost: 2
+	// Android has no scroll bars (the user's choice; Python's are ScrollBarAlwaysOff there): a finger scrolls. The
+	// --touch-layout option lays the desktop app out the same way, for checks.
+	readonly property bool scrollBars: Qt.platform.os !== "android" && !touchLayoutForced
+	readonly property int folderFontSize: (appSettings.revision, scaledFontSize(14, "folder_font_scale", false)
+		+ (Qt.platform.os === "android" ? Theme.androidFolderFontBoost : 0))
 	readonly property int timelineFontSize: (appSettings.revision, scaledFontSize(20, "timeline_font_scale", false))
 	readonly property int trackListFontSize: (appSettings.revision, scaledFontSize(16, "track_list_font_scale", false))
 	readonly property int handwritingFontSize: (appSettings.revision, scaledFontSize(34, "handwriting_font_scale", false))

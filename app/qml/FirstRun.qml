@@ -278,7 +278,7 @@ FramedWindow {
 		return height
 	}
 	// QScrollArea with a resizable widget: the scroll bar shows (and takes its width) when the body does not fit.
-	readonly property bool needsBar: setup.bodyHeight(setup.areaWidth) > setup.areaHeight
+	readonly property bool needsBar: Theme.scrollBars && setup.bodyHeight(setup.areaWidth) > setup.areaHeight
 	readonly property real viewWidth: setup.needsBar ? Math.max(0, setup.areaWidth - setup.scrollBarWidth)
 		: setup.areaWidth
 	readonly property real contentHeight: Math.max(setup.areaHeight, setup.bodyHeight(setup.viewWidth))
@@ -595,6 +595,11 @@ FramedWindow {
 				singleStep: setup.scrollStep
 				pageStep: view.height
 				onScrollRequested: (value) => setup.scrollTo(value)
+			}
+			TouchFlick {
+				position: setup.scroll
+				maximum: setup.scrollMaximum
+				onMoved: (value) => setup.scrollTo(value)
 			}
 		}
 		TrackScrollBar {

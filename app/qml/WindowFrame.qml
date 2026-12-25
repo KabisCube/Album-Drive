@@ -33,8 +33,11 @@ Item {
 		controls.cornerRoundness
 		return (controls.revision, controls.cornerRadius(frame.frameRounding, frame.width, frame.height))
 	}
-	readonly property bool fillsScreen: frame.Window.window !== null
-		&& (frame.Window.window.visibility === Window.Maximized || frame.Window.window.visibility === Window.FullScreen)
+	// Android's windows fill the screen and are not moved, resized or maximized by hand: no buttons, grips or title
+	// bar drags there, and square corners.
+	readonly property bool movesWindow: Qt.platform.os !== "android" && !touchLayoutForced
+	readonly property bool fillsScreen: !frame.movesWindow || (frame.Window.window !== null
+		&& (frame.Window.window.visibility === Window.Maximized || frame.Window.window.visibility === Window.FullScreen))
 	readonly property real outerRadius: frame.fillsScreen ? 0 : frame.openingRadius
 	// The holder's base under the opening stays this far inside the window's outline, with corners rounded to match:
 	// where the face's rounded corners are partly see-through (antialiased), a base reaching them darkened the pixels.
@@ -44,6 +47,10 @@ Item {
 	readonly property var shapes: (controls.revision, controls.windowFrame(frame.width, frame.height, frame.titleHeight, frame.titleLeft,
 		frame.besideTop, frame.footerTop, controls.surfaceDepth(), frame.openingRadius, frame.leftColumnRight,
 		frame.rightColumnLeft, frame.outerRadius))
+
+	// The opening's outline, to cut what is laid in it to its corners (OpeningCut); its svg is empty while there is none.
+	readonly property var openingShape: frame.shapes.opening
+	readonly property bool hasOpening: (frame.shapes.opening?.svg ?? "") !== ""
 
 	FilledPath { pathData: frame.shapes.body; fill: controls.darker(frame.faceColor, frame.bodyDarkerPercent) }
 	FilledPath { pathData: frame.shapes.face; fill: frame.faceColor }
@@ -62,6 +69,7 @@ Item {
 		x: frame.titleLeft
 		width: frame.width - frame.titleLeft
 		height: frame.titleHeight
+		enabled: frame.movesWindow
 		onPressed: frame.Window.window.startSystemMove()
 		onDoubleClicked: {
 			if (frame.canMaximize)

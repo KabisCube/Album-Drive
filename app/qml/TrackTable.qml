@@ -60,13 +60,30 @@ Item {
 	}
 	readonly property int maximum: Math.max(0, table.rowCount - table.pageStep)
 	property int topRow: 0
-	onMaximumChanged: table.topRow = Math.min(table.topRow, table.maximum)
-	onAlbumChanged: table.topRow = 0
+	onMaximumChanged: table.scrollTo(table.topRow)
+	onAlbumChanged: table.scrollTo(0)
 	function rowHeight(row) { return row === 0 ? table.section + table.firstRowExtra : table.section }
 	function rowTop(row) { return row === 0 ? 0 : table.firstRowExtra + row * table.section }
-	function scrollTo(row) { table.topRow = Math.max(0, Math.min(table.maximum, row)) }
+	function scrollTo(row) {
+		table.topRow = Math.max(0, Math.min(table.maximum, row))
+		if (table.touchScrolls)
+			flick.contentY = Math.min(table.rowTop(table.topRow), table.pixelMaximum)
+	}
 
-	readonly property bool barShown: table.overflow && table.maximum > 0
+	// On Android a finger scrolls the list by the pixel and flings it, without overshoot (touch_input.TouchGestures
+	// with its QScroller, and ScrollPerPixel); the top row is then the one at the list's top edge.
+	readonly property bool touchScrolls: Qt.platform.os === "android"
+	readonly property real contentHeight: table.rowCount > 0 ? table.firstRowExtra + table.rowCount * table.section : 0
+	readonly property real pixelMaximum: Math.max(0, table.contentHeight - table.viewportHeight)
+	onPixelMaximumChanged: if (table.touchScrolls && flick.contentY > table.pixelMaximum)
+		flick.contentY = table.pixelMaximum
+	function rowAtPixel(pixel) {
+		const firstRowBottom = table.rowHeight(0)
+		return pixel < firstRowBottom ? 0 : Math.floor((pixel - table.firstRowExtra) / table.section)
+	}
+
+	// Android has no scroll bars on its lists (ScrollShadowInstaller: ScrollBarAlwaysOff).
+	readonly property bool barShown: !table.touchScrolls && table.overflow && table.maximum > 0
 	readonly property int barWidth: table.inside.scrollBarWidth
 	readonly property int leftWall: table.inside.leftWall
 	readonly property int rightWall: table.inside.rightWall
@@ -172,7 +189,7 @@ Item {
 			width: viewport.width
 			height: fadeHeight
 			atBottom: false
-			shown: table.topRow > 0
+			shown: table.touchScrolls ? flick.contentY > 0 : table.topRow > 0
 			color: table.paperColors.paper
 		}
 		EdgeFade {
@@ -181,40 +198,63 @@ Item {
 			width: viewport.width
 			height: fadeHeight
 			atBottom: true
-			shown: table.topRow < table.maximum
+			shown: table.touchScrolls ? flick.contentY < table.pixelMaximum : table.topRow < table.maximum
 			color: table.paperColors.paper
 		}
 
-		Item {
-			id: rows
-			y: -table.rowTop(table.topRow)
+		Flickable {
+			id: flick
 			width: viewport.width
-			Repeater {
-				model: table.shownTracks
-				delegate: TrackRow {
-					required property var modelData
-					// The row's place in the list; trackIndex, the track's in the album.
-					required property int index
-					readonly property int trackIndex: modelData.index
-					// first_row_content: the first row's extra room is above its content, so every row's content is a
-					// section tall.
-					y: table.firstRowExtra + index * table.section
-					width: rows.width
-					height: table.section
-					number: String(modelData.track.number || trackIndex + 1)
-					title: modelData.track.title
-					numberWidth: table.inside.numberWidth
-					lineGap: table.lineGap
-					fontSize: table.inside.trackFontSize
-					color: table.textColor
-					selected: table.selectedRow === trackIndex
-					playing: table.playingRow === trackIndex
-					keyFocus: table.focusTrack === trackIndex
-					onClicked: {
-						KeyboardFocus.press(table)
-						table.selectedRow = trackIndex
+			height: viewport.height
+			contentWidth: width
+			contentHeight: table.contentHeight
+			interactive: table.touchScrolls && table.pixelMaximum > 0
+			boundsBehavior: Flickable.StopAtBounds
+			flickableDirection: Flickable.VerticalFlick
+			onContentYChanged: if (table.touchScrolls)
+				table.topRow = Math.min(table.maximum, table.rowAtPixel(flick.contentY))
+			// Elsewhere the list scrolls a whole row at a time.
+			Binding on contentY {
+				when: !table.touchScrolls
+				value: table.rowTop(table.topRow)
+			}
+
+			Item {
+				id: rows
+				width: viewport.width
+				Repeater {
+					model: table.shownTracks
+					delegate: TrackRow {
+						required property var modelData
+						// The row's place in the list; trackIndex, the track's in the album.
+						required property int index
+						readonly property int trackIndex: modelData.index
+						// first_row_content: the first row's extra room is above its content, so every row's content is a
+						// section tall.
+						y: table.firstRowExtra + index * table.section
+						width: rows.width
+						height: table.section
+						number: String(modelData.track.number || trackIndex + 1)
+						title: modelData.track.title
+						numberWidth: table.inside.numberWidth
+						lineGap: table.lineGap
+						fontSize: table.inside.trackFontSize
+						color: table.textColor
+						selected: table.selectedRow === trackIndex
+						playing: table.playingRow === trackIndex
+						keyFocus: table.focusTrack === trackIndex
+						// A track plays on a double click, on Android on a tap (cellClicked if is_android).
+						onClicked: {
+							// Not the lift of a long press, which asked for the menu.
+							if (TouchPress.held)
+								return
+							KeyboardFocus.press(table)
+							table.selectedRow = trackIndex
+							if (Qt.platform.os === "android")
+								table.trackChosen(trackIndex)
+						}
+						onDoubleClicked: if (Qt.platform.os !== "android") table.trackChosen(trackIndex)
 					}
-					onDoubleClicked: table.trackChosen(trackIndex)
 				}
 			}
 		}

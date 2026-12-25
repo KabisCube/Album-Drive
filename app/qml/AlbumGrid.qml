@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import QtQuick.Shapes
 
 // The albums of the folder being browsed, as cases in a grid. A cell holds its album's case unless the case is away
@@ -7,10 +8,31 @@ Item {
 	id: albumGrid
 	required property CaseStage stage
 	required property var caseColors
+	// The window frame's opening (WindowFrame.openingShape, null or an empty svg for none), in the window's
+	// coordinates: the albums, their background and the edge fades are cut to its rounded corners, so nothing square
+	// shows over the frame's rim (the user's report; the grid reaches the opening's corners on Android).
+	property var openingShape: null
+	readonly property bool cutsToOpening: (albumGrid.openingShape?.svg ?? "") !== ""
+	layer.enabled: albumGrid.cutsToOpening
+	layer.effect: MultiEffect {
+		maskEnabled: true
+		maskSource: gridCut
+		maskThresholdMin: 0.5
+		maskSpreadAtMin: 1
+	}
+	OpeningCut {
+		id: gridCut
+		opening: albumGrid.openingShape
+		offset: Qt.point(albumGrid.x, albumGrid.y)
+	}
 	signal albumClicked(int row)
 	// A right-click menu asked for on the grid, over an album (its row) whose case is in its cell, or -1
 	// (show_album_metadata_menu: itemAt, and not away_at).
 	signal menuRequested(point windowPoint, int row)
+	// A two-finger pinch on Android: begun, its scale since it began, and ended.
+	signal pinchStarted()
+	signal pinchScaled(real factor)
+	signal pinchFinished()
 	// PlayerWindow.reveal_album_in_grid: the album scrolled to the middle of the grid; false when it isn't shown.
 	function revealAlbum(key) {
 		const row = albums.rowOf(key)
@@ -360,6 +382,12 @@ Item {
 			delete albumGrid.dropPlaces[key]
 	}
 	onCustomOrderChanged: if (!albumGrid.customOrder) albumGrid.endDrag()
+	// QDrag's Escape: the drag ends where it is and nothing moves; the release that follows is no drop.
+	Shortcut {
+		sequences: ["Esc"]
+		enabled: albumGrid.dragKey !== ""
+		onActivated: albumGrid.endDrag()
+	}
 
 	// Where each album's case was shown as the model was made again (the sort changed, or the folder was read
 	// again): the new cells' cases glide from there to their own places, as a reflow does. Kept for one reflow's
@@ -832,8 +860,8 @@ Item {
 					}
 					onCanceled: if (cell.dragged) albumGrid.endDrag()
 					onClicked: {
-						// A drag is no click.
-						if (cell.dragged)
+						// A drag is no click, nor the lift of a long press, which asked for the menu.
+						if (cell.dragged || TouchPress.held)
 							return
 						albumGrid.focusKey = cell.key
 						KeyboardFocus.press(grid)
@@ -851,7 +879,18 @@ Item {
 		// mouseMoveEvent and leaveEvent: the pointer over the view picks the hovered album.
 		HoverHandler {
 			id: hoverTracker
-			onPointChanged: if (hoverTracker.hovered) albumGrid.pointerMoved(hoverTracker.point.position)
+			// A finger swiping over the albums is no hover (the user's report).
+			acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+			// Qt hands a finger's moves on as the core pointer's, which this takes as a mouse (logged on the phone):
+			// those are left out by where the finger is (TouchPress.fromFinger), and lift nothing.
+			onPointChanged: {
+				if (!hoverTracker.hovered)
+					return
+				if (TouchPress.fromFinger(hoverTracker.point.scenePosition))
+					albumGrid.pointerLeft()
+				else
+					albumGrid.pointerMoved(hoverTracker.point.position)
+			}
 			onHoveredChanged: if (!hoverTracker.hovered) albumGrid.pointerLeft()
 		}
 		WheelHandler {
@@ -860,6 +899,23 @@ Item {
 				angle: [event.angleDelta.x, event.angleDelta.y], pixel: [event.pixelDelta.x, event.pixelDelta.y],
 				phase: event.phase, inverted: event.inverted, device: String(event.device?.name ?? ""),
 				deviceType: event.device?.type ?? -1} : null)
+		}
+		// Android: two fingers pinch the albums' size (TouchGestures' on_pinch, PlayerWindow.pinch_albums); the
+		// scroll stops while they do. The holder scales the size the pinch began at by the factor.
+		PinchHandler {
+			id: albumPinch
+			enabled: Qt.platform.os === "android"
+			target: null
+			acceptedDevices: PointerDevice.TouchScreen
+			onActiveChanged: {
+				if (albumPinch.active) {
+					grid.cancelFlick()
+					albumGrid.pinchStarted()
+				} else {
+					albumGrid.pinchFinished()
+				}
+			}
+			onActiveScaleChanged: if (albumPinch.active) albumGrid.pinchScaled(albumPinch.activeScale)
 		}
 	}
 	MenuPress {
