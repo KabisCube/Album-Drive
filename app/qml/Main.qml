@@ -139,15 +139,18 @@ Window {
 	readonly property real desktopSidebarWidth: Math.min(window.chosenSidebarWidth,
 		window.workspaceWidth * window.narrowSidebarShare)
 	readonly property real pageOffset: window.pageMix * (window.workspaceWidth + window.narrowPageGap)
-	// The compact file browser's page without scroll bars (Android): nothing needs the band the workspace leaves for
-	// them on the right, so the page reaches the frame's band there as it does on the left.
-	readonly property real compactSidebarWidening: window.appFrame && !Theme.scrollBars ? window.margin - window.frameBand : 0
+	// Without scroll bars (Android) nothing needs the band the workspace leaves for them on the right: the compact
+	// file browser's page and the albums reach the frame's band there as they do on the left. Added to the pane's own
+	// right edge, never tied to the window's, so a page sliding in or out keeps its width all the way.
+	readonly property real scrollBarBandWidening: window.appFrame && !Theme.scrollBars ? window.margin - window.frameBand : 0
 	readonly property rect sidebarPane: window.paneRect(Qt.rect(0, 0, window.desktopSidebarWidth, window.workspaceHeight),
-		Qt.rect(-window.pageOffset, 0, window.workspaceWidth + window.compactSidebarWidening, window.workspaceHeight))
+		Qt.rect(-window.pageOffset, 0, window.workspaceWidth + window.scrollBarBandWidening, window.workspaceHeight))
 	readonly property rect libraryPane: window.paneRect(Qt.rect(window.desktopSidebarWidth + window.paneGap, 0,
 		Math.max(1, window.workspaceWidth - window.desktopSidebarWidth - window.paneGap), window.workspaceHeight),
 		Qt.rect(window.workspaceWidth + window.narrowPageGap - window.pageOffset, 0, window.workspaceWidth,
 			window.workspaceHeight))
+	// How far the compact album page is from where it rests (sliding in or out), in the window.
+	readonly property real compactLibraryShift: window.libraryPane.x - window.workspaceLeft
 	readonly property bool sidebarShown: !window.compact || window.layoutMoving || window.compactPage === "browser"
 	readonly property bool libraryShown: !window.compact || window.layoutMoving || window.compactPage === "library"
 	// arrange_title_area: the sidebar's column ends a frame band above the workspace's bottom; compact, the logo sits
@@ -590,10 +593,13 @@ Window {
 			visible: false
 			buttonTextSize: window.buttonTextSize
 			// The title written as the logo is, where the logo is; the title bar as tall as the band beside the logo.
-			letteringRect: Qt.rect(window.frameBand, logo.y, logo.width, logo.height)
-			letteringCenter: logo.letteringCenter
+			// On a small screen there is no logo: the title is centred across the window (it sat where the logo's
+			// lettering would have been, off the middle: the user's report).
+			letteringRect: window.smallScreen ? Qt.rect(0, logo.y, window.width, logo.height)
+				: Qt.rect(window.frameBand, logo.y, logo.width, logo.height)
+			letteringCenter: window.smallScreen ? window.width / 2 : logo.letteringCenter
 			// The logo's resting place (compact, the logo slides away with the folders' page).
-			letteringLeft: window.frameBand + logo.inkLeft
+			letteringLeft: window.smallScreen ? NaN : window.frameBand + logo.inkLeft
 			letteringBaseline: logo.y + logo.shownBaseline
 			titleBarHeight: Math.max(window.framedLogoBottom, window.framedTitleHeight)
 			// apply_settings: a new library root opens once it answers (unless it is the one being waited for).
@@ -1366,9 +1372,9 @@ Window {
 		x: window.libraryPane.x + window.libraryPaneGap
 		y: window.appFrame && !window.compact ? window.framedTitleHeight : window.libraryPane.y
 		// Without a scroll bar (Android) nothing needs the band the workspace leaves for it on the right: the albums
-		// reach the frame's band, as the well does, so they sit centred in it.
-		width: (window.appFrame && !Theme.scrollBars ? window.width - window.frameBand
-			: window.libraryPane.x + window.libraryPane.width) - x
+		// reach the frame's band, as the well does, so they sit centred in it (scrollBarBandWidening; it was the
+		// window's edge less the band, which made the page grow from nothing as it slid in).
+		width: window.libraryPane.x + window.libraryPane.width + window.scrollBarBandWidening - x
 		height: window.libraryPane.y + window.libraryPane.height - y
 		// place_album_scroll_bar: the albums end where the band would be widened for the scroll bar, so none slide
 		// under it, whether or not it shows (the reference dump at 1600 x 1000, with nothing to scroll: a 1238 px
@@ -1376,7 +1382,7 @@ Window {
 		// Without the app's frame the albums start below the floating header panel (place_album_header's covered),
 		// and the grid's own scroll bar takes its right while there is more to see.
 		topInset: !window.appFrame ? (window.headerShown ? window.headerPanelRect.height : 0)
-			: !window.compact ? window.albumHeaderGap : 0
+			: (!window.compact ? window.albumHeaderGap : 0) + window.albumSearchInset
 		// Without a scroll bar (Android) the albums keep the same margin on the right as on the left, so they centre.
 		viewRightMargin: !Theme.scrollBars ? window.libraryPaneGap
 			: window.appFrame ? Math.max(0, window.browserStrip - window.framedGridRightMargin)
@@ -1443,10 +1449,13 @@ Window {
 		pageRect: Qt.rect(albumGrid.x, albumGrid.y, albumGrid.width, albumGrid.height)
 		// opening_sides: from the sidebar's right to the frame's right band, or the album scroll bar's wider one.
 		topRoom: !window.appFrame ? albumGrid.topInset : window.compact ? 0 : window.albumHeaderGap
-		openingLeft: window.appFrame ? (window.sidebarShown ? Math.max(window.frameBand, window.framedSidebarRight)
-			: window.frameBand) : NaN
+		// Compact, the album page's own sides, moved with the page as it slides (the file browser's page beside it is
+		// not in the way then).
+		openingLeft: window.appFrame ? (window.compact ? window.frameBand + window.compactLibraryShift
+			: window.sidebarShown ? Math.max(window.frameBand, window.framedSidebarRight) : window.frameBand) : NaN
 		openingRight: window.appFrame
-			? (window.albumBarShown ? window.width - window.browserStrip : window.width - window.frameBand) : NaN
+			? (window.albumBarShown ? window.width - window.browserStrip : window.width - window.frameBand)
+				+ (window.compact ? window.compactLibraryShift : 0) : NaN
 		stageItem: stage
 		flightFloor: albumGrid.y + albumGrid.height
 		openingShape: window.appFrame ? windowFrame.openingShape : null
@@ -1698,9 +1707,41 @@ Window {
 			return
 		Sounds.caseSound("open")
 		albumView.album = album
+		// Compact, from the folders page (the album shortcut, a folder's album): the album page slides in while the
+		// case flies, so the case flies to where the open album will rest once the page is in, not to where the page
+		// is as it starts (it flew to the page's corner off the window's right edge), and comes to rest in it once the
+		// page has stopped (the user's report).
 		window.showCompactLibrary()
-		stage.sendTo(albumCase, albumView, stage.layerItIsIn)
+		const pageSlides = window.compact && pageAnimation.running
+		stage.sendTo(albumCase, albumView, stage.layerItIsIn,
+			pageSlides ? () => Qt.point(-window.compactLibraryShift, 0) : undefined,
+			pageSlides ? window.whenPageSettled(albumCase) : undefined)
 		albumView.startOpening(albumCase)
+	}
+	// Runs take once the compact page slide has ended, unless the case has flown on meanwhile (an album closed or
+	// another opened during the slide: its flight then decides where it goes).
+	property var pageSettledWaits: []
+	function whenPageSettled(albumCase) {
+		return function (take) {
+			if (!pageAnimation.running) {
+				take()
+				return
+			}
+			window.pageSettledWaits.push({albumCase: albumCase, take: take})
+		}
+	}
+	Connections {
+		target: pageAnimation
+		function onRunningChanged() {
+			if (pageAnimation.running)
+				return
+			const waits = window.pageSettledWaits
+			window.pageSettledWaits = []
+			for (const wait of waits) {
+				if (wait.albumCase.flight === null && stage.inFlight(wait.albumCase))
+					wait.take()
+			}
+		}
 	}
 
 	// album_in_now_playing (now_playing_case_placement): Python's now playing holds the playing album's case only
@@ -1806,9 +1847,31 @@ Window {
 		id: contextMenu
 		z: 1
 	}
-	function folderScope() { return {text: folderSearch.query, apply: (text) => { folderSearch.query = text }} }
-	function albumScope() { return {text: albums.filter, apply: (text) => { albums.filter = text }} }
-	function trackScope() { return {text: albumView.trackFilter, apply: (text) => { albumView.trackFilter = text }} }
+	// What each menu searches, and where its results show (area(): in the window's content, for the Android search
+	// that lifts to the top, ContextMenu.searchArea): the file browser, the albums, the open album's booklet.
+	function contentRectOf(item, rect) {
+		const corner = item.mapToItem(window.contentItem, rect.x, rect.y)
+		return Qt.rect(corner.x, corner.y, rect.width, rect.height)
+	}
+	function folderScope() {
+		return {text: folderSearch.query, apply: (text) => { folderSearch.query = text },
+			area: () => window.contentRectOf(folderTree, Qt.rect(0, 0, folderTree.width, folderTree.height))}
+	}
+	function albumScope() {
+		return {text: albums.filter, apply: (text) => { albums.filter = text }, coversAlbums: true,
+			area: () => window.contentRectOf(albumGrid, Qt.rect(0, 0, albumGrid.width, albumGrid.height))}
+	}
+	function trackScope() {
+		return {text: albumView.trackFilter, apply: (text) => { albumView.trackFilter = text },
+			area: () => window.contentRectOf(albumView, albumView.bookletRect)}
+	}
+	// The whole window's content moves up under the lifted Android search (ContextMenu.contentShift), the menu
+	// itself excepted (it takes the move back off).
+	contentItem.transform: Translate { y: -contextMenu.contentShift }
+	// The album grid's first row stays out from under the lifted search bar, the grid at the top of its results.
+	readonly property real albumSearchInset: contextMenu.scope !== null && contextMenu.scope.coversAlbums === true
+		? contextMenu.liftedCover : 0
+	onAlbumSearchInsetChanged: albumGrid.scrollTo(0)
 	// open_in_file_manager: a failure shows on the status bar.
 	function openInFileManager(folder, selectedFile) {
 		const error = folderListing.openInFileManager(folder, selectedFile)
@@ -1852,7 +1915,10 @@ Window {
 	function showPlayingMenu(point) {
 		if (!window.somethingPlaying)
 			return
-		contextMenu.openAt(point, window.albumScope(), window.albumItems(playback.album, -1, true))
+		// On the compact folders page the albums are on the other page, out of sight: the search there is the file
+		// browser's, under now playing (the user's choice).
+		contextMenu.openAt(point, window.browserPage ? window.folderScope() : window.albumScope(),
+			window.albumItems(playback.album, -1, true))
 	}
 	// navigate_to_playing_album: the playing album's folder opened (in the library, or as the library when it is
 	// outside it) and the album scrolled to the middle of the grid once its folder's albums are in. (Python starts
@@ -1943,11 +2009,19 @@ Window {
 			id: fingerTracker
 			acceptedDevices: PointerDevice.TouchScreen
 			onActiveChanged: {
-				if (fingerTracker.active)
+				if (fingerTracker.active) {
 					TouchPress.held = false
+					TouchPress.fingerTravel = 0
+				}
 				TouchPress.fingerDown = fingerTracker.active
 			}
-			onPointChanged: TouchPress.lastFingerPoint = fingerTracker.point.scenePosition
+			onPointChanged: {
+				const point = fingerTracker.point
+				TouchPress.lastFingerPoint = point.scenePosition
+				if (fingerTracker.active)
+					TouchPress.fingerTravel = Math.max(TouchPress.fingerTravel, Math.hypot(
+						point.scenePosition.x - point.scenePressPosition.x, point.scenePosition.y - point.scenePressPosition.y))
+			}
 		}
 	}
 }

@@ -14,7 +14,9 @@ Item {
 	// While no folder is open: the holder's note on the saved library being reached (open_library_when_reachable).
 	property string libraryNote: ""
 	// main: the count label's text, in its 'muted' style (the secondary font size, the text colour).
-	readonly property string countText: albums.scanning ? "Scanning folders…"
+	// While scanning: "Scanning folders…" until the first album folder is found, then main.scan_progress's count.
+	readonly property string countText: albums.scanning
+		? (albums.scanFound > 0 ? "Scanning… " + albums.scanFound + " album folders found" : "Scanning folders…")
 		: albums.folder === "" ? (header.libraryNote !== "" ? header.libraryNote : "No folder selected")
 		: albums.count > 0 ? albums.count + " albums" : "No music found."
 	readonly property int countWidth: controls.textAdvance(header.countText, Theme.fontFamily, Theme.mainFontSize, Theme.interfaceBold)

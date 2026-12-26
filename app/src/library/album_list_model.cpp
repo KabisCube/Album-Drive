@@ -7,6 +7,7 @@
 
 #include <QCryptographicHash>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QSettings>
 #include <QUrl>
 #include <QtConcurrent/QtConcurrentRun>
@@ -15,6 +16,8 @@
 
 namespace {
 const QString kCustomSortMode = QStringLiteral("custom");
+// Scanner.run's progress: a count is passed on only this long after the last one (Python's .1 s), the first at once.
+constexpr qint64 kScanProgressMs = 100;
 // PlayerWindow.custom_order_key: each folder's custom order is kept under this group, by the SHA-256 of the folder's
 // path (forward slashes, case folded).
 const QString kCustomOrderGroup = QStringLiteral("album_custom_order");
@@ -136,9 +139,28 @@ void AlbumListModel::scan(const QString &folder)
 	m_cancel = cancel;
 	auto skipped = std::make_shared<QStringList>();
 	m_scanSkipped = skipped;
-	m_watcher.setFuture(QtConcurrent::run([folder, cancel, skipped] {
+	m_scanFound = 0;
+	emit scanFoundChanged();
+	// The count goes to this thread queued; a count from a cancelled scan is dropped when it arrives.
+	const auto reportFound = [this, cancel](int found) {
+		QMetaObject::invokeMethod(this, [this, cancel, found] {
+			if (*cancel || cancel != m_cancel || found == m_scanFound)
+				return;
+			m_scanFound = found;
+			emit scanFoundChanged();
+		}, Qt::QueuedConnection);
+	};
+	m_watcher.setFuture(QtConcurrent::run([folder, cancel, skipped, reportFound] {
+		QElapsedTimer sinceReport;
+		const auto progress = [&sinceReport, &reportFound](int found) {
+			if (sinceReport.isValid() && sinceReport.elapsed() < kScanProgressMs)
+				return;
+			sinceReport.start();
+			reportFound(found);
+		};
 		QVector<ScannedAlbum> scanned;
-		for (const Album &album : scanLibrary(folder, [cancel] { return bool(*cancel); }, skipped.get(), libraryCachePath()))
+		for (const Album &album : scanLibrary(folder, [cancel] { return bool(*cancel); }, skipped.get(), libraryCachePath(),
+				progress))
 			scanned.append({album, artworkTrayColor(album.artwork)});
 		return scanned;
 	}));

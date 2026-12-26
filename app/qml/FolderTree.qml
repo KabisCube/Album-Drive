@@ -169,7 +169,7 @@ Item {
 			readonly property bool chosen: row.filePath === albums.folder
 			// FolderNameDelegate.paint: a match's name gives up WIGGLE_WIDTH at its right for the wiggle.
 			readonly property bool matched: { folderSearch.revision; return folderTree.filtering && folderSearch.isMatch(row.filePath) }
-			readonly property int nameRoom: row.matched ? Math.max(0, row.textWidth - folderTree.wiggleWidth) : row.textWidth
+			readonly property int nameRoom: row.matched ? Math.max(0, row.textWidth - wiggle.room) : row.textWidth
 
 			Item {
 				visible: row.subfolders
@@ -231,39 +231,19 @@ Item {
 				radius: (controls.revision, controls.grooveRadius(width, height, folderTree.underlineRoundness))
 				color: Theme.accent
 			}
-			// wiggle_path after the elided name, drawn with a 2.5 px round pen in the accent.
-			Shape {
+			// wiggle_path after the elided name, in the accent.
+			SearchWiggle {
 				id: wiggle
 				visible: row.matched
-				preferredRendererType: Shape.CurveRenderer
 				readonly property int roomForEnd: row.nameRoom - 2 * folderTree.underlineInset
-				readonly property real nameEnd: row.textLeft + folderTree.underlineInset + Math.min(roomForEnd,
+				nameEnd: row.textLeft + folderTree.underlineInset + Math.min(roomForEnd,
 					controls.elidedTextAdvance(row.fileName, Theme.fontFamily, Theme.folderFontSize, roomForEnd, Theme.interfaceBold))
-				readonly property real wiggleLeft: nameEnd + folderTree.wiggleGap
-				readonly property real wiggleMiddle: Math.floor((folderTree.rowHeight - 1) / 2) + folderTree.wiggleDrop
-				ShapePath {
-					fillColor: "transparent"
-					strokeColor: Theme.accent
-					strokeWidth: folderTree.wigglePen
-					capStyle: ShapePath.RoundCap
-					joinStyle: ShapePath.RoundJoin
-					PathPolyline {
-						path: {
-							const points = []
-							for (let step = 0; step <= folderTree.wiggleSteps; ++step) {
-								const amount = step / folderTree.wiggleSteps
-								points.push(Qt.point(wiggle.wiggleLeft + folderTree.wiggleLength * amount,
-									wiggle.wiggleMiddle + folderTree.wiggleAmplitude
-										* Math.sin(amount * folderTree.wiggleTurns + folderTree.wigglePhase)))
-							}
-							return points
-						}
-					}
-				}
+				rowMiddle: Math.floor((folderTree.rowHeight - 1) / 2)
 			}
 			// QTreeView: a press on a folder's arrow slot opens or closes it without choosing it; a click elsewhere
 			// chooses it, and a double click opens or closes it too (expandsOnDoubleClick).
 			MouseArea {
+				id: rowPress
 				anchors.fill: parent
 				function onArrowSlot(x) { return x >= row.textLeft - folderTree.indentation && x < row.textLeft }
 				onPressed: (mouse) => {
@@ -273,8 +253,11 @@ Item {
 						mouse.accepted = false
 					}
 				}
-				// Not the lift of a long press, which asked for the menu.
-				onClicked: if (!TouchPress.held) folderTree.folderChosen(row.filePath)
+				// Not the lift of a long press, which asked for the menu, nor of a swipe.
+				onClicked: (mouse) => {
+					if (!TouchPress.held && !TouchPress.swipeEnded(rowPress.mapToItem(null, mouse.x, mouse.y)))
+						folderTree.folderChosen(row.filePath)
+				}
 				onDoubleClicked: (mouse) => {
 					if (!onArrowSlot(mouse.x))
 						tree.toggleExpanded(row.row)
@@ -470,31 +453,6 @@ Item {
 					tree.contentY = tree.originY + value
 			}
 		}
-	}
-
-	// folder_search.wiggle_path and FolderNameDelegate: WIGGLE_WIDTH; the wiggle starts 4 px past the name, is that
-	// width less 6 long, a pixel below the row's middle, in 24 steps, 2.4 px up and down over two turns (12.566
-	// radians), its phase going 7 radians a second, redrawn every 33 ms (wiggle_timer).
-	readonly property int wiggleWidth: 22
-	readonly property int wiggleGap: 4
-	readonly property int wiggleLength: folderTree.wiggleWidth - 6
-	readonly property int wiggleDrop: 1
-	readonly property int wiggleSteps: 24
-	readonly property real wiggleAmplitude: 2.4
-	readonly property real wiggleTurns: 12.566
-	readonly property real wigglePen: 2.5
-	readonly property real wiggleRadiansPerSecond: 7
-	readonly property int wiggleFrameMs: 33
-	readonly property real millisecondsPerSecond: 1000
-	readonly property real wiggleStart: Date.now()
-	property real wigglePhase: 0
-	readonly property bool hasMatches: { folderSearch.revision; return folderTree.filtering && folderSearch.firstMatch() !== "" }
-	Timer {
-		interval: folderTree.wiggleFrameMs
-		repeat: true
-		running: folderTree.hasMatches && folderTree.visible
-		onTriggered: folderTree.wigglePhase = (Date.now() - folderTree.wiggleStart) / folderTree.millisecondsPerSecond
-			* folderTree.wiggleRadiansPerSecond
 	}
 
 	// FolderSearch, the view's side: on the first letters what is open and the scroll are kept; matches open the

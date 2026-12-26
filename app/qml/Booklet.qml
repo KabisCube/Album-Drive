@@ -50,7 +50,6 @@ Item {
 	property real closingOpacity: 1
 	// The case while it flies on the stage (window coordinates), which the booklet follows; null once it rests.
 	property var followedCase: null
-	property point windowOffset
 
 	function easeOutCubic(amount) {
 		const rest = amount - 1
@@ -73,8 +72,10 @@ Item {
 		const growth = Math.min(1, flying.width / Math.max(1, anchor.width))
 		const anchorX = anchor.x + anchor.width / 2
 		const anchorY = anchor.y + anchor.height / 2
-		const caseX = flying.x + flying.width / 2 - booklet.windowOffset.x
-		const caseY = flying.y + flying.height / 2 - booklet.windowOffset.y
+		// The view's place now, not when the flight began: the compact album page slides while a case flies to it.
+		const viewCorner = booklet.view.mapToItem(null, 0, 0)
+		const caseX = flying.x + flying.width / 2 - viewCorner.x
+		const caseY = flying.y + flying.height / 2 - viewCorner.y
 		return Qt.rect(caseX + (place.x - anchorX) * growth, caseY + (place.y - anchorY) * growth,
 			place.width * growth, place.height * growth)
 	}
@@ -133,7 +134,6 @@ Item {
 	// already in its place (inPlace) has the booklet slide out at once.
 	function startOpening(albumCase, inPlace) {
 		paperMotion.stop()
-		booklet.windowOffset = booklet.view.mapToItem(null, 0, 0)
 		booklet.follow(albumCase)
 		booklet.opening = true
 		booklet.paperAmount = 0
@@ -161,8 +161,8 @@ Item {
 		booklet.windowX = booklet.windowX
 		booklet.closingPaperRect = booklet.paperRect
 		booklet.closingOpacity = booklet.paperOpacity
-		booklet.windowOffset = booklet.view.mapToItem(null, 0, 0)
-		booklet.closingCaseRect = Qt.rect(albumCase.x - booklet.windowOffset.x, albumCase.y - booklet.windowOffset.y,
+		const viewCorner = booklet.view.mapToItem(null, 0, 0)
+		booklet.closingCaseRect = Qt.rect(albumCase.x - viewCorner.x, albumCase.y - viewCorner.y,
 			albumCase.width, albumCase.height)
 		booklet.follow(albumCase)
 		booklet.opening = false

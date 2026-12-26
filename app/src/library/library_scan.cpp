@@ -438,7 +438,7 @@ QByteArray folderArt(const QString &folder)
 }
 
 QVector<Album> scanLibrary(const QString &root, const std::function<bool()> &cancelled, QStringList *skipped,
-	const QString &cachePath)
+	const QString &cachePath, const std::function<void(int)> &progress)
 {
 	// Album folders in walk order, each with its tracks; a disc folder's tracks go to its parent.
 	QStringList albumOrder;
@@ -469,8 +469,11 @@ QVector<Album> scanLibrary(const QString &root, const std::function<bool()> &can
 		std::sort(paths.begin(), paths.end(), naturalLess);
 		const QRegularExpressionMatch disc = discFolderPattern().match(QFileInfo(directory).fileName());
 		const QString albumFolder = disc.hasMatch() ? QFileInfo(directory).path() : directory;
-		if (!groups.contains(albumFolder))
+		if (!groups.contains(albumFolder)) {
 			albumOrder.append(albumFolder);
+			if (progress)
+				progress(int(albumOrder.size()));
+		}
 		for (const QString &path : paths)
 			groups[albumFolder].append({path, disc.hasMatch() ? disc.captured(1).toInt() : 0});
 	}

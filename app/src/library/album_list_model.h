@@ -35,6 +35,9 @@ class AlbumListModel : public QAbstractListModel
 	Q_OBJECT
 	Q_PROPERTY(int count READ count NOTIFY countChanged)
 	Q_PROPERTY(bool scanning READ scanning NOTIFY scanningChanged)
+	// Scanner.progress: the album folders the running scan has found so far (0 before the first), at most every
+	// kScanProgressMs, as the Python app's count label shows them.
+	Q_PROPERTY(int scanFound READ scanFound NOTIFY scanFoundChanged)
 	Q_PROPERTY(QString folder READ folder NOTIFY folderChanged)
 	// The last finished scan's folders that could not be listed (why, as Python's OSError reads), for the status bar.
 	Q_PROPERTY(QStringList skippedFolders READ skippedFolders NOTIFY scanningChanged)
@@ -64,6 +67,7 @@ public:
 
 	int count() const;
 	bool scanning() const;
+	int scanFound() const { return m_scanFound; }
 	QString folder() const;
 	QStringList skippedFolders() const { return m_skippedFolders; }
 	QString sortMode() const { return m_sortMode; }
@@ -101,6 +105,7 @@ public:
 signals:
 	void countChanged();
 	void scanningChanged();
+	void scanFoundChanged();
 	void folderChanged();
 	void sortModeChanged();
 	void filterChanged();
@@ -128,6 +133,7 @@ private:
 	SleeveStore *m_sleeves;
 	QVector<ScannedAlbum> m_albums;
 	QStringList m_skippedFolders;
+	int m_scanFound = 0;
 	std::shared_ptr<QStringList> m_scanSkipped;
 	// The rows that show: indexes into m_albums, in its order.
 	QVector<int> m_shown;

@@ -96,6 +96,8 @@ Item {
 			property real fromDim: 0
 			property bool landsInGrid: false
 			property var landed: function () {}
+			// Where it lands, asked again each step, for a holder still moving (null: toRect).
+			property var liveTarget: null
 			property real progress: 0
 			target: flight
 			property: "progress"
@@ -105,10 +107,11 @@ Item {
 			onProgressChanged: {
 				const amount = factory.ease("Glide", flight.progress)
 				const albumCase = flight.albumCase
-				albumCase.x = flight.fromRect.x + (flight.toRect.x - flight.fromRect.x) * amount
-				albumCase.y = flight.fromRect.y + (flight.toRect.y - flight.fromRect.y) * amount
-				albumCase.width = flight.fromRect.width + (flight.toRect.width - flight.fromRect.width) * amount
-				albumCase.height = flight.fromRect.height + (flight.toRect.height - flight.fromRect.height) * amount
+				const to = flight.liveTarget !== null ? flight.liveTarget() : flight.toRect
+				albumCase.x = flight.fromRect.x + (to.x - flight.fromRect.x) * amount
+				albumCase.y = flight.fromRect.y + (to.y - flight.fromRect.y) * amount
+				albumCase.width = flight.fromRect.width + (to.width - flight.fromRect.width) * amount
+				albumCase.height = flight.fromRect.height + (to.height - flight.fromRect.height) * amount
 				albumCase.angle = flight.fromAngle + (flight.toAngle - flight.fromAngle) * amount
 				// The shadow floats out as the case rises to the open album and settles as it leaves (CaseLayer.place
 				// and CaseFlight's floating).
@@ -301,7 +304,7 @@ Item {
 
 	// Flies the case to target (window coordinates) at angle, floating as high as toFloating there; landed() runs
 	// when it arrives.
-	function fly(albumCase, target, angle, landed, fadeOut, toFloating, landsInGrid) {
+	function fly(albumCase, target, angle, landed, fadeOut, toFloating, landsInGrid, liveTarget) {
 		const arriving = albumCase.arrivingFromFolder === true
 		albumCase.arrivingFromFolder = false
 		albumCase.flight = flightComponent.createObject(stage, {
@@ -311,7 +314,7 @@ Item {
 			fromOpacity: arriving ? 0 : albumCase.opacity, toOpacity: fadeOut ? 0 : 1,
 			fromFloating: albumCase.floating, toFloating: toFloating ?? 0,
 			fromDim: albumCase.dimAmount, landsInGrid: landsInGrid === true,
-			landed: landed
+			landed: landed, liveTarget: liveTarget ?? null
 		})
 		albumCase.flight.start()
 	}
@@ -391,12 +394,25 @@ Item {
 	// named (one of the three above). From the grid to now playing it goes behind the open album; from the open
 	// album to now playing over everything (PlayerWindow.close_album's flight on the window); to the open album in
 	// the layer it is in, so a case lifted out of a half hidden cell stays cut off as the cell was.
-	function sendTo(albumCase, holder, layerName) {
+	// A holder that is still moving (the compact album page sliding in) tells how far it still has to go, in the
+	// window (restingShift(), asked each step: its slot's place depends on where it is, as a case's lean does), so the
+	// case flies straight to where it will rest, and whenSettled(take) holds the case there until it has settled.
+	function sendTo(albumCase, holder, layerName, restingShift, whenSettled) {
 		if (layerName === stage.behindTheOpenAlbum && stage.behindOpenAlbum !== null)
 			stage.lift(albumCase, stage.behindOpenAlbum)
 		else if (layerName === stage.overEverything)
 			stage.lift(albumCase, stage)
-		stage.fly(albumCase, stage.windowRectOf(holder.slot), 0, function () { holder.adoptCase(albumCase) }, false,
-			holder.caseFloating ?? 0)
+		const restingPlace = restingShift === undefined ? null : function () {
+			const place = stage.windowRectOf(holder.slot)
+			const shift = restingShift()
+			return Qt.rect(place.x + shift.x, place.y + shift.y, place.width, place.height)
+		}
+		const take = function () { holder.adoptCase(albumCase) }
+		stage.fly(albumCase, restingPlace !== null ? restingPlace() : stage.windowRectOf(holder.slot), 0, function () {
+			if (whenSettled)
+				whenSettled(take)
+			else
+				take()
+		}, false, holder.caseFloating ?? 0, false, restingPlace)
 	}
 }

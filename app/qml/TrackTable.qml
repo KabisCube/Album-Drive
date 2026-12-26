@@ -243,6 +243,7 @@ Item {
 						selected: table.selectedRow === trackIndex
 						playing: table.playingRow === trackIndex
 						keyFocus: table.focusTrack === trackIndex
+						matched: table.filter !== ""
 						// A track plays on a double click, on Android on a tap (cellClicked if is_android).
 						onClicked: {
 							// Not the lift of a long press, which asked for the menu.

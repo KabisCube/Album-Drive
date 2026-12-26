@@ -96,22 +96,34 @@ Item {
 	// the window, 1292 and 972 make the screen's 2400), so there it is divided by the pixel ratio first. The menu fills
 	// its window, so its window place stays put. While the keyboard shows, the menu keeps above it, the controls' gap
 	// clear of it: the search bar and the rows it filters are never typed into behind it (user-requested).
-	readonly property bool keyboardShown: Qt.inputMethod.visible && Qt.inputMethod.keyboardRectangle.height > 0
+	// For Drive.qml: a keyboard's top in the window (NaN: the real keyboard's), as there is none on the desktop.
+	property real forcedKeyboardTop: NaN
+	readonly property bool keyboardShown: !isNaN(menu.forcedKeyboardTop)
+		|| (Qt.inputMethod.visible && Qt.inputMethod.keyboardRectangle.height > 0)
 	readonly property real keyboardPixelRatio: Qt.platform.os === "android" ? Screen.devicePixelRatio : 1
-	readonly property real keyboardWindowTop: Qt.inputMethod.keyboardRectangle.y / menu.keyboardPixelRatio
-	readonly property real keyboardTop: menu.keyboardWindowTop - menu.mapToItem(null, 0, 0).y
-	readonly property real roomBottom: menu.keyboardShown
-		? Math.max(0, Math.min(menu.height, menu.keyboardTop - menu.searchGap)) : menu.height
 	// Android's own slide of the window for a focused field (adjustPan) is turned off once the keyboard shows over the
 	// menu: slid up as well, the window put the app under the status bar. Qt picks the mode afresh each time it shows
 	// the keyboard (QtInputDelegate.updateSoftInputMode: pan when the field is below its guess of the keyboard's top),
-	// so this comes after its pick, and the other fields still get Qt's (KeyboardPan).
+	// so this comes after its pick, and the other fields still get Qt's (KeyboardPan). Qt measures the keyboard by
+	// the part of the window left showing, which no longer shrinks once nothing slides (logged: 126 px tall, the
+	// navigation bar's band), so the menu keeps the keyboard as Qt measured it before (y 1292, 972 tall on the Pixel 7,
+	// the same in every try) until the keyboard or the menu goes.
 	readonly property bool keyboardOverMenu: menu.visible && menu.keyboardShown
-	onKeyboardOverMenuChanged: if (menu.keyboardOverMenu) keyboardPan.setWindowPans(false)
-	onRoomBottomChanged: console.log("menu room", menu.roomBottom, "keyboard", Qt.inputMethod.visible,
-		Qt.inputMethod.keyboardRectangle, "ratio", Screen.devicePixelRatio,
-		"menu y", menu.mapToItem(null, 0, 0).y, "menu height", menu.height, "screen", Screen.height,
-		"panel", menu.panelY, menu.shownPanelHeight)
+	readonly property bool keyboardHeld: Qt.platform.os === "android"
+	property rect heldKeyboard: Qt.rect(0, 0, 0, 0)
+	onKeyboardOverMenuChanged: {
+		if (!menu.keyboardOverMenu || !menu.keyboardHeld)
+			return
+		menu.heldKeyboard = Qt.inputMethod.keyboardRectangle
+		keyboardPan.setWindowPans(false)
+	}
+	readonly property rect keyboardRect: menu.keyboardOverMenu && menu.keyboardHeld ? menu.heldKeyboard
+		: Qt.inputMethod.keyboardRectangle
+	readonly property real keyboardWindowTop: !isNaN(menu.forcedKeyboardTop) ? menu.forcedKeyboardTop
+		: menu.keyboardRect.y / menu.keyboardPixelRatio
+	readonly property real keyboardTop: menu.keyboardWindowTop - menu.mapToItem(null, 0, 0).y
+	readonly property real roomBottom: menu.keyboardShown
+		? Math.max(0, Math.min(menu.height, menu.keyboardTop - menu.searchGap)) : menu.height
 	// What shows of it: no taller than its room (the rows below the search bar then scroll, MenuScroll).
 	readonly property real shownPanelHeight: Math.min(menu.panelHeight, menu.roomBottom)
 	// QMenu.popup: its top left at the point, or left of it and above it where the window has no room.
@@ -121,10 +133,54 @@ Item {
 	readonly property real panelY: Math.max(0, Math.min(menu.roomBottom - menu.shownPanelHeight,
 		menu.anchor.y + menu.shownPanelHeight <= menu.roomBottom ? menu.anchor.y : menu.anchor.y - menu.shownPanelHeight))
 
+	// Android's search (the user's design, 2026-12-26): once the search takes the focus (the keyboard coming up), the
+	// panel goes and the search bar glides to the top of the window, its face as wide as the part of the window it
+	// searches (scope.area(), in the window's content), and the window's content moves up (contentShift, which Main applies and this menu takes back off
+	// itself) until that part's bottom meets the keyboard, but never so far that its top passes under the bar: what
+	// a list shows first after filtering (its top) stays in sight even where the keyboard leaves little room
+	// (a phone in landscape). Desktop probes get it with --touch-layout.
+	readonly property bool liftsSearch: Qt.platform.os === "android" || touchLayoutForced
+	property bool searchLifted: false
+	property real liftMix: menu.searchLifted ? 1 : 0
+	Behavior on liftMix {
+		NumberAnimation { duration: searchBar.unrollMs; easing.type: Easing.OutCubic }
+	}
+	readonly property rect searchArea: {
+		menu.width; menu.height; menu.searchLifted
+		return menu.scope !== null && menu.scope.area !== undefined ? menu.scope.area() : Qt.rect(0, 0, menu.width, menu.height)
+	}
+	// The lifted bar's face: the controls' gap below the window's top.
+	readonly property real liftedFaceTop: menu.searchGap
+	readonly property real liftedFaceBottom: menu.liftedFaceTop + menu.searchSizes.faceHeight
+	readonly property real liftedShift: Math.max(0, Math.min(
+		menu.searchArea.y + menu.searchArea.height - menu.roomBottom,
+		menu.searchArea.y - menu.liftedFaceBottom - menu.searchGap))
+	// A press beside the lifted search closes it and goes on to what is under it (a track, an album, a folder): the
+	// content stays where it is until that finger lifts, so the press lands where it was aimed, then glides back.
+	property real heldShift: 0
+	property real contentShift: menu.visible && menu.searchLifted ? menu.liftedShift
+		: TouchPress.fingerDown ? menu.heldShift : 0
+	Connections {
+		target: TouchPress
+		function onFingerDownChanged() {
+			if (!TouchPress.fingerDown)
+				menu.heldShift = 0
+		}
+	}
+	Behavior on contentShift {
+		NumberAnimation { duration: searchBar.unrollMs; easing.type: Easing.OutCubic }
+	}
+	transform: Translate { y: menu.contentShift }
+	// How much of the searched part's top the lifted bar covers, with the controls' gap below it (the album grid's
+	// first row, which starts at the window's top): its holder keeps its first row out from under the bar.
+	readonly property real liftedCover: menu.liftMix * Math.max(0,
+		menu.liftedFaceBottom + menu.searchGap - (menu.searchArea.y - menu.contentShift))
+
 	signal closed()
 	// For Drive.qml.
 	property alias searchText: searchBar.text
 	readonly property alias panelItem: panel
+	readonly property alias searchBarItem: searchBar
 	// For the window: whether the size slider is held (change_album_size).
 	readonly property bool zoomDragging: zoomSlider.dragging
 
@@ -189,6 +245,7 @@ Item {
 		menu.activeIndex = -1
 		menu.sortMenuOpen = false
 		menu.sortHoverIndex = -1
+		menu.searchLifted = false
 		searchBar.text = scope !== null ? scope.text : ""
 		rowsScroll.scrollTo(0)
 		sortScroll.scrollTo(0)
@@ -209,7 +266,11 @@ Item {
 	function close() {
 		if (!menu.visible)
 			return
+		// Held only for the finger whose press closed it, and dropped when that finger lifts (it came back with the
+		// next press otherwise: the user's report).
+		menu.heldShift = TouchPress.fingerDown ? menu.contentShift : 0
 		menu.visible = false
+		menu.searchLifted = false
 		menu.sortMenuOpen = false
 		menu.sortHoverIndex = -1
 		searchBar.field.focus = false
@@ -273,7 +334,12 @@ Item {
 	MouseArea {
 		anchors.fill: parent
 		acceptedButtons: Qt.AllButtons
-		onPressed: menu.close()
+		onPressed: (mouse) => {
+			// Beside the lifted search the press goes on to what is under it (the results).
+			if (menu.searchLifted)
+				mouse.accepted = false
+			menu.close()
+		}
 	}
 
 	Item {
@@ -291,24 +357,51 @@ Item {
 		readonly property real contentTop: panel.face.y + menu.faceInset
 
 		// The panel takes its own presses, so they don't close it.
-		MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
+		MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; enabled: !menu.searchLifted }
 
-		FilledPath { pathData: panel.shapes.shadow; fill: controls.shadowColor(Theme.background) }
-		FilledPath { pathData: panel.shapes.body; fill: controls.darker(panel.fill, menu.bodyDarkerPercent) }
-		FilledPath { pathData: panel.shapes.face; fill: panel.fill }
+		// The panel itself fades as the search lifts out of it.
+		readonly property real partsOpacity: 1 - menu.liftMix
+		FilledPath { pathData: panel.shapes.shadow; fill: controls.shadowColor(Theme.background); opacity: panel.partsOpacity }
+		FilledPath { pathData: panel.shapes.body; fill: controls.darker(panel.fill, menu.bodyDarkerPercent); opacity: panel.partsOpacity }
+		FilledPath { pathData: panel.shapes.face; fill: panel.fill; opacity: panel.partsOpacity }
 
 		SearchBar {
 			id: searchBar
 			alwaysOpen: true
 			readonly property real restingFaceTop: menu.buttonShadow + menu.controlHeadroom
-			x: panel.contentLeft - menu.controlHeadroom
-			y: panel.contentTop - searchBar.restingFaceTop
-			width: menu.contentWidth + 2 * menu.controlHeadroom
+			// In the panel, or lifted (in the panel's coordinates): its face over the searched part's width.
+			readonly property real restingX: panel.contentLeft - menu.controlHeadroom
+			readonly property real restingY: panel.contentTop - searchBar.restingFaceTop
+			readonly property real restingWidth: menu.contentWidth + 2 * menu.controlHeadroom
+			readonly property real liftedX: menu.searchArea.x - menu.controlHeadroom - panel.x
+			readonly property real liftedY: menu.liftedFaceTop - searchBar.face.y - panel.y
+			readonly property real liftedWidth: menu.searchArea.width + 2 * menu.controlHeadroom
+			x: searchBar.restingX + (searchBar.liftedX - searchBar.restingX) * menu.liftMix
+			y: searchBar.restingY + (searchBar.liftedY - searchBar.restingY) * menu.liftMix
+			width: searchBar.restingWidth + (searchBar.liftedWidth - searchBar.restingWidth) * menu.liftMix
 			height: implicitHeight
-			windowX: panel.mapToItem(null, 0, 0).x + x
+			windowX: (panel.x, searchBar.x, panel.mapToItem(null, 0, 0).x + searchBar.x)
 			viewWidth: panel.Window.width
-			onShownTextChanged: if (menu.visible && menu.scope !== null) menu.scope.apply(searchBar.shownText)
-			onAccepted: menu.activeIndex >= 0 ? menu.trigger(menu.activeIndex) : menu.close()
+			onShownTextChanged: {
+				if (!menu.visible)
+					return
+				if (menu.scope !== null)
+					menu.scope.apply(searchBar.shownText)
+			}
+			// It lifts as soon as it takes the focus, as the keyboard comes up, so the eye finds it once (the user's
+			// request: lifting on the first letter moved it after it had been found).
+			Connections {
+				target: searchBar.field
+				function onActiveFocusChanged() {
+					if (searchBar.field.activeFocus && menu.visible && menu.liftsSearch && !menu.searchLifted) {
+						menu.closeSortMenu()
+						menu.activeIndex = -1
+						menu.searchLifted = true
+					}
+				}
+			}
+			// Lifted, the items are gone: Enter keeps the filter and closes.
+			onAccepted: menu.activeIndex >= 0 && !menu.searchLifted ? menu.trigger(menu.activeIndex) : menu.close()
 			onEscaped: menu.close()
 			onStepped: (step) => menu.moveActive(step)
 			HoverHandler { onHoveredChanged: if (hovered) menu.closeSortMenu() }
@@ -319,6 +412,9 @@ Item {
 		MenuScroll {
 			id: rowsScroll
 			objectName: "menuRows"
+			opacity: panel.partsOpacity
+			visible: !menu.searchLifted || menu.liftMix < 1
+			enabled: !menu.searchLifted
 			readonly property real faceBottom: panel.face.y + panel.face.height - menu.faceInset
 			originY: panel.contentTop + menu.searchSizes.faceHeight
 			y: rowsScroll.originY

@@ -63,7 +63,30 @@ FramedWindow {
 	property bool selectable: true
 	property int topRow: 0
 
+	// The step above the drives' tops (the user's design: Up at a drive's top lists the drives, on every platform; a
+	// click opens one). Nothing there can be selected; a typed path still opens.
+	property bool showingDrives: false
+	property var drivePaths: []
+	function openDrives() {
+		const drives = folderListing.drives()
+		picker.showingDrives = true
+		picker.directory = ""
+		picker.names = drives.map(drive => drive.name)
+		picker.drivePaths = drives.map(drive => drive.path)
+		picker.fileRows = drives.map(() => false)
+		picker.status = ""
+		picker.selectable = false
+		picker.scrollTo(0)
+		pathField.text = ""
+	}
+	function goUp() {
+		if (folderListing.isDriveTop(picker.directory))
+			picker.openDrives()
+		else
+			picker.openDirectory(folderListing.parentFolder(picker.directory))
+	}
 	function openDirectory(folder) {
+		picker.showingDrives = false
 		picker.directory = folder
 		const listing = folderListing.subfolders(folder)
 		const files = picker.picksFiles ? folderListing.filesWithSuffixes(folder, picker.fileSuffixes).files : []
@@ -97,7 +120,7 @@ FramedWindow {
 			picker.pickFile(path)
 			return true
 		}
-		picker.status = "\"" + folderListing.shownPath(path) + (picker.picksFiles
+		picker.status = "\"" + (path === "" ? pathField.text.trim() : folderListing.shownPath(path)) + (picker.picksFiles
 			? "\" is not a folder or a JPG or PNG image." : "\" is not a folder.")
 		return false
 	}
@@ -168,19 +191,22 @@ FramedWindow {
 	}
 
 	readonly property real placesTop: pathField.y + pathField.height + picker.spacing
-	// The places: Up (not at the top of a drive), Home, and Music (only if that folder is there).
-	function placeFolder(place) {
+	// The places: Up (to the folder above, or from a drive's top to the drives; not from the drives), Home, and Music
+	// (only if that folder is there).
+	function openPlace(place) {
 		if (place === "Up")
-			return folderListing.parentFolder(picker.directory)
-		return place === "Home" ? folderListing.homeFolder : folderListing.musicFolder
+			picker.goUp()
+		else
+			picker.openDirectory(place === "Home" ? folderListing.homeFolder : folderListing.musicFolder)
 	}
 	function placeEnabled(place) {
 		if (place === "Up")
-			return folderListing.parentFolder(picker.directory) !== picker.directory
+			return !picker.showingDrives && picker.directory !== ""
 		return place === "Home" || folderListing.isFolder(folderListing.musicFolder)
 	}
 	PagedRow {
 		id: placesRow
+		objectName: "placesRow"
 		x: picker.left
 		y: picker.placesTop
 		width: picker.innerWidth
@@ -196,10 +222,10 @@ FramedWindow {
 				objectName: "place-" + modelData
 				height: picker.buttonHeight
 				text: modelData
-				enabled: picker.directory !== "" && picker.placeEnabled(modelData)
+				enabled: picker.placeEnabled(modelData)
 				windowX: placesRow.contentWindowX + x
 				viewWidth: picker.width
-				onClicked: picker.openDirectory(picker.placeFolder(modelData))
+				onClicked: picker.openPlace(modelData)
 			}
 		}
 	}
@@ -274,7 +300,8 @@ FramedWindow {
 					objectName: "row-" + index
 					readonly property bool isFile: picker.fileRows[item.index] === true
 					// A folder shows with a slash when files are listed too.
-					readonly property string shownName: picker.picksFiles && !item.isFile ? item.modelData + "/"
+					readonly property string shownName: picker.picksFiles && !item.isFile && !picker.showingDrives
+						? item.modelData + "/"
 						: item.modelData
 					width: listView.width
 					height: picker.rowHeight
@@ -314,7 +341,9 @@ FramedWindow {
 						anchors.fill: parent
 						hoverEnabled: true
 						onClicked: {
-							if (item.isFile)
+							if (picker.showingDrives)
+								picker.openDirectory(picker.drivePaths[item.index])
+							else if (item.isFile)
 								picker.pickFile(picker.childPath(item.modelData))
 							else
 								picker.openDirectory(picker.childPath(item.modelData))

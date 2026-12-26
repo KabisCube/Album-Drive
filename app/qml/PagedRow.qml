@@ -86,7 +86,16 @@ Item {
 		}
 		return placed
 	}
-	SnapPager { id: pager }
+	SnapPager {
+		id: pager
+		items: row.shown
+	}
+	// grow_widget on a row inside a row: every button in it springs up.
+	function popUp() {
+		for (const item of row.shown)
+			if (typeof item.popUp === "function")
+				item.popUp()
+	}
 	readonly property alias pager: pager
 	function layout(animate) {
 		pager.update(row.extents, row.width, row.arrowWidth, animate)

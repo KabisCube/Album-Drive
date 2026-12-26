@@ -164,7 +164,7 @@ qt_add_qml_module(album-drive
 		qml/TrackTable.qml qml/TrackRow.qml qml/TrackScrollBar.qml qml/EdgeFade.qml qml/CaseShadow.qml
 		qml/WindowFrame.qml qml/WindowEdges.qml qml/TitleButton.qml qml/Logo.qml
 		qml/MarqueeTitle.qml qml/AlbumHeader.qml qml/AlbumScaleIcon.qml qml/SortDropdown.qml qml/DropdownPopup.qml
-		qml/FramedWindow.qml qml/FramedPage.qml qml/KeyboardFocus.qml qml/Sounds.qml qml/FocusUnderline.qml qml/FolderPicker.qml qml/ColorPicker.qml qml/ColorField.qml qml/SettingsWindow.qml qml/ThemedField.qml qml/SearchBar.qml qml/ContextMenu.qml qml/MenuScroll.qml qml/MenuPress.qml
+		qml/FramedWindow.qml qml/FramedPage.qml qml/KeyboardFocus.qml qml/Sounds.qml qml/FocusUnderline.qml qml/FolderPicker.qml qml/ColorPicker.qml qml/ColorField.qml qml/SettingsWindow.qml qml/ThemedField.qml qml/SearchBar.qml qml/ContextMenu.qml qml/MenuScroll.qml qml/MenuPress.qml qml/SearchWiggle.qml
 		qml/ToolTips.qml qml/ToolTipArea.qml qml/RaisedToolTip.qml
 		qml/ThemedTextArea.qml qml/TagTable.qml qml/TagValueDialog.qml qml/MetadataEditor.qml qml/ChunkyCheckBox.qml qml/SettingsForm.qml qml/SettingsCatalog.js qml/ListeningText.js qml/Recap.qml qml/FirstRun.qml qml/StatusBar.qml
 	SOURCES

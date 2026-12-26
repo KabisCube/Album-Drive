@@ -16,6 +16,9 @@ Item {
 	required property bool playing
 	// The list's keyboard focus is on this track (TrackTable's keys, the user's addition): its title is underlined.
 	property bool keyFocus: false
+	// A search result (the open album's search): its title gives up the wiggle's room and the wiggle follows it, in
+	// the accent as the file browser's.
+	property bool matched: false
 	signal clicked()
 	signal doubleClicked()
 
@@ -81,7 +84,7 @@ Item {
 	Text {
 		id: titleText
 		x: row.numberWidth
-		width: Math.max(0, row.width - row.numberWidth - Math.round(row.lineGap / 2))
+		width: Math.max(0, row.width - row.numberWidth - Math.round(row.lineGap / 2) - (row.matched ? wiggle.room : 0))
 		height: row.height
 		verticalAlignment: Text.AlignVCenter
 		elide: Text.ElideRight
@@ -89,6 +92,14 @@ Item {
 		color: row.color
 		font.family: Theme.fontFamily
 		font.pixelSize: row.fontSize
+	}
+
+	SearchWiggle {
+		id: wiggle
+		visible: row.matched
+		nameEnd: titleText.x + Math.min(titleText.width,
+			controls.elidedTextAdvance(row.title, Theme.fontFamily, row.fontSize, titleText.width, false))
+		rowMiddle: Math.floor((row.height - 1) / 2)
 	}
 
 	// FolderNameDelegate.paint's gap: the underline's bottom stays this far above the row's.
@@ -104,8 +115,13 @@ Item {
 	}
 
 	MouseArea {
+		id: rowPress
 		anchors.fill: parent
-		onClicked: row.clicked()
+		// Not the lift of a swipe (a list at its end leaves the touch to the row).
+		onClicked: (mouse) => {
+			if (!TouchPress.swipeEnded(rowPress.mapToItem(null, mouse.x, mouse.y)))
+				row.clicked()
+		}
 		onDoubleClicked: row.doubleClicked()
 	}
 }

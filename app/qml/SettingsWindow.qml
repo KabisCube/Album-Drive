@@ -28,7 +28,8 @@ FramedPage {
 	// open_quick_start: the first time setup, opened by the main window with this colour choice checked.
 	signal firstRunRequested(string choice)
 
-	title: "Settings"
+	// Compact, an open page is titled with its tab (the tab list beside it is gone); the tab list is the settings.
+	title: settings.showingCompactPage ? (settings.tabs[settings.currentTab]?.title ?? "Settings") : "Settings"
 	darkBase: true
 	footerTop: settings.pageBottom
 	// Compact, the page fills the opening; the tab list on its own leaves no opening (the frame shows round it).
@@ -45,7 +46,12 @@ FramedPage {
 		settings.originalFolder = folder
 		settings.libraryFolder = root
 		settings.pageShown = !settings.compact
-		settings.restorePlace()
+		// On Android they always open fresh, at the first tab (compact: the tab list), at the top: reopening a page
+		// with nothing around it was confusing there (the user's request). Elsewhere they open where they were left.
+		if (settings.reopensWhereLeft)
+			settings.restorePlace()
+		else
+			settings.openFresh()
 		settings.visible = true
 		settings.placeOpened = true
 	}
@@ -140,8 +146,9 @@ FramedPage {
 	property bool pageShown: false
 	readonly property bool listAlone: settings.compact && !settings.pageShown
 	onCompactChanged: settings.pageShown = !settings.compact
-	// Back (not on Android, which has its own): from the open page to the tab list.
-	readonly property bool backShown: settings.compact && settings.pageShown && Qt.platform.os !== "android"
+	// Back: from the open page to the tab list. On Android too (Python leaves it to the system's Back there): it shows
+	// there is a list to go back to (the user's request).
+	readonly property bool backShown: settings.compact && settings.pageShown
 	function showList() {
 		settings.pageShown = false
 	}
@@ -191,7 +198,11 @@ FramedPage {
 	// OverflowControls.arrow_width: round(32 at the button scale) and a headroom on both sides.
 	readonly property real actionArrowFaceRoom: 32
 	readonly property real actionArrowWidth: Theme.scaledButton(settings.actionArrowFaceRoom) + 2 * settings.controlHeadroom
-	SnapPager { id: actionPager }
+	SnapPager {
+		id: actionPager
+		items: [settings.backShown ? backButton : null, settings.cancelShown ? cancelButton : null, okButton]
+			.filter(button => button !== null)
+	}
 	readonly property alias actionPager: actionPager
 	function layoutActions(animate) {
 		actionPager.update(settings.actionExtents, settings.actionAvailable,
@@ -420,6 +431,15 @@ FramedPage {
 		if (settings.compact && place.pageShown === true)
 			settings.pageShown = true
 		settings.wantedTabScroll = Number.isFinite(Number(place.tabScroll)) ? Number(place.tabScroll) : 0
+		pageView.applyWanted()
+		settings.applyWantedTabScroll()
+	}
+	readonly property bool reopensWhereLeft: Qt.platform.os !== "android"
+	function openFresh() {
+		settings.tabScrolls = {}
+		settings.wantedPageScroll = 0
+		settings.currentTab = 0
+		settings.wantedTabScroll = 0
 		pageView.applyWanted()
 		settings.applyWantedTabScroll()
 	}
@@ -678,6 +698,7 @@ FramedPage {
 						host: settings
 						narrow: pageLoader.narrow
 						sections: settings.shownSections(pageLoader.index, pageLoader.filter)
+						filter: pageLoader.filter
 						windowX: pageLoader.windowX
 						viewWidth: pageLoader.viewWidth
 						viewTop: pageView.scroll

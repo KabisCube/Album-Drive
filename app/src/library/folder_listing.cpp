@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
+#include <QStorageInfo>
 #include <QUrl>
 
 #include <algorithm>
@@ -19,6 +20,12 @@ const QString kAndroidStoragePrefix = QStringLiteral("/storage/");
 const QString kMusicFolderName = QStringLiteral("Music");
 const QChar kHiddenPrefix = QLatin1Char('.');
 const QChar kHomeShorthand = QLatin1Char('~');
+// FolderListing::drives: where Linux mounts drives that are not part of the system (udisks under /run/media and
+// /media, by hand under /mnt), and Android's volumes folder with the entries that are no volume of their own.
+const QStringList kLinuxDriveMounts = {QStringLiteral("/media/"), QStringLiteral("/run/media/"), QStringLiteral("/mnt/")};
+const QString kAndroidVolumes = QStringLiteral("/storage");
+const QStringList kAndroidNonVolumes = {QStringLiteral("emulated"), QStringLiteral("self")};
+const QString kAndroidSharedStorageName = QStringLiteral("Internal storage");
 #ifdef Q_OS_ANDROID
 // Android 11 (API 30): all-files access replaces reading shared storage.
 constexpr jint kAllFilesAccessSdk = 30;
@@ -107,14 +114,81 @@ QString FolderListing::parentFolder(const QString &folder) const
 	return directory.cdUp() ? QDir::cleanPath(directory.absolutePath()) : QDir::cleanPath(folder);
 }
 
+QVariantList FolderListing::drives() const
+{
+	QVariantList found;
+	const auto add = [&found](const QString &path, const QString &name) {
+		found.append(QVariantMap{{QStringLiteral("path"), QDir::cleanPath(path)}, {QStringLiteral("name"), name}});
+	};
+#if defined(Q_OS_ANDROID)
+	add(kAndroidSharedStorage, kAndroidSharedStorageName);
+	const QStringList volumes = QDir(kAndroidVolumes).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+	for (const QString &volume : volumes) {
+		if (kAndroidNonVolumes.contains(volume))
+			continue;
+		const QString path = kAndroidVolumes + QLatin1Char('/') + volume;
+		const QString label = QStorageInfo(path).name();
+		add(path, label.isEmpty() ? volume : label);
+	}
+#elif defined(Q_OS_WIN)
+	for (const QFileInfo &drive : QDir::drives()) {
+		const QString path = drive.absoluteFilePath();
+		// "D:/" shown as "D:", after the label when there is one.
+		const QString letter = QDir::toNativeSeparators(path).left(2);
+		const QString label = QStorageInfo(path).name();
+		add(path, label.isEmpty() ? letter : label + QStringLiteral(" (") + letter + QLatin1Char(')'));
+	}
+#else
+	const QString top = QDir::rootPath();
+	add(top, top);
+	QStringList mounts;
+	for (const QStorageInfo &volume : QStorageInfo::mountedVolumes()) {
+		const QString path = QDir::cleanPath(volume.rootPath());
+		if (!volume.isValid() || !volume.isReady() || mounts.contains(path))
+			continue;
+		const bool userDrive = std::any_of(kLinuxDriveMounts.begin(), kLinuxDriveMounts.end(),
+			[&path](const QString &prefix) { return path.startsWith(prefix); });
+		if (userDrive)
+			mounts.append(path);
+	}
+	std::sort(mounts.begin(), mounts.end());
+	for (const QString &path : mounts) {
+		const QString label = QStorageInfo(path).name();
+		add(path, label.isEmpty() ? QFileInfo(path).fileName() : label);
+	}
+#endif
+	return found;
+}
+
+bool FolderListing::isDriveTop(const QString &folder) const
+{
+	const QString path = QDir::cleanPath(folder);
+	// Windows' drive letters and folder names are the same in either case.
+	const Qt::CaseSensitivity caseRule =
+#ifdef Q_OS_WIN
+		Qt::CaseInsensitive;
+#else
+		Qt::CaseSensitive;
+#endif
+	for (const QVariant &drive : drives()) {
+		if (QString::compare(drive.toMap().value(QStringLiteral("path")).toString(), path, caseRule) == 0)
+			return true;
+	}
+	return parentFolder(path) == path;
+}
+
 QString FolderListing::typedPath(const QString &text, const QString &shownFolder) const
 {
 	QString path = QDir::fromNativeSeparators(text.trimmed());
 	// os.path.expanduser: a leading ~ alone or before a separator is the home folder.
 	if (path == kHomeShorthand || path.startsWith(kHomeShorthand + QLatin1Char('/')))
 		path = QDir::homePath() + path.mid(1);
-	if (QDir::isRelativePath(path))
+	if (QDir::isRelativePath(path)) {
+		// The drives list (no folder shown) has nothing a relative path could start from.
+		if (shownFolder.isEmpty())
+			return {};
 		path = shownFolder + QLatin1Char('/') + path;
+	}
 	return QDir::cleanPath(path);
 }
 

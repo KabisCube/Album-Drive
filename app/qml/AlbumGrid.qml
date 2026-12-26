@@ -859,9 +859,9 @@ Item {
 							albumGrid.drop(press.mapToItem(null, mouse.x, mouse.y))
 					}
 					onCanceled: if (cell.dragged) albumGrid.endDrag()
-					onClicked: {
-						// A drag is no click, nor the lift of a long press, which asked for the menu.
-						if (cell.dragged || TouchPress.held)
+					onClicked: (mouse) => {
+						// A drag is no click, nor the lift of a long press, which asked for the menu, nor of a swipe.
+						if (cell.dragged || TouchPress.held || TouchPress.swipeEnded(press.mapToItem(null, mouse.x, mouse.y)))
 							return
 						albumGrid.focusKey = cell.key
 						KeyboardFocus.press(grid)

@@ -84,6 +84,11 @@ Item {
 	readonly property int smallRowControls: 3
 	ThicknessPop { id: thicknessPop }
 	readonly property real popGrowth: thicknessPop.growth
+	// grow_widget: springs up from flat now (a paged row's newcomer).
+	function popUp() {
+		if (button.visible)
+			thicknessPop.start()
+	}
 	property bool hiddenByLayout: false
 	// The hidden item the button went with: the topmost one not shown whose parent is (the button itself when it
 	// was hidden alone). Read once the hide has run through every item.

@@ -17,6 +17,29 @@ Item {
 	required property real viewWidth
 	// prepare_pages' narrow layout (the window decides it).
 	property bool narrow: false
+	// The settings' search: the labels, lines and headings holding it are search results, each marked with the
+	// wiggle after its last line (as the file browser's; the user's request). The label column's gap past the widest
+	// label (24) and the field gap leave it room, so no text gives up width for it.
+	property string filter: ""
+	readonly property bool filtering: !folderSearch.textMatches("", form.filter)
+	function matches(text) { return form.filtering && folderSearch.textMatches(text, form.filter) }
+	component ResultWiggle: SearchWiggle {
+		required property Text label
+		visible: form.matches(label.text)
+		nameEnd: label.x + label.lastLineEnd
+		rowMiddle: label.y + Math.floor(label.lastLineMiddle - 0.5)
+	}
+	// A searchable text: where its last line ends and its middle, for the wiggle.
+	component ResultText: Text {
+		property real lastLineEnd: 0
+		property real lastLineMiddle: 0
+		onLineLaidOut: (line) => {
+			if (!line.isLast)
+				return
+			lastLineEnd = line.x + line.implicitWidth
+			lastLineMiddle = line.y + line.height / 2
+		}
+	}
 
 	// SettingsFormLayout: margins 16 (8 at the sides when narrow), horizontal spacing 16, SETTING_INDENT (none when
 	// narrow); SECTION_GAP between sections.
@@ -257,7 +280,8 @@ Item {
 			height: entry.placed?.height ?? 0
 
 			// SettingsSectionLabel: the heading, its text centred down its box.
-			Text {
+			ResultText {
+				id: heading
 				visible: entry.modelData.type === "heading"
 				x: form.sideMargin
 				width: form.headingWidth
@@ -269,6 +293,10 @@ Item {
 				font.family: Theme.fontFamily
 				font.pixelSize: Theme.settingsHeadingFontSize
 				font.bold: true
+			}
+			ResultWiggle {
+				label: heading
+				visible: heading.visible && form.matches(heading.text)
 			}
 
 			// Not sized here: a Loader with a size stretches its item to it, and each row sizes itself.
@@ -291,17 +319,23 @@ Item {
 	// A line of text across the form, word-wrapped.
 	Component {
 		id: textRow
-		Text {
-			x: form.labelLeft
-			width: form.textWidth
-			height: parent.rowHeight
-			verticalAlignment: Text.AlignVCenter
-			wrapMode: Text.WordWrap
-			text: form.rowText(parent.row)
-			color: Theme.text
-			font.family: Theme.fontFamily
-			font.pixelSize: Theme.mainFontSize
-			font.bold: Theme.interfaceBold
+		Item {
+			readonly property var row: parent.row
+			readonly property real rowHeight: parent.rowHeight
+			ResultText {
+				id: lineText
+				x: form.labelLeft
+				width: form.textWidth
+				height: parent.rowHeight
+				verticalAlignment: Text.AlignVCenter
+				wrapMode: Text.WordWrap
+				text: form.rowText(parent.row)
+				color: Theme.text
+				font.family: Theme.fontFamily
+				font.pixelSize: Theme.mainFontSize
+				font.bold: Theme.interfaceBold
+			}
+			ResultWiggle { label: lineText }
 		}
 	}
 
@@ -325,7 +359,7 @@ Item {
 			readonly property string labelText: form.labelText(line.row)
 			readonly property real labelTextHeight: line.isNote ? form.textHeight(line.labelText, Theme.mainFontSize,
 				form.labelWidth) : form.metrics.height
-			Text {
+			ResultText {
 				id: rowLabel
 				x: form.labelLeft
 				y: form.narrow ? 0
@@ -342,6 +376,7 @@ Item {
 				font.pixelSize: Theme.mainFontSize
 				font.bold: Theme.interfaceBold
 			}
+			ResultWiggle { label: rowLabel }
 
 			// Each row makes only its own control (and its reset button when it has one), not every kind hidden.
 			// ThemedButton (buttons and the note's button): as wide as the field column allows, up to the most.

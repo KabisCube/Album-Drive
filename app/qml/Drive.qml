@@ -38,6 +38,8 @@ Item {
 		: driveRoute === "editor" ? drive.editorSteps
 		: driveRoute === "editortabs" ? drive.editorTabSteps
 		: driveRoute === "actionarrows" ? drive.actionArrowSteps
+		: driveRoute === "actionpop" ? drive.actionPopSteps
+		: driveRoute === "placespop" ? drive.placesPopSteps
 		: driveRoute === "buttontext" ? drive.buttonTextSteps
 		: driveRoute === "customsort" ? drive.customSortSteps
 		: driveRoute === "editorsave" || driveRoute === "editorsavemp3" ? drive.editorSaveSteps
@@ -59,6 +61,8 @@ Item {
 		: driveRoute === "settingsinwindow" ? drive.settingsInWindowSteps
 		: driveRoute === "tabrestore" ? drive.tabRestoreSteps
 		: driveRoute === "nowplayingfootprint" ? drive.nowPlayingFootprintSteps
+		: driveRoute === "shortcutslide" ? drive.shortcutSlideSteps
+		: driveRoute === "liftsearch" ? drive.liftSearchSteps
 		: driveRoute === "phonesizes" ? drive.phoneSizeSteps
 		: driveRoute === "keyboardfocus" ? drive.keyboardFocusSteps
 		: driveRoute === "themesettings" ? drive.themeSettingSteps
@@ -90,6 +94,8 @@ Item {
 		: driveRoute === "outputs" ? drive.outputSteps
 		: driveRoute === "sleeves" ? drive.sleeveSteps
 		: driveRoute === "pickerfades" ? drive.pickerFadeSteps
+		: driveRoute === "pickerdrives" ? drive.pickerDriveSteps
+		: driveRoute === "scancount" ? drive.scanCountSteps
 		: driveRoute === "session" ? drive.sessionSteps
 		: driveRoute === "mpris" ? drive.mprisSteps
 		: driveRoute === "tooltips" ? drive.toolTipSteps
@@ -629,6 +635,81 @@ Item {
 		[drive.grabMs, () => drive.window.closeAlbum()],
 		[drive.stepMs, () => drive.shot("footprint-3-back")],
 		[drive.grabMs, () => Qt.quit()]]
+	// The Android search lifted to the top (route "liftsearch", phone portrait with --touch-layout): each menu's
+	// search typed into with the phone's keyboard top (492, logged on the Pixel 7), where the bar, the searched part
+	// and the content's shift end up, and a picture of each.
+	readonly property real phoneKeyboardTop: 492
+	function logLiftedSearch(name) {
+		const menu = drive.window.contextMenuItem
+		const bar = menu.searchBarItem
+		const corner = bar.mapToItem(null, bar.face.x, bar.face.y)
+		console.log("lifted search " + JSON.stringify({name: name, lifted: menu.searchLifted,
+			barFace: [Math.round(corner.x), Math.round(corner.y), Math.round(bar.face.width), Math.round(bar.face.height)],
+			area: [menu.searchArea.x, menu.searchArea.y, menu.searchArea.width, menu.searchArea.height],
+			shift: Math.round(menu.contentShift), roomBottom: Math.round(menu.roomBottom),
+			gridTopInset: drive.window.albumGridItem.topInset}))
+		drive.shot("lift-" + name)
+	}
+	function liftSearchIn(name, open) {
+		return [
+			[drive.stepMs, open],
+			[drive.grabMs, () => drive.window.contextMenuItem.searchBarItem.field.insert(0, "e")],
+			[drive.stepMs, () => drive.logLiftedSearch(name)],
+			[drive.grabMs, () => drive.window.contextMenuItem.close()],
+			[drive.stepMs, () => drive.window.contextMenuItem.searchText = ""],
+		]
+	}
+	readonly property var liftSearchSteps: [
+		[drive.settleMs, () => drive.resize(drive.phonePortrait.width, drive.phonePortrait.height)],
+		[drive.settleMs, () => {
+			drive.window.contextMenuItem.forcedKeyboardTop = drive.phoneKeyboardTop
+			playback.playAlbum(albums.album(2), 0)
+		}],
+		[drive.stepMs, () => drive.window.showCompactBrowser()],
+		...drive.liftSearchIn("folders", () => drive.window.showFolderMenu(Qt.point(200, 600), "")),
+		...drive.liftSearchIn("playing", () => drive.window.showPlayingMenu(Qt.point(200, 200))),
+		[drive.stepMs, () => drive.window.showCompactLibrary()],
+		...drive.liftSearchIn("albums", () => drive.window.showAlbumMenu(Qt.point(200, 600), 0)),
+		[drive.grabMs, () => drive.window.openAlbum(albums.album(0))],
+		...drive.liftSearchIn("tracks", () => drive.window.showOpenAlbumMenu(Qt.point(200, 600), 0)),
+		[drive.grabMs, () => Qt.quit()]]
+	// The compact album shortcut from the folders page (route "shortcutslide", phone portrait): each frame of the page
+	// slide, where the playing album's case is and where the panes, now playing and the file browser are, in the
+	// window, and pictures along the way.
+	property var slideFrames: []
+	FrameAnimation {
+		id: slideSampler
+		running: false
+		onTriggered: {
+			const w = drive.window
+			const albumCase = w.casesStage.awayCases[w.playingKey]
+			const rectOf = (item) => {
+				if (!item)
+					return null
+				const corner = item.mapToItem(null, 0, 0)
+				return [Math.round(corner.x), Math.round(corner.y), Math.round(item.width), Math.round(item.height)]
+			}
+			drive.slideFrames.push({pageMix: Math.round(w.pageMix * 1000) / 1000,
+				caseRect: albumCase ? rectOf(albumCase) : null, caseParent: albumCase ? String(albumCase.parent) : "",
+				slot: rectOf(w.albumViewItem.slot), nowPlaying: rectOf(w.nowPlayingItem), tree: rectOf(w.folderTreeItem),
+				grid: rectOf(w.albumGridItem), header: rectOf(w.albumHeaderItem)})
+		}
+	}
+	readonly property var shortcutSlideSteps: [
+		[drive.settleMs, () => drive.resize(drive.phonePortrait.width, drive.phonePortrait.height)],
+		[drive.settleMs, () => playback.playAlbum(albums.album(2), 0)],
+		[drive.settleMs, () => drive.window.showCompactBrowser()],
+		[drive.settleMs, () => drive.shot("slide-0-folders")],
+		[drive.stepMs, () => { slideSampler.running = true; drive.window.openNowPlayingAlbum() }],
+		// Halfway through the page slide (Main.layoutSlideMs).
+		[drive.window ? drive.window.layoutSlideMs / 2 : 0, () => drive.shot("slide-1-mid")],
+		[drive.settleMs, () => {
+			slideSampler.running = false
+			for (const frame of drive.slideFrames)
+				console.log("slide frame " + JSON.stringify(frame))
+			drive.shot("slide-2-open")
+		}],
+		[drive.grabMs, () => Qt.quit()]]
 	// A phone's window (the Pixel 7's app area, 411 x 813, and the same turned, 914 x 360): the albums, an open album,
 	// the folders with an album playing, and the settings, to compare with the phone's own screenshots.
 	readonly property size phonePortrait: Qt.size(411, 813)
@@ -645,6 +726,9 @@ Item {
 			[drive.stepMs, () => drive.shot(name + "-3-folders")],
 			[drive.grabMs, () => drive.window.editSettings()],
 			[drive.stepMs, () => drive.shot(name + "-4-settings")],
+			// A tab opened: compact, its page with its tab's title and Back.
+			[drive.grabMs, () => drive.window.settingsWindow.openTab(1)],
+			[drive.stepMs, () => drive.shot(name + "-5-settings-tab")],
 			[drive.grabMs, () => drive.window.settingsWindow.reject()],
 		]
 	}
@@ -1637,6 +1721,26 @@ Item {
 		steps.push([drive.grabMs, () => Qt.quit()])
 		return steps
 	}
+	// The folder picker's drives step (route "pickerdrives"): the picker on the top of a drive, Up to the drives
+	// list, and the first drive opened, each logged ("picker drives {...}") and pictured (picker-drives-<step>).
+	function logPickerDrives(step) {
+		const picker = drive.window.settingsWindow.picker
+		console.log("picker drives " + JSON.stringify({step: step, directory: picker.directory,
+			showingDrives: picker.showingDrives, names: picker.names, paths: picker.drivePaths,
+			selectable: picker.selectable, upEnabled: picker.placeEnabled("Up")}))
+		drive.dialogShot(picker, "picker-drives-" + step)
+	}
+	readonly property var pickerDriveSteps: {
+		const picker = () => drive.window.settingsWindow.picker
+		return [[drive.settleMs, () => drive.window.editSettings()],
+			[drive.grabMs, () => { drive.window.settingsWindow.chooseLibrary(); picker().openDirectory("/") }],
+			[drive.settleMs, () => drive.logPickerDrives("top")],
+			[drive.grabMs, () => picker().openPlace("Up")],
+			[drive.settleMs, () => drive.logPickerDrives("drives")],
+			[drive.grabMs, () => picker().openDirectory(picker().drivePaths[0])],
+			[drive.settleMs, () => drive.logPickerDrives("opened")],
+			[drive.grabMs, () => Qt.quit()]]
+	}
 
 	// The arrows with nothing playing (route "arrowsidle", offscreen): Down from the file browser's last folder.
 	readonly property var arrowIdleSteps: {
@@ -2542,6 +2646,24 @@ Item {
 		id: loadingTextureComponent
 		CaseTexture {}
 	}
+	// The album header while a scan runs (route "scancount", with --music naming a big library): its text each time
+	// it changes, looked at every scanCountLookMs until the scan ends.
+	readonly property int scanCountLookMs: 20
+	readonly property int scanCountLooks: 1500
+	property string lastScanCount: ""
+	readonly property var scanCountSteps: {
+		const steps = [[drive.settleMs, () => albums.scan(folders.rootPath)]]
+		for (let look = 0; look < drive.scanCountLooks; ++look)
+			steps.push([drive.scanCountLookMs, () => {
+				const text = drive.window.albumHeaderItem.countText
+				if (text !== drive.lastScanCount)
+					console.log("scan count " + JSON.stringify({look: look, text: text, scanning: albums.scanning}))
+				drive.lastScanCount = text
+				if (!albums.scanning)
+					Qt.quit()
+			}])
+		return steps
+	}
 	// Reaching the saved library (route "libraryprobe", with --music naming a folder the check script makes only a few
 	// seconds in): the album header's note, the status bar and the open folder, once a second for 16 s.
 	readonly property int libraryProbeLooks: 16
@@ -2830,6 +2952,88 @@ Item {
 		steps.push([drive.stepMs, () => Qt.quit()])
 		return steps
 	}
+	// The settings action row's newcomers springing up (route "actionpop", as reference-app/dump_action_pop.py): at
+	// button size 72, from 320 wide (paging: Cancel's page) to 400, from 320 scrolled right (OK's page) to 400, and
+	// back to 320; each button's growth sampled each frame for popSampleFrames frames ("action pop {...}").
+	property var actionPopSamples: ({})
+	property string actionPopName: ""
+	FrameAnimation {
+		id: actionPopSampler
+		running: false
+		onTriggered: {
+			const settings = drive.window.settingsWindow
+			for (const button of settings.actionPager.items)
+				drive.actionPopSamples[button.text].push(Math.round(button.popGrowth * 1000) / 1000)
+			if (drive.actionPopSamples["OK"].length >= drive.popSampleFrames) {
+				actionPopSampler.stop()
+				console.log("action pop " + JSON.stringify({name: drive.actionPopName,
+					page: [settings.actionPager.start, settings.actionPager.end], growth: drive.actionPopSamples}))
+			}
+		}
+	}
+	function sampleActionPop(name, width) {
+		drive.actionPopName = name
+		drive.actionPopSamples = ({})
+		for (const button of drive.window.settingsWindow.actionPager.items)
+			drive.actionPopSamples[button.text] = []
+		drive.window.width = width
+		actionPopSampler.start()
+	}
+	// The same in a dialog's PagedRow (route "placespop"): the folder picker's Up / Home / Music row narrowed until it
+	// pages, then widened ("places pop {...}").
+	property var placesPopSamples: ({})
+	property string placesPopName: ""
+	FrameAnimation {
+		id: placesPopSampler
+		running: false
+		onTriggered: {
+			const row = drive.findNamed(drive.window.settingsWindow.picker.contentItem, "placesRow")
+			for (const button of row.pager.items)
+				drive.placesPopSamples[button.text].push(Math.round(button.popGrowth * 1000) / 1000)
+			if (drive.placesPopSamples["Up"].length >= drive.popSampleFrames) {
+				placesPopSampler.stop()
+				console.log("places pop " + JSON.stringify({name: drive.placesPopName,
+					page: [row.pager.start, row.pager.end], growth: drive.placesPopSamples}))
+			}
+		}
+	}
+	function samplePlacesPop(name, width) {
+		const picker = drive.window.settingsWindow.picker
+		const row = drive.findNamed(picker.contentItem, "placesRow")
+		drive.placesPopName = name
+		drive.placesPopSamples = ({})
+		for (const button of row.pager.items)
+			drive.placesPopSamples[button.text] = []
+		picker.width = width
+		placesPopSampler.start()
+	}
+	readonly property int placesPopNarrow: 260
+	readonly property int placesPopWide: 600
+	readonly property var placesPopSteps: [
+		[drive.settleMs, () => drive.window.editSettings()],
+		[drive.grabMs, () => drive.window.settingsWindow.chooseLibrary()],
+		[drive.settleMs, () => { drive.window.settingsWindow.picker.width = drive.placesPopNarrow }],
+		[drive.springSettleMs, () => {
+			const row = drive.findNamed(drive.window.settingsWindow.picker.contentItem, "placesRow")
+			console.log("places narrow " + JSON.stringify([row.pager.start, row.pager.end, row.width]))
+			drive.samplePlacesPop("narrow-to-wide", drive.placesPopWide)
+		}],
+		[drive.settleMs, () => Qt.quit()],
+	]
+	readonly property int actionPopSize: 72
+	readonly property int actionPopNarrow: 320
+	readonly property int actionPopWide: 400
+	readonly property var actionPopSteps: [
+		[drive.settleMs, () => appSettings.setValue("button_size", drive.actionPopSize)],
+		[drive.stepMs, () => drive.window.editSettings()],
+		[drive.settleMs, () => { drive.window.width = drive.actionPopNarrow; drive.window.height = drive.tabArrowHeight }],
+		[drive.springSettleMs, () => drive.sampleActionPop("320-to-400", drive.actionPopWide)],
+		[drive.settleMs, () => { drive.window.width = drive.actionPopNarrow }],
+		[drive.springSettleMs, () => drive.clickActionArrow("scrollControlsRight")],
+		[drive.settleMs, () => drive.sampleActionPop("320-right-to-400", drive.actionPopWide)],
+		[drive.settleMs, () => drive.sampleActionPop("400-to-320", drive.actionPopNarrow)],
+		[drive.settleMs, () => Qt.quit()],
+	]
 	// The custom order (route "customsort"): the library's albums in the custom order, then real mouse drags (press,
 	// moves with the button held, release): the first album onto the third's cell, the third from last onto no album (the
 	// last place, the albums scrolled to their end), the first dropped outside the albums (nothing moves), a drag cancelled by

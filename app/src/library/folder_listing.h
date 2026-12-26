@@ -3,6 +3,7 @@
 #pragma once
 
 #include <QObject>
+#include <QVariantList>
 #include <QVariantMap>
 
 class FolderListing : public QObject
@@ -31,6 +32,14 @@ public:
 	Q_INVOKABLE QString imagePickerStart(const QString &folder) const;
 	// The folder above, or the folder itself at the top of its drive (Path.parent).
 	Q_INVOKABLE QString parentFolder(const QString &folder) const;
+	// The picker's step above the drives' tops (the user's design; Python's picker stopped at a drive's top, and
+	// another drive had to be typed): [{path, name}], in order. Windows: each drive letter, named by its label as
+	// Explorer does ("Data (D:)"). Linux: the file system's top and what is mounted under /media, /run/media or /mnt
+	// (where removable and extra drives go). Android: the shared storage and each other volume under /storage (a
+	// memory card, a USB drive).
+	Q_INVOKABLE QVariantList drives() const;
+	// Whether the folder is one of the drives' tops: Up there goes to the drives.
+	Q_INVOKABLE bool isDriveTop(const QString &folder) const;
 	// MusicFolderDialog.typed_path: ~ for the home folder, relative to the shown folder, tidied (os.path.normpath).
 	Q_INVOKABLE QString typedPath(const QString &text, const QString &shownFolder) const;
 	// choose_music_directory: where the picker starts for the current library folder.
